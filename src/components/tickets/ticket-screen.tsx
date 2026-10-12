@@ -53,9 +53,10 @@ function SubjectField({ ticket }: { ticket: TicketDto }) {
     );
   }
   return (
-    <h1 className="min-w-0 flex-1 truncate text-[15px] font-semibold">
-      <button type="button" disabled={closed} onClick={() => setEditing(true)} title={closed ? ticket.subject : "Betreff bearbeiten"} className="max-w-full truncate rounded-md px-1.5 py-0.5 text-left hover:bg-surface-2 disabled:hover:bg-transparent">
-        {ticket.subject}
+    <h1 className="min-w-0 flex-1 text-[15px] font-semibold">
+      <button type="button" disabled={closed} onClick={() => setEditing(true)} title={closed ? ticket.subject : "Betreff bearbeiten"} className="block max-w-full rounded-md px-1.5 py-0.5 text-left hover:bg-surface-2 disabled:hover:bg-transparent">
+        {/* Breite Bildschirme: eine Zeile; Smartphone: bis zu zwei Zeilen, damit der Betreff lesbar bleibt. */}
+        <span className="block truncate max-sm:line-clamp-2 max-sm:whitespace-normal">{ticket.subject}</span>
       </button>
     </h1>
   );
@@ -125,17 +126,18 @@ export function TicketScreen({ number }: { number: number }) {
   return (
     <div className="flex h-full flex-col">
       {/* Kopfzeile des Tickets */}
-      <div className="flex shrink-0 items-center gap-2 border-b border-line bg-surface px-3 py-2">
-        <span className="tnum shrink-0 pl-1 text-ink-3">#{data.number}</span>
+      {/* Auf dem Smartphone zweizeilig: oben Nummer und Betreff in voller Breite, darunter Zustand und Aktionen. */}
+      <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-line bg-surface px-3 py-2 max-sm:items-start">
+        <span className="tnum shrink-0 pl-1 text-ink-3 max-sm:pt-px">#{data.number}</span>
         <SubjectField key={data.subject} ticket={data} />
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5 max-sm:w-full max-sm:pl-1">
           <SlaBadge sla={data.sla} />
           {data.billingStatus !== "NO_TIME" ? (
             <span className="hidden items-center gap-1 text-[12px] text-ink-3 sm:flex">
               Abrechnung <BillingBadge status={data.billingStatus} />
             </span>
           ) : null}
-          <Button variant="ghost" size="icon-sm" className="xl:hidden" onClick={() => setContextOpen((o) => !o)} aria-label="Zeit und Kunde ein- oder ausblenden" aria-pressed={contextOpen}>
+          <Button variant="ghost" size="icon-sm" className="max-sm:ml-auto xl:hidden" onClick={() => setContextOpen((o) => !o)} aria-label="Zeit und Kunde ein- oder ausblenden" aria-pressed={contextOpen}>
             <PanelRight />
           </Button>
           <DropdownMenu>
@@ -178,22 +180,25 @@ export function TicketScreen({ number }: { number: number }) {
         </div>
       ) : null}
 
-      <div className="flex min-h-0 flex-1 max-md:flex-col max-md:overflow-y-auto">
-        {/* Links: Eigenschaften. Auf schmalen Bildschirmen stehen sie unter der Unterhaltung – dort zählt zuerst Lesen und Antworten. */}
-        <aside className="scroll-thin w-[19rem] shrink-0 border-r border-line bg-surface md:overflow-y-auto max-md:order-2 max-md:w-full max-md:border-t max-md:border-r-0" aria-label="Ticketeigenschaften">
-          <TicketProperties ticket={data} onLink={() => setLinkOpen(true)} />
-        </aside>
+      {/* Der äußere Rahmen ist Bezug für die ausklappbare rechte Spalte – unabhängig von der Höhe der Kopfzeile. */}
+      <div className="relative flex min-h-0 flex-1">
+        <div className="flex min-h-0 min-w-0 flex-1 max-md:flex-col max-md:overflow-y-auto">
+          {/* Links: Eigenschaften. Auf schmalen Bildschirmen stehen sie unter der Unterhaltung – dort zählt zuerst Lesen und Antworten. */}
+          <aside className="scroll-thin w-[19rem] shrink-0 border-r border-line bg-surface md:overflow-y-auto max-md:order-2 max-md:w-full max-md:border-t max-md:border-r-0" aria-label="Ticketeigenschaften">
+            <TicketProperties ticket={data} onLink={() => setLinkOpen(true)} />
+          </aside>
 
-        {/* Mitte: Verlauf und Editor */}
-        <section className="flex min-w-0 flex-1 flex-col max-md:h-[76dvh] max-md:flex-none" aria-label="Unterhaltung">
-          <Timeline timeline={timeline.data} loading={timeline.isLoading} />
-          <Composer ref={composerRef} ticket={data} />
-        </section>
+          {/* Mitte: Verlauf und Editor */}
+          <section className="flex min-w-0 flex-1 flex-col max-md:h-[76dvh] max-md:flex-none" aria-label="Unterhaltung">
+            <Timeline timeline={timeline.data} loading={timeline.isLoading} />
+            <Composer ref={composerRef} ticket={data} />
+          </section>
+        </div>
 
         {/* Rechts: Zeit und Kunde */}
         <aside
           className={cn(
-            "scroll-thin w-[21rem] shrink-0 overflow-y-auto border-l border-line bg-surface max-xl:absolute max-xl:top-[5.6rem] max-xl:right-0 max-xl:bottom-0 max-xl:z-20 max-xl:shadow-pop max-md:w-full",
+            "scroll-thin w-[21rem] shrink-0 overflow-y-auto border-l border-line bg-surface max-xl:absolute max-xl:inset-y-0 max-xl:right-0 max-xl:z-20 max-xl:shadow-pop max-md:w-full",
             contextOpen ? "max-xl:block" : "max-xl:hidden",
           )}
           aria-label="Zeiterfassung und Kunde"

@@ -188,7 +188,36 @@ test.describe("Verwaltung", () => {
     await expect(page.getByText(/Mo, Di, Mi, Do, Fr 08:00–17:00 Uhr/).first()).toBeVisible();
 
     await page.getByRole("tab", { name: "Audit-Log" }).click();
-    await expect(page.getByRole("row").filter({ hasText: "user.create" }).first()).toBeVisible();
-    await expect(page.getByRole("row").filter({ hasText: "auth.login" }).first()).toBeVisible();
+    // Lesbare Einträge statt technischer Codes; der Code bleibt als Tooltip erhalten.
+    const created = page.getByRole("row").filter({ hasText: "Benutzer angelegt" }).first();
+    await expect(created).toContainText(`${email}; Agent`);
+    await expect(created.getByTitle("user.create")).toBeVisible();
+    await expect(page.getByRole("row").filter({ hasText: "Anmeldung" }).first()).toContainText("über die Entwicklungs-Anmeldung");
+    await expect(page.getByRole("table")).not.toContainText("user.create");
+  });
+});
+
+test.describe("Schmale Bildschirme", () => {
+  test("Ticketansicht auf dem Smartphone: Betreff lesbar, rechte Spalte ausklappbar", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await login(page, "admin");
+    const subject = `E2E Mobil ${Date.now()} mit einem bewusst langen Betreff für die schmale Kopfzeile`;
+    await createTicket(page, { customer: "Nordwind Logistik AG", subject, description: "Mobile Ansicht." });
+
+    // Der Betreff nutzt die volle Breite (zuvor blieb neben Nummer und Schaltflächen kaum Platz).
+    const heading = page.getByRole("heading", { name: subject });
+    const box = await heading.boundingBox();
+    expect(box!.width).toBeGreaterThan(250);
+    await expect(composer(page, "Öffentliche Antwort")).toBeVisible();
+
+    // Rechte Spalte (Zeit und Kunde) lässt sich ein- und ausblenden und liegt unter der Kopfzeile.
+    const context = page.getByRole("complementary", { name: "Zeiterfassung und Kunde" });
+    await expect(context).toBeHidden();
+    await page.getByRole("button", { name: "Zeit und Kunde ein- oder ausblenden" }).click();
+    await expect(context).toBeVisible();
+    const panel = await context.boundingBox();
+    const head = await heading.boundingBox();
+    expect(panel!.y).toBeGreaterThanOrEqual(head!.y + head!.height);
+    await expect(context.getByRole("button", { name: "Timer starten" })).toBeVisible();
   });
 });

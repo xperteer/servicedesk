@@ -1,0 +1,227 @@
+import { formatBytes, formatDateTime, formatMinutes, formatMoney } from "@/lib/format";
+import {
+  AUDIT_FIELD_LABEL,
+  CHANNEL_LABEL,
+  CONTRACT_STATUS_LABEL,
+  LINK_LABEL,
+  LINK_LABEL_INVERSE,
+  PRIORITY_LABEL,
+  QUOTA_PERIOD_LABEL,
+  ROLE_LABEL,
+  ROUNDING_LABEL,
+  STATUS_LABEL,
+} from "@/lib/labels";
+
+/**
+ * Lesbare Darstellung von Audit-Einträgen für das Audit-Log der Verwaltung.
+ * Im Protokoll selbst stehen stabile technische Werte (Aktionscodes, Aufzählungen, Cent, Minuten);
+ * hier werden sie für die Anzeige übersetzt. Unbekannte Aktionen und Felder bleiben sichtbar,
+ * statt zu verschwinden – ein Audit-Log darf nichts verschweigen.
+ */
+
+export type AuditEntryLike = {
+  action: string;
+  changes?: Record<string, { from: unknown; to: unknown }> | null;
+  metadata?: Record<string, unknown> | null;
+};
+
+export const AUDIT_ACTION_LABEL: Record<string, string> = {
+  "auth.login": "Anmeldung",
+  "auth.login_denied": "Anmeldung abgelehnt",
+  "auth.logout": "Abmeldung",
+  "ticket.create": "Ticket angelegt",
+  "ticket.update": "Ticket geändert",
+  "ticket.merge": "Tickets zusammengeführt",
+  "ticket.link": "Tickets verknüpft",
+  "ticket.unlink": "Verknüpfung entfernt",
+  "ticket.followup_due": "Wiedervorlage fällig",
+  "ticket.auto_close": "Ticket automatisch geschlossen",
+  "comment.create": "Nachricht geschrieben",
+  "attachment.upload": "Anhang hochgeladen",
+  "attachment.delete": "Anhang entfernt",
+  "time_entry.create": "Zeit gebucht",
+  "time_entry.update": "Zeitbuchung geändert",
+  "time_entry.delete": "Zeitbuchung gelöscht",
+  "time_entry.approve": "Zeitbuchung freigegeben",
+  "time_entry.unapprove": "Freigabe zurückgenommen",
+  "export.create": "Abrechnungsexport erstellt",
+  "export.download": "Abrechnungsexport abgerufen",
+  "organization.create": "Kunde angelegt",
+  "organization.update": "Kunde geändert",
+  "contact.create": "Ansprechpartner angelegt",
+  "contact.update": "Ansprechpartner geändert",
+  "contract.create": "Supportvertrag angelegt",
+  "contract.update": "Supportvertrag geändert",
+  "category.create": "Kategorie angelegt",
+  "category.update": "Kategorie geändert",
+  "service_type.create": "Leistungsart angelegt",
+  "service_type.update": "Leistungsart geändert",
+  "sla_policy.create": "SLA-Richtlinie angelegt",
+  "sla_policy.update": "SLA-Richtlinie geändert",
+  "sla_policy.delete": "SLA-Richtlinie gelöscht",
+  "user.create": "Benutzer angelegt",
+  "user.update": "Benutzer geändert",
+  "view.create": "Ansicht gespeichert",
+  "view.update": "Ansicht geändert",
+  "view.delete": "Ansicht gelöscht",
+};
+
+export function auditActionLabel(action: string): string {
+  return AUDIT_ACTION_LABEL[action] ?? action;
+}
+
+const LOGIN_METHOD_LABEL: Record<string, string> = { ENTRA: "über Microsoft Entra ID", DEV: "über die Entwicklungs-Anmeldung" };
+
+const LOGIN_DENIED_LABEL: Record<string, string> = {
+  not_provisioned: "kein Zugang eingerichtet",
+  inactive: "Benutzer deaktiviert",
+  foreign_tenant: "Konto aus fremdem Mandanten",
+  linked_elsewhere: "Benutzer ist mit einem anderen Entra-Konto verknüpft",
+  no_identity: "Konto liefert keinen Anmeldenamen",
+};
+
+const COMMENT_KIND_LABEL: Record<string, string> = { PUBLIC_REPLY: "Öffentliche Antwort", INTERNAL_NOTE: "Interne Notiz", CUSTOMER_MESSAGE: "Kundennachricht" };
+
+/** Aufzählungswerte je Feld. „status“ kommt bei Tickets und Verträgen vor – die Werte überschneiden sich nicht. */
+const ENUM_LABELS: Record<string, Record<string, string>> = {
+  status: { ...STATUS_LABEL, ...CONTRACT_STATUS_LABEL },
+  priority: PRIORITY_LABEL,
+  channel: CHANNEL_LABEL,
+  role: ROLE_LABEL,
+  quotaPeriod: QUOTA_PERIOD_LABEL,
+  roundingMode: ROUNDING_LABEL,
+};
+
+const MONEY_FIELDS = new Set(["defaultHourlyRateCents", "hourlyRateCents", "totalAmountCents"]);
+const DURATION_FIELDS = new Set(["durationMinutes", "billableMinutes", "includedMinutes", "totalBillableMinutes"]);
+const MINUTE_FIELDS = new Set(["roundingIncrementMinutes", "minimumMinutes"]);
+const DATETIME_FIELDS = new Set(["dueAt", "followUpAt"]);
+const DAY_FIELDS = new Set(["validFrom", "validTo"]);
+/** Verweise, zu denen das Protokoll nur die interne Kennung enthält – angezeigt wird, dass sie sich geändert haben. */
+const OPAQUE_REFERENCE_FIELDS = new Set(["slaPolicyId"]);
+
+const MAX_TEXT = 90;
+const shorten = (text: string) => (text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT - 1).trimEnd()}…` : text);
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const minutes = (value: unknown) => formatMinutes(Number(value));
+
+/** Kalendertag aus einem ISO-Wert – ohne Zeitzonenumrechnung, damit der Tag nicht verrutscht. */
+function dayText(value: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  return m ? `${m[3]}.${m[2]}.${m[1]}` : value;
+}
+
+/** Übersetzt einen einzelnen protokollierten Wert in lesbaren Text. */
+export function auditValue(field: string, value: unknown): string {
+  if (value === null || value === undefined || value === "") return "–";
+  if (typeof value === "boolean") return value ? "ja" : "nein";
+  if (Array.isArray(value)) return value.length ? shorten(value.map(String).join(", ")) : "–";
+  if (typeof value === "object") return "geändert";
+  const labels = ENUM_LABELS[field];
+  if (labels && typeof value === "string" && labels[value]) return labels[value];
+  if (MONEY_FIELDS.has(field)) return formatMoney(Number(value));
+  if (DURATION_FIELDS.has(field)) return minutes(value);
+  if (MINUTE_FIELDS.has(field)) return `${String(value)} Min.`;
+  if (DATETIME_FIELDS.has(field)) return formatDateTime(String(value));
+  if (DAY_FIELDS.has(field)) return dayText(String(value));
+  return shorten(String(value));
+}
+
+/** Dasselbe Feld heißt je nach Gegenstand anders: „description“ ist bei Zeitbuchungen die Tätigkeit, sonst eine Beschreibung. */
+function fieldLabel(field: string, action: string): string {
+  if (field === "description" && !action.startsWith("time_entry.")) return "Beschreibung";
+  return AUDIT_FIELD_LABEL[field] ?? field;
+}
+
+function describeChanges(entry: AuditEntryLike): string[] {
+  return Object.entries(entry.changes ?? {}).map(([field, change]) => {
+    const label = fieldLabel(field, entry.action);
+    return OPAQUE_REFERENCE_FIELDS.has(field) ? `${label}: geändert` : `${label}: ${auditValue(field, change.from)} → ${auditValue(field, change.to)}`;
+  });
+}
+
+/** Metadaten ohne eigene Formulierung: beschriftete Werte, interne Kennungen ausgeblendet. */
+function describePlainMetadata(entry: AuditEntryLike): string[] {
+  return Object.entries(entry.metadata ?? {})
+    .filter(([key, value]) => value !== null && value !== undefined && typeof value !== "object" && !/Ids?$/.test(key))
+    .map(([key, value]) => `${fieldLabel(key, entry.action)}: ${auditValue(key, value)}`);
+}
+
+/** Lesbare Details eines Audit-Eintrags, z. B. „Status: Zurückgestellt → Offen“. */
+export function describeAuditEntry(entry: AuditEntryLike): string {
+  const m = entry.metadata ?? {};
+  const text = (key: string) => (m[key] === null || m[key] === undefined ? "" : String(m[key]));
+  const parts: string[] = [];
+
+  switch (entry.action) {
+    case "auth.login":
+      parts.push(LOGIN_METHOD_LABEL[text("method")] ?? text("method"));
+      break;
+    case "auth.login_denied":
+      parts.push(`${text("email") || "unbekanntes Konto"}: ${LOGIN_DENIED_LABEL[text("reason")] ?? text("reason")}`);
+      break;
+    case "ticket.create":
+      parts.push(`Eingang: ${auditValue("channel", m.channel)}`, `Priorität: ${auditValue("priority", m.priority)}`);
+      break;
+    case "ticket.merge":
+      parts.push(m.role === "source" ? `in #${text("targetNumber")} zusammengeführt` : `#${text("sourceNumber")} in dieses Ticket zusammengeführt`);
+      break;
+    case "ticket.link": {
+      const labels: Record<string, string> = m.direction === "in" ? LINK_LABEL_INVERSE : LINK_LABEL;
+      parts.push(`${labels[text("type")] ?? text("type")} #${text("otherNumber")}`);
+      break;
+    }
+    case "ticket.unlink":
+      parts.push(`${(LINK_LABEL as Record<string, string>)[text("type")] ?? text("type")} #${text("otherNumber")}`);
+      break;
+    case "ticket.followup_due":
+      if (m.followUpAt) parts.push(`geplant für ${formatDateTime(text("followUpAt"))}`);
+      break;
+    case "ticket.auto_close":
+      parts.push(`${plural(Number(m.afterDays), "Tag", "Tage")} nach „Gelöst“`);
+      break;
+    case "comment.create": {
+      parts.push(COMMENT_KIND_LABEL[text("kind")] ?? text("kind"));
+      const attachments = Number(m.attachments ?? 0);
+      if (attachments > 0) parts.push(plural(attachments, "Anhang", "Anhänge"));
+      break;
+    }
+    case "attachment.upload":
+      parts.push(`${shorten(text("fileName"))} (${formatBytes(Number(m.sizeBytes))})`);
+      break;
+    case "attachment.delete":
+      parts.push(shorten(text("fileName")));
+      break;
+    case "time_entry.create":
+      parts.push(`${minutes(m.durationMinutes)} ${text("serviceType")}`.trim(), m.billable ? `abrechenbar ${minutes(m.billableMinutes)}` : "nicht abrechenbar");
+      if (m.source === "TIMER") parts.push("per Timer gemessen");
+      break;
+    case "time_entry.delete":
+      parts.push(`${minutes(m.durationMinutes)}: ${shorten(text("description"))}`);
+      break;
+    case "time_entry.approve":
+    case "time_entry.unapprove":
+      parts.push(`${minutes(m.durationMinutes)} geleistet`, `${minutes(m.billableMinutes)} abrechenbar`);
+      break;
+    case "export.create":
+      parts.push(`Export ${text("number")}`, plural(Number(m.entryCount), "Buchung", "Buchungen"), minutes(m.totalBillableMinutes), formatMoney(Number(m.totalAmountCents)));
+      break;
+    case "export.download":
+      parts.push(`Export ${text("number")}`);
+      break;
+    case "user.create":
+      parts.push(text("email"), auditValue("role", m.role));
+      break;
+    case "user.update":
+      parts.push(...describeChanges(entry));
+      if (Array.isArray(m.organizationIds)) parts.push(`Kundenzugriff: ${plural(m.organizationIds.length, "Kunde", "Kunden")}`);
+      break;
+    case "view.create":
+      parts.push(`${text("name")}${m.shared ? " (für alle sichtbar)" : ""}`);
+      break;
+    default:
+      // Änderungen an Tickets, Kunden, Verträgen, Zeitbuchungen …; sonst beschriftete Metadaten.
+      parts.push(...describeChanges(entry), ...describePlainMetadata(entry));
+  }
+  return parts.filter(Boolean).join("; ");
+}
