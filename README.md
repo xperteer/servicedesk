@@ -100,7 +100,7 @@ docs/                        Architektur, Betrieb, API
 
 ## Stand der Prüfung
 
-Automatisiert geprüft – 42 Unit-, 96 Integrations- und 18 End-to-End-Tests gegen PostgreSQL 16, Redis 7 und Chromium: alle fachlichen Abläufe der Phase 1 einschließlich Kundentrennung, Trennung öffentlich/intern, Zeiterfassung, Export und Worker. Zusätzlich wurde der Code von zwei unabhängigen Prüfläufen (Sicherheit, Qualität) durchgesehen; die Befunde sind behoben und durch `tests/integration/hardening.test.ts` abgesichert.
+Automatisiert geprüft – 49 Unit-, 96 Integrations- und 19 End-to-End-Tests gegen PostgreSQL 16, Redis 7 und Chromium: alle fachlichen Abläufe der Phase 1 einschließlich Kundentrennung, Trennung öffentlich/intern, Zeiterfassung, Export und Worker. Zusätzlich wurde der Code von zwei unabhängigen Prüfläufen (Sicherheit, Qualität) durchgesehen; die Befunde sind behoben und durch `tests/integration/hardening.test.ts` abgesichert.
 
 Nicht ausgeführt werden konnten in der Entwicklungsumgebung, in der dieses Repository entstand:
 
