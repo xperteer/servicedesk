@@ -1,0 +1,448 @@
+#!/usr/bin/env python3
+"""
+Attrappe der Azure CLI für den Trockenlauf von servicedesk-azure.sh (siehe ../dry-run.sh).
+
+Sie führt nichts in Azure aus, sondern merkt sich „angelegte“ Ressourcen in einem Verzeichnis,
+protokolliert jeden Aufruf und prüft die Angaben, bei denen ein Fehler in Azure teuer wäre
+(Kennwortregeln, Grenzen der Proben, YAML der Container Apps, Umleitungs-URI). Nachgebildet ist
+auch das Verhalten von Revisionen: Eine neue Revision entsteht nur, wenn sich die Definition
+(template) ändert – geänderte Geheimnisse allein erreichen laufende Container nicht.
+
+Die Befehle sind so nachgebildet, wie sie in der Dokumentation der Azure CLI beschrieben sind.
+Ein Ersatz für einen echten Lauf ist die Attrappe nicht.
+"""
+import json
+import os
+import re
+import shutil
+import sys
+
+import yaml
+
+STATE = os.environ["MOCK_AZ_STATE"]
+LOG = os.path.join(STATE, "calls.log")
+os.makedirs(STATE, exist_ok=True)
+
+argv = sys.argv[1:]
+with open(LOG, "a", encoding="utf-8") as log:
+    log.write(json.dumps(argv, ensure_ascii=False) + "\n")
+
+# Befehlswörter bis zur ersten Option; danach Optionen mit ihren Werten.
+words, options = [], {}
+i = 0
+while i < len(argv) and not argv[i].startswith("-"):
+    words.append(argv[i])
+    i += 1
+while i < len(argv):
+    arg = argv[i]
+    i += 1
+    if arg.startswith("-"):
+        values = []
+        while i < len(argv) and not (argv[i].startswith("-") and len(argv[i]) > 1 and not argv[i][1:2].isdigit()):
+            values.append(argv[i])
+            i += 1
+        options[arg] = values
+
+cmd = " ".join(words)
+
+
+def opt(*names, default=None):
+    for name in names:
+        if name in options:
+            return options[name][0] if options[name] else ""
+    return default
+
+
+def fail(message, code=1):
+    sys.stderr.write(f"ERROR: {message}\n")
+    sys.exit(code)
+
+
+def path_of(kind, name):
+    return os.path.join(STATE, kind, re.sub(r"[^A-Za-z0-9._-]", "_", name))
+
+
+def has(kind, name):
+    return os.path.exists(path_of(kind, name))
+
+
+def put(kind, name, content=""):
+    os.makedirs(os.path.join(STATE, kind), exist_ok=True)
+    with open(path_of(kind, name), "w", encoding="utf-8") as f:
+        f.write(content if isinstance(content, str) else json.dumps(content))
+
+
+def get(kind, name):
+    with open(path_of(kind, name), encoding="utf-8") as f:
+        return f.read()
+
+
+def out(value):
+    """Ausgabe wie `-o tsv`; bei `-o none` oder leerem Wert nichts."""
+    if opt("-o", "--output") == "none" or value is None:
+        return
+    print(value)
+
+
+def require(kind, name, label):
+    if not has(kind, name):
+        fail(f"({label}NotFound) The resource '{name}' was not found.", 3)
+
+
+def entra_apps():
+    folder = os.path.join(STATE, "entra")
+    if not os.path.isdir(folder):
+        return []
+    return [json.loads(get("entra", f)) for f in sorted(os.listdir(folder)) if f.startswith("app-")]
+
+
+query = opt("--query", default="")
+rg = opt("-g", "--resource-group", default="")
+name = opt("-n", "--name", default="")
+
+SUBSCRIPTION = "11111111-2222-3333-4444-555555555555"
+TENANT = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+ENV_DOMAIN = "happyriver-0a1b2c3d.germanywestcentral.azurecontainerapps.io"
+
+# Vorübergehender Fehler (Netz, Drosselung) für einen bestimmten Befehl – kein „nicht gefunden“.
+if os.environ.get("MOCK_TRANSIENT_ERROR") and os.environ["MOCK_TRANSIENT_ERROR"] == cmd:
+    fail("Connection aborted: Remote end closed connection without response")
+
+# ───────────── Konto ─────────────
+if cmd == "account show":
+    if os.environ.get("MOCK_NOT_LOGGED_IN") == "1":
+        fail("Please run 'az login' to setup account.")
+    out({"id": SUBSCRIPTION, "name": "Testabonnement", "tenantId": TENANT}[query])
+
+elif cmd == "provider show":
+    ns = opt("--namespace", "-n")
+    out("Registered" if has("provider", ns) or ns != "Microsoft.App" else "NotRegistered")
+elif cmd == "provider register":
+    put("provider", opt("--namespace", "-n"))
+
+# ───────────── Ressourcengruppe ─────────────
+elif cmd == "group create":
+    if not opt("-l", "--location"):
+        fail("--location fehlt")
+    if has("group", name):
+        fail("Die Attrappe erwartet kein group create für eine vorhandene Gruppe (würde Kennzeichnungen ersetzen)")
+    tags = dict(t.split("=", 1) for t in options.get("--tags", []))
+    put("group", name, {"location": opt("-l", "--location"), "tags": tags})
+elif cmd == "group show":
+    require("group", name, "ResourceGroup")
+    group = json.loads(get("group", name))
+    if query == "location":
+        out(group["location"])
+    elif query.startswith("tags."):
+        out((group.get("tags") or {}).get(query[5:]))
+elif cmd == "tag update":
+    match = re.fullmatch(r"/subscriptions/[^/]+/resourceGroups/([^/]+)", opt("--resource-id", default=""))
+    if not match or opt("--operation") != "Merge":
+        fail("tag update: erwartet --resource-id einer Ressourcengruppe und --operation Merge")
+    require("group", match.group(1), "ResourceGroup")
+    group = json.loads(get("group", match.group(1)))
+    group["tags"] = {**(group.get("tags") or {}), **dict(t.split("=", 1) for t in options["--tags"])}
+    put("group", match.group(1), group)
+elif cmd == "group delete":
+    if "--yes" not in options and "-y" not in options:
+        fail("group delete ohne --yes würde nachfragen")
+    for entry in os.listdir(STATE):
+        if entry not in ("calls.log", "curl.log", "last.out", "entra", "provider"):
+            shutil.rmtree(os.path.join(STATE, entry), ignore_errors=True)
+
+# ───────────── Netz ─────────────
+elif cmd == "network vnet show":
+    require("vnet", name, "VirtualNetwork")
+elif cmd == "network vnet create":
+    if has("vnet", name):
+        fail("vnet create für ein vorhandenes Netz – könnte Subnetze zurücksetzen")
+    put("vnet", name)
+elif cmd == "network vnet subnet show":
+    require("subnet", name, "Subnet")
+    if query == "id":
+        out(f"/subscriptions/{SUBSCRIPTION}/resourceGroups/{rg}/providers/Microsoft.Network/virtualNetworks/{opt('--vnet-name')}/subnets/{name}")
+elif cmd == "network vnet subnet create":
+    require("vnet", opt("--vnet-name"), "VirtualNetwork")
+    put("subnet", name, opt("--delegations", default=""))
+elif cmd == "network private-dns zone show":
+    require("dnszone", name, "PrivateDnsZone")
+elif cmd == "network private-dns zone create":
+    if not name.endswith(".postgres.database.azure.com"):
+        fail("Private DNS-Zone für PostgreSQL muss auf .postgres.database.azure.com enden")
+    put("dnszone", name)
+elif cmd == "network private-dns link vnet show":
+    require("dnslink", name, "VirtualNetworkLink")
+elif cmd == "network private-dns link vnet create":
+    require("dnszone", opt("-z", "--zone-name"), "PrivateDnsZone")
+    require("vnet", opt("-v", "--virtual-network"), "VirtualNetwork")
+    put("dnslink", name)
+
+# ───────────── Container Registry ─────────────
+elif cmd == "acr show":
+    if not has("acr", name):
+        fail(f"The resource with name '{name}' and type 'Microsoft.ContainerRegistry/registries' could not be found in subscription.", 3)
+elif cmd == "acr create":
+    if not re.fullmatch(r"[a-z0-9]{5,50}", name):
+        fail("Ungültiger Registry-Name")
+    put("acr", name)
+elif cmd == "acr build":
+    require("acr", opt("--registry", "-r"), "Registry")
+    if os.environ.get("MOCK_BUILD_FAILS") == "1":
+        fail("Run failed: Dockerfile-Schritt fehlgeschlagen")
+    source = argv[-1]
+    if not os.path.isfile(os.path.join(source, "Dockerfile")):
+        fail(f"Im Build-Kontext {source} fehlt das Dockerfile")
+    image = opt("--image", "-t")
+    if not re.fullmatch(r"[a-z0-9/_-]+:[A-Za-z0-9._-]+", image or ""):
+        fail(f"Ungültiger Image-Name: {image}")
+    put("image", image)
+elif cmd == "acr credential show":
+    out("Acr+Kennwort/123==")
+
+# ───────────── Speicher ─────────────
+elif cmd == "storage account show":
+    require("storage", name, "StorageAccount")
+elif cmd == "storage account create":
+    if not re.fullmatch(r"[a-z0-9]{3,24}", name):
+        fail("Ungültiger Name für das Speicherkonto")
+    put("storage", name)
+elif cmd == "storage account keys list":
+    out("U3RvcmFnZUtleQ==")
+elif cmd == "storage share-rm show":
+    require("share", name, "Share")
+elif cmd == "storage share-rm create":
+    require("storage", opt("--storage-account"), "StorageAccount")
+    put("share", name)
+
+# ───────────── PostgreSQL ─────────────
+elif cmd == "postgres flexible-server show":
+    require("pg", name, "Server")
+    if query == "fullyQualifiedDomainName":
+        out(f"{name}.postgres.database.azure.com")
+    elif query == "state":
+        out(os.environ.get("MOCK_PG_STATE", "Ready"))
+elif cmd in ("postgres flexible-server create", "postgres flexible-server update"):
+    password = opt("--admin-password", "-p")
+    if password is not None:
+        classes = sum(bool(re.search(p, password)) for p in (r"[a-z]", r"[A-Z]", r"[0-9]", r"[^A-Za-z0-9]"))
+        if not 8 <= len(password) <= 128 or classes < 3:
+            fail("Das Kennwort erfüllt die Regeln von PostgreSQL Flexible Server nicht")
+    if cmd.endswith("create"):
+        if has("pg", name):
+            fail("Server existiert bereits")
+        for required in ("--vnet", "--subnet", "--private-dns-zone"):
+            if required not in options:
+                fail(f"{required} fehlt – der Server wäre öffentlich erreichbar")
+        if "--public-access" in options:
+            fail("--public-access darf nicht mit privatem Zugriff kombiniert werden")
+        if get("subnet", opt("--subnet")) != "Microsoft.DBforPostgreSQL/flexibleServers":
+            fail("Subnetz ist nicht an PostgreSQL delegiert")
+        if "--yes" not in options and "-y" not in options:
+            fail("create ohne --yes würde nachfragen")
+    else:
+        require("pg", name, "Server")
+        if os.environ.get("MOCK_PG_UPDATE_FAILS") == "1":
+            fail("(ServerIsBusy) Der Server führt gerade einen anderen Vorgang aus.")
+    put("pg", name, password or "")
+elif cmd == "postgres flexible-server db create":
+    require("pg", opt("-s", "--server-name"), "Server")
+    accepted = os.environ.get("MOCK_PG_DB_FLAG", "--name")
+    if accepted not in options:
+        fail("unrecognized arguments: " + " ".join(k for k in options if k.startswith("--") and k not in ("--output",)), 2)
+    put("pgdb", opt(accepted))
+
+# ───────────── Entra ID ─────────────
+elif cmd == "ad signed-in-user show":
+    out(os.environ.get("MOCK_SIGNED_IN_UPN", "Stefan.Test@Xperteer.Example"))
+elif cmd == "ad app list":
+    match = re.fullmatch(r"displayName eq '(.*)'", opt("--filter", default=""))
+    if not match or query != "[].appId":
+        fail("ad app list: erwartet exakten Namensfilter und --query [].appId")
+    for app in entra_apps():
+        if app["displayName"] == match.group(1):
+            out(app["appId"])
+elif cmd == "ad app show":
+    if not has("entra", "app-" + opt("--id", default="")):
+        fail(f"Resource '{opt('--id')}' does not exist or one of its queried reference-property objects are not present.", 3)
+elif cmd in ("ad app create", "ad app update"):
+    if os.environ.get("MOCK_AD_FORBIDDEN") == "1":
+        fail("Insufficient privileges to complete the operation.")
+    redirect = opt("--web-redirect-uris")
+    if not re.fullmatch(r"https://[a-z0-9.-]+/api/auth/callback", redirect or ""):
+        fail(f"Unerwartete Umleitungs-URI: {redirect}")
+    if cmd.endswith("create"):
+        if opt("--sign-in-audience") != "AzureADMyOrg":
+            fail("Anmeldung muss auf den eigenen Mandanten beschränkt sein")
+        same = [a for a in entra_apps() if a["displayName"] == opt("--display-name")]
+        if len(same) > 1:
+            fail("More than one application have the same display name")
+        if same:
+            # Wie die echte CLI: Eine vorhandene Registrierung gleichen Namens wird übernommen und geändert.
+            app = same[0]
+            app["redirect"] = redirect
+            app["patched_by_create"] = True
+        else:
+            count = int(get("entra", "count")) + 1 if has("entra", "count") else 1
+            put("entra", "count", str(count))
+            app = {"appId": f"99999999-8888-7777-6666-{count:012d}", "displayName": opt("--display-name"), "redirect": redirect, "secrets": []}
+    else:
+        if not has("entra", "app-" + opt("--id")):
+            fail("App-Registrierung nicht gefunden", 3)
+        app = json.loads(get("entra", "app-" + opt("--id")))
+        app["redirect"] = redirect
+    put("entra", "app-" + app["appId"], app)
+    if cmd.endswith("create"):
+        out(app["appId"])
+elif cmd == "ad sp show":
+    if not has("entra", "sp-" + opt("--id", default="")):
+        fail(f"Resource '{opt('--id')}' does not exist or one of its queried reference-property objects are not present.", 3)
+elif cmd == "ad sp create":
+    # Direkt nach dem Anlegen ist die Registrierung nicht sofort überall bekannt.
+    lag = int(os.environ.get("MOCK_GRAPH_LAG", "0"))
+    seen = int(get("entra", "splag")) if has("entra", "splag") else 0
+    if seen < lag:
+        put("entra", "splag", str(seen + 1))
+        fail("When using this permission, the backing application of the service principal being created must in the local tenant")
+    put("entra", "sp-" + opt("--id"))
+elif cmd == "ad app credential reset":
+    app = json.loads(get("entra", "app-" + opt("--id")))
+    if "--append" not in options:
+        app["secrets"] = []  # ohne --append werden alle bisherigen Schlüssel ungültig
+    app["issued"] = app.get("issued", 0) + 1
+    # Bewusst mit Zeichen, die in YAML und in der Shell heikel sind.
+    secret = f"Q~8'x.Y_z-a\"b$c\\d#{app['issued']}: e"
+    app["secrets"].append({"keyId": f"key-{app['issued']}", "value": secret})
+    put("entra", "app-" + app["appId"], app)
+    out(secret)
+elif cmd == "ad app credential list":
+    app = json.loads(get("entra", "app-" + opt("--id")))
+    if query != "[].keyId":
+        fail("credential list: erwartet --query [].keyId")
+    for secret in app["secrets"]:
+        out(secret["keyId"])
+elif cmd == "ad app credential delete":
+    app = json.loads(get("entra", "app-" + opt("--id")))
+    if not any(s["keyId"] == opt("--key-id") for s in app["secrets"]):
+        fail("Schlüssel nicht gefunden", 3)
+    app["secrets"] = [s for s in app["secrets"] if s["keyId"] != opt("--key-id")]
+    put("entra", "app-" + app["appId"], app)
+elif cmd == "ad app delete":
+    os.remove(path_of("entra", "app-" + opt("--id")))
+
+# ───────────── Container Apps ─────────────
+elif cmd == "containerapp env show":
+    require("env", name, "ManagedEnvironment")
+    if query == "properties.defaultDomain":
+        out(ENV_DOMAIN)
+    elif query == "properties.provisioningState":
+        out("Succeeded")
+    elif query == "id":
+        out(f"/subscriptions/{SUBSCRIPTION}/resourceGroups/{rg}/providers/Microsoft.App/managedEnvironments/{name}")
+elif cmd == "containerapp env create":
+    subnet = opt("--infrastructure-subnet-resource-id", "-s", default="")
+    if not subnet.startswith("/subscriptions/"):
+        fail("Subnetz-ID fehlt")
+    if get("subnet", subnet.rsplit("/", 1)[-1]) != "Microsoft.App/environments":
+        fail("Subnetz ist nicht an Container Apps delegiert")
+    if not has("provider", "Microsoft.App"):
+        fail("Ressourcenanbieter Microsoft.App ist nicht registriert")
+    put("env", name)
+elif cmd == "containerapp env storage set":
+    require("env", name, "ManagedEnvironment")
+    for required in ("--storage-name", "--azure-file-account-name", "--azure-file-account-key", "--azure-file-share-name", "--access-mode"):
+        if not opt(required):
+            fail(f"{required} fehlt")
+    put("envstorage", opt("--storage-name"))
+elif cmd == "containerapp show":
+    require("app", name, "ContainerApp")
+    app = json.loads(get("app", name))
+    if query == "properties.latestRevisionName":
+        out(f"{name}--rev{app['revision']}")
+    elif query == "properties.latestReadyRevisionName":
+        out(f"{name}--rev{app['ready']}" if app["ready"] else None)
+    elif query.startswith("properties.template.containers[0].env[?name=='"):
+        wanted = re.search(r"name=='([A-Z_]+)'", query).group(1)
+        env = json.loads(app["template"])["containers"][0].get("env", []) if app["template"] else []
+        out(next((e.get("value") for e in env if e["name"] == wanted), None))
+elif cmd in ("containerapp create", "containerapp update"):
+    if cmd.endswith("update"):
+        require("app", name, "ContainerApp")
+        app = json.loads(get("app", name))
+    elif has("app", name):
+        fail("create für vorhandene App – erwartet wird update")
+    else:
+        app = {"revision": 0, "ready": 0, "template": None, "secrets": {}, "running_secrets": {}}
+    path = opt("--yaml")
+    if path:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        if (os.stat(path).st_mode & 0o077) != 0:
+            fail("YAML-Datei mit Geheimnissen ist für andere lesbar")
+        spec = yaml.safe_load(text)
+        props = spec["properties"]
+        if not props["environmentId"].startswith("/subscriptions/"):
+            fail("environmentId fehlt")
+        template = props["template"]
+        container = template["containers"][0]
+        secrets = {s["name"]: s["value"] for s in props["configuration"].get("secrets", [])}
+        for entry in container.get("env", []):
+            if ("value" in entry) == ("secretRef" in entry):
+                fail(f"Umgebungsvariable {entry['name']} braucht genau eines von value/secretRef")
+            if "value" in entry and not isinstance(entry["value"], str):
+                fail(f"Umgebungsvariable {entry['name']} ist keine Zeichenkette")
+            if "secretRef" in entry and entry["secretRef"] not in secrets:
+                fail(f"secretRef {entry['secretRef']} ist nicht definiert")
+        for registry in props["configuration"].get("registries", []):
+            if registry["passwordSecretRef"] not in secrets:
+                fail("Registry-Kennwort ist nicht als Geheimnis definiert")
+        volumes = {v["name"] for v in template.get("volumes", [])}
+        for mount in container.get("volumeMounts", []):
+            if mount["volumeName"] not in volumes:
+                fail("volumeMount ohne passendes Volume")
+        for volume in template.get("volumes", []):
+            if not has("envstorage", volume["storageName"]):
+                fail("Volume verweist auf eine Ablage, die in der Umgebung nicht eingerichtet ist")
+        cpu, memory = container["resources"]["cpu"], container["resources"]["memory"]
+        if (float(cpu), memory) not in ((0.25, "0.5Gi"), (0.5, "1Gi"), (0.5, "1.0Gi")):
+            fail("Unzulässige Kombination aus CPU und Speicher")
+        # Grenzen laut ARM-Referenz von Microsoft.App/containerApps.
+        for probe in container.get("probes", []):
+            if probe["type"] not in ("Startup", "Readiness", "Liveness"):
+                fail(f"Unbekannter Probentyp {probe['type']}")
+            limits = {"failureThreshold": (1, 10), "periodSeconds": (1, 240), "timeoutSeconds": (1, 240), "initialDelaySeconds": (0, 60), "successThreshold": (1, 10)}
+            for key, (low, high) in limits.items():
+                if key in probe and not low <= probe[key] <= high:
+                    fail(f"(ContainerAppProbe{key[0].upper() + key[1:]}OutOfRange) {key}={probe[key]} liegt außerhalb von {low}–{high}")
+        os.makedirs(os.path.join(STATE, "yaml"), exist_ok=True)
+        with open(os.path.join(STATE, "yaml", f"{name}.yaml"), "w", encoding="utf-8") as f:
+            f.write(text)
+        put("yamlpath", name, path)
+        new_template = json.dumps(template, sort_keys=True)
+        app["secrets"] = secrets
+    elif opt("--image"):
+        template = json.loads(app["template"])
+        template["containers"][0]["image"] = opt("--image")
+        new_template = json.dumps(template, sort_keys=True)
+        put("rolled", name, opt("--image"))
+    else:
+        fail("containerapp create/update ohne --yaml oder --image")
+    if new_template != app["template"]:
+        # Neue Revision: Erst sie übernimmt die aktuellen Geheimnisse.
+        app["template"] = new_template
+        app["revision"] += 1
+        if name not in os.environ.get("MOCK_NOT_READY", "").split(","):
+            app["ready"] = app["revision"]
+            app["running_secrets"] = dict(app["secrets"])
+    put("app", name, app)
+elif cmd == "containerapp secret show":
+    require("app", name, "ContainerApp")
+    app = json.loads(get("app", name))
+    wanted = opt("--secret-name")
+    if wanted not in app["secrets"]:
+        fail("Secret nicht gefunden", 3)
+    out("********" if os.environ.get("MOCK_MASKED_SECRETS") == "1" else app["secrets"][wanted])
+elif cmd in ("containerapp revision list", "containerapp logs show"):
+    pass
+
+else:
+    fail(f"Attrappe kennt den Befehl nicht: az {cmd}", 99)

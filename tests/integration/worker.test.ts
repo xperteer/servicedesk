@@ -1,10 +1,13 @@
+import { spawn } from "node:child_process";
 import { Queue, QueueEvents, Worker } from "bullmq";
 import { beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db";
 import { createCommentSchema, createTicketSchema } from "@/modules/tickets/schemas";
 import { addComment, createTicket, getTicket, getTimeline, updateTicket } from "@/modules/tickets/service";
 import { autoCloseSolved, dispatchOutbox, housekeeping, processFollowUps, scanSla } from "@/worker/jobs";
+import { JOBS } from "@/worker/jobs";
 import { redisConnection } from "@/worker/queue";
+import { ensureSchedulers } from "@/worker/schedulers";
 import { html, seedFixtures, type Fixtures } from "./helpers";
 
 let f: Fixtures;
@@ -50,6 +53,56 @@ describe("Outbox", () => {
       await queue.close();
     }
   });
+});
+
+describe("Zeitpläne der Hintergrundjobs", () => {
+  it("werden vollständig angelegt und nach einem Datenverlust in Redis wiederhergestellt", async () => {
+    const connection = redisConnection(process.env.REDIS_URL!);
+    const queue = new Queue(`sd-test-schedulers-${Date.now()}`, { connection });
+    const all = Object.keys(JOBS).sort();
+    try {
+      expect((await ensureSchedulers(queue)).sort()).toEqual(all);
+      expect(await queue.getJobSchedulersCount()).toBe(all.length);
+      const before = (await queue.getJobSchedulers(0, -1)).find((s) => s.key === "sla.scan");
+      expect(before?.every).toBe(JOBS["sla.scan"].everyMs);
+
+      // Vorhandene Zeitpläne bleiben unangetastet (kein Zurücksetzen des Takts bei jeder Prüfung).
+      expect(await ensureSchedulers(queue)).toEqual([]);
+      const after = (await queue.getJobSchedulers(0, -1)).find((s) => s.key === "sla.scan");
+      expect(after?.next).toBe(before?.next);
+
+      // Einzelner Zeitplan fehlt → nur dieser wird neu angelegt.
+      await queue.removeJobScheduler("sla.scan");
+      expect(await ensureSchedulers(queue)).toEqual(["sla.scan"]);
+
+      // Redis hat alle Daten der Queue verloren (z. B. Neustart ohne Persistenz).
+      await queue.obliterate({ force: true });
+      expect(await queue.getJobSchedulersCount()).toBe(0);
+      expect((await ensureSchedulers(queue)).sort()).toEqual(all);
+      expect(await queue.getJobSchedulersCount()).toBe(all.length);
+    } finally {
+      await queue.obliterate({ force: true });
+      await queue.close();
+    }
+  });
+});
+
+describe("Worker-Prozess ohne Redis", () => {
+  it("beendet sich nach begrenzter Wartezeit mit klarer Meldung, statt scheinbar gesund weiterzulaufen", async () => {
+    const child = spawn(process.execPath, ["--import", "tsx", "src/worker/main.ts"], {
+      // Port 1 ist geschlossen: Die Verbindung wird abgelehnt, wie bei falscher Adresse.
+      env: { ...process.env, REDIS_URL: "redis://127.0.0.1:1", WORKER_REDIS_TIMEOUT_MS: "1500", LOG_LEVEL: "info" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let output = "";
+    child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
+    child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
+    const code = await new Promise<number | null>((resolve) => child.on("exit", resolve));
+    expect(code).toBe(1);
+    expect(output).toContain("Worker konnte nicht gestartet werden");
+    expect(output).toMatch(/Redis ist nach \d+ s nicht erreichbar/);
+    expect(output).not.toContain("Worker gestartet");
+  }, 30_000);
 });
 
 describe("Wiedervorlagen", () => {

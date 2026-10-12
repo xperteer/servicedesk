@@ -61,6 +61,14 @@ docker compose up -d --build
 
 Startet Datenbank, Redis, einen einmaligen Migrationslauf, die Web-Anwendung und den Worker. Die Anwendung lauscht standardmäßig nur auf `127.0.0.1:3000` – gedacht für einen Reverse Proxy mit TLS davor (`APP_BIND` ändert das). Details zu Backup, Updates, TLS und Datenschutz: [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
+## Betrieb in Azure
+
+```bash
+infra/azure/servicedesk-azure.sh deploy    # z. B. in der Azure Cloud Shell
+```
+
+Setzt mit der Azure CLI alles auf: Container Apps (Web, Worker, Redis), PostgreSQL Flexible Server im privaten Netz, Azure Files für Anhänge und die App-Registrierung für die Entra-ID-Anmeldung – Region Frankfurt. Ablauf, Einstellungen, Sicherheit und offene Punkte: [docs/AZURE.md](docs/AZURE.md).
+
 ## Tests
 
 ```bash
@@ -68,6 +76,7 @@ npm run test:unit            # reine Logik: SLA, Rundung, Berechtigungen, Schema
 npm run test:integration     # Services, API-Routen, Worker gegen echte PostgreSQL- und Redis-Instanz
 npm run build && npm run test:e2e    # Playwright gegen den Produktions-Build
 npm run check                # Typprüfung + Lint + Unit- und Integrationstests
+npm run test:infra           # Trockenlauf des Azure-Skripts gegen eine nachgebildete Azure CLI
 ```
 
 Die Integrations- und E2E-Tests verwenden eigene Datenbanken (`servicedesk_test`, `servicedesk_e2e`), die `docker-compose.dev.yml` automatisch anlegt. Sie leeren diese Datenbanken und verweigern den Lauf, wenn der Datenbankname nicht auf `_test` bzw. `_e2e` endet. Für E2E einmalig `npx playwright install chromium` ausführen.
@@ -91,7 +100,8 @@ src/
 tests/
   integration/               Vitest gegen echte Datenbank
   e2e/                       Playwright
-docs/                        Architektur, Betrieb, API
+infra/azure/                 Bereitstellung in Azure (Azure CLI) mit Trockenlauf-Test
+docs/                        Architektur, Betrieb, Azure, API
 ```
 
 ## Tastaturkürzel
@@ -100,12 +110,13 @@ docs/                        Architektur, Betrieb, API
 
 ## Stand der Prüfung
 
-Automatisiert geprüft – 49 Unit-, 96 Integrations- und 19 End-to-End-Tests gegen PostgreSQL 16, Redis 7 und Chromium: alle fachlichen Abläufe der Phase 1 einschließlich Kundentrennung, Trennung öffentlich/intern, Zeiterfassung, Export und Worker. Zusätzlich wurde der Code von zwei unabhängigen Prüfläufen (Sicherheit, Qualität) durchgesehen; die Befunde sind behoben und durch `tests/integration/hardening.test.ts` abgesichert.
+Automatisiert geprüft – 49 Unit-, 98 Integrations- und 19 End-to-End-Tests gegen PostgreSQL 16, Redis 7 und Chromium: alle fachlichen Abläufe der Phase 1 einschließlich Kundentrennung, Trennung öffentlich/intern, Zeiterfassung, Export und Worker. Zusätzlich wurde der Code von zwei unabhängigen Prüfläufen (Sicherheit, Qualität) durchgesehen; die Befunde sind behoben und durch `tests/integration/hardening.test.ts` abgesichert.
 
 Nicht ausgeführt werden konnten in der Entwicklungsumgebung, in der dieses Repository entstand:
 
-- **`docker compose up`** – dort lief kein Docker-Daemon. Dockerfile und Compose-Dateien sind geschrieben, aber ungetestet.
+- **`docker compose up` und der Image-Build** – Docker Hub war dort gesperrt, es ließen sich keine Basis-Images laden. Die Schritte des Dockerfiles sind auf Dateiebene nachgestellt (Installation nur aus den Paketdateien, Build ohne `.env`, Start von Web-App, Stammdaten und Worker allein aus den ins Image kopierten Dateien); der eigentliche Image-Build und die Compose-Dateien sind ungetestet.
+- **Bereitstellung in Azure** – Azure war dort nicht erreichbar. Das Skript ist gegen die Dokumentation der Azure CLI und in einem Trockenlauf geprüft, aber noch nie gegen ein Abonnement gelaufen (siehe [docs/AZURE.md](docs/AZURE.md)).
 - **Anmeldung gegen einen echten Entra-ID-Mandanten** – es lagen keine Zugangsdaten vor. Getestet sind Zuordnung und Berechtigung der Benutzer, Sitzungen und der Entwicklungsadapter.
 - **`prisma migrate deploy` über die Prisma-CLI** – der Download der Prisma-Engine war dort gesperrt. Die Migrationen wurden mit der offiziellen WebAssembly-Variante derselben Engine erzeugt, angewendet und auf Abweichungen zum Schema geprüft (keine).
 
-Diese drei Punkte sollten beim ersten Aufsetzen auf einem eigenen Rechner bewusst geprüft werden.
+Diese Punkte sollten beim ersten Aufsetzen bewusst geprüft werden.

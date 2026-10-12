@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Attrappe für curl im Trockenlauf: beantwortet die Health-Abfrage mit dem Statuscode aus MOCK_HEALTH (Standard 200).
+printf '%s\n' "$*" >>"$MOCK_AZ_STATE/curl.log"
+printf '%s' "${MOCK_HEALTH:-200}"

@@ -1,0 +1,8 @@
+# Einheitliche Zeilenenden. Shell-Skripte und Dateien, die in Linux-Containern laufen, immer mit LF –
+# auch wenn das Repository unter Windows ausgecheckt wird.
+* text=auto
+*.sh text eol=lf
+Dockerfile text eol=lf
+infra/azure/test/mock/* text eol=lf
+*.sql text eol=lf
+*.png binary
