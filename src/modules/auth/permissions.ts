@@ -1,0 +1,69 @@
+import type { Ctx, OrgScope } from "@/lib/context";
+import { ForbiddenError, NotFoundError, UnauthorizedError } from "@/lib/errors";
+import type { UserRole } from "@/generated/prisma/enums";
+
+export const PERMISSIONS = [
+  "ticket.read",
+  "ticket.write",
+  "customer.read",
+  "customer.write",
+  "contract.write",
+  "time.read",
+  "time.write",
+  /** Freigabe fremder Buchungen (eigene darf jeder mit time.write freigeben). */
+  "time.approveAny",
+  "time.export",
+  "view.manageShared",
+  "catalog.manage",
+  "user.manage",
+  "audit.read",
+] as const;
+
+export type Permission = (typeof PERMISSIONS)[number];
+
+const AGENT: Permission[] = ["ticket.read", "ticket.write", "customer.read", "customer.write", "time.read", "time.write"];
+
+export const ROLE_PERMISSIONS: Record<UserRole, ReadonlySet<Permission>> = {
+  ADMIN: new Set(PERMISSIONS),
+  AGENT: new Set(AGENT),
+};
+
+export function can(ctx: Ctx, permission: Permission): boolean {
+  if (ctx.actorType !== "USER") return true; // Worker/System handeln mit vollen Rechten.
+  if (!ctx.user) return false;
+  return ROLE_PERMISSIONS[ctx.user.role].has(permission);
+}
+
+export function assertCan(ctx: Ctx, permission: Permission): void {
+  if (ctx.actorType === "USER" && !ctx.user) throw new UnauthorizedError();
+  if (!can(ctx, permission)) throw new ForbiddenError();
+}
+
+export function requireUser(ctx: Ctx) {
+  if (!ctx.user) throw new UnauthorizedError();
+  return ctx.user;
+}
+
+// ───────────── Kundentrennung ─────────────
+
+export function hasOrgAccess(scope: OrgScope, organizationId: string): boolean {
+  return scope.kind === "all" || scope.organizationIds.includes(organizationId);
+}
+
+/**
+ * Wirft „nicht gefunden“ (nicht „verboten“), damit die Existenz fremder Kundendaten
+ * nicht über Fehlermeldungen erkennbar wird.
+ */
+export function assertOrgAccess(ctx: Ctx, organizationId: string, what = "Eintrag"): void {
+  if (!hasOrgAccess(ctx.scope, organizationId)) throw new NotFoundError(what);
+}
+
+/** Prisma-Filter für Tabellen mit Spalte `organizationId`. */
+export function orgScopeWhere(ctx: Ctx): { organizationId?: { in: string[] } } {
+  return ctx.scope.kind === "all" ? {} : { organizationId: { in: ctx.scope.organizationIds } };
+}
+
+/** Prisma-Filter für die Tabelle `Organization` selbst. */
+export function orgIdWhere(ctx: Ctx): { id?: { in: string[] } } {
+  return ctx.scope.kind === "all" ? {} : { id: { in: ctx.scope.organizationIds } };
+}

@@ -1,0 +1,700 @@
+// xperteer AI ServiceDesk – Datenmodell (Phase 1)
+//
+// Leitlinien:
+//  * Jede kundenbezogene Tabelle trägt `organizationId`. Zusammengesetzte Fremdschlüssel
+//    (id, organizationId) verhindern auf Datenbankebene, dass z. B. ein Ticket auf einen
+//    Ansprechpartner oder Vertrag eines anderen Kunden zeigt.
+//  * Öffentliche Antworten und interne Notizen sind über `Comment.visibility` getrennt;
+//    ein Trigger (siehe Migration) verbietet nachträgliche Änderungen der Sichtbarkeit.
+//  * Geldbeträge in Cent (Int), Zeiten in Minuten (Int).
+//  * Erweiterungen der Phasen 2–5 sind in docs/ARCHITECTURE.md beschrieben.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────────── Benutzer & Sitzungen ─────────────────────────────
+
+enum UserRole {
+  ADMIN
+  AGENT
+}
+
+enum AuthMethod {
+  ENTRA
+  DEV
+}
+
+model User {
+  id                        String    @id @default(cuid())
+  email                     String    @unique
+  name                      String
+  role                      UserRole  @default(AGENT)
+  isActive                  Boolean   @default(true)
+  /// Objekt-ID (oid) des Benutzers in Microsoft Entra ID.
+  entraObjectId             String?   @unique
+  /// true: Benutzer sieht nur Kunden aus `organizationAccess`.
+  restrictedToOrganizations Boolean   @default(false)
+  lastLoginAt               DateTime?
+  createdAt                 DateTime  @default(now())
+  updatedAt                 DateTime  @updatedAt
+
+  sessions           Session[]
+  organizationAccess UserOrganizationAccess[]
+  assignedTickets    Ticket[]                 @relation("TicketAssignee")
+  createdTickets     Ticket[]                 @relation("TicketCreator")
+  comments           Comment[]
+  attachments        Attachment[]
+  timeEntries        TimeEntry[]              @relation("TimeEntryUser")
+  approvedEntries    TimeEntry[]              @relation("TimeEntryApprover")
+  timers             Timer[]
+  views              TicketView[]
+  exportBatches      ExportBatch[]
+  notifications      Notification[]
+  auditLogs          AuditLog[]
+  ticketLinks        TicketLink[]
+}
+
+model Session {
+  id         String     @id @default(cuid())
+  /// SHA-256 des Sitzungstokens; das Token selbst liegt nur im Cookie.
+  tokenHash  String     @unique
+  userId     String
+  authMethod AuthMethod
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime   @default(now())
+  lastSeenAt DateTime   @default(now())
+  expiresAt  DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model UserOrganizationAccess {
+  userId         String
+  organizationId String
+  createdAt      DateTime @default(now())
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@id([userId, organizationId])
+}
+
+// ───────────────────────────── Kunden ─────────────────────────────
+
+model Organization {
+  id                     String   @id @default(cuid())
+  name                   String
+  /// Kundennummer, z. B. der CardCode aus SAP Business One.
+  customerNumber         String?  @unique
+  /// E-Mail-Domains zur Kundenidentifikation (Phase 2).
+  domains                String[] @default([])
+  website                String?
+  phone                  String?
+  address                String?
+  notes                  String?
+  /// Freitext zur Systemlandschaft (SAP-Version, Datenbank, Schnittstellen …).
+  technicalNotes         String?
+  defaultHourlyRateCents Int?
+  isActive               Boolean  @default(true)
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  contacts    Contact[]
+  contracts   SupportContract[]
+  tickets     Ticket[]
+  userAccess  UserOrganizationAccess[]
+  comments    Comment[]
+  attachments Attachment[]
+  timeEntries TimeEntry[]
+
+  @@index([name])
+}
+
+model Contact {
+  id             String   @id @default(cuid())
+  organizationId String
+  firstName      String?
+  lastName       String
+  email          String?
+  phone          String?
+  mobile         String?
+  position       String?
+  notes          String?
+  isPrimary      Boolean  @default(false)
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  tickets      Ticket[]
+  comments     Comment[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, email])
+  @@index([email])
+  @@index([lastName])
+}
+
+// ───────────────────────────── Verträge, SLA, Leistungsarten ─────────────────────────────
+
+model SlaPolicy {
+  id              String   @id @default(cuid())
+  name            String   @unique
+  description     String?
+  isDefault       Boolean  @default(false)
+  /// IANA-Zeitzone für die Geschäftszeiten.
+  timezone        String   @default("Europe/Berlin")
+  /// ISO-Wochentage (1 = Montag … 7 = Sonntag), an denen die SLA-Uhr läuft.
+  workdays        Int[]    @default([1, 2, 3, 4, 5])
+  /// Beginn/Ende der Geschäftszeit in Minuten ab Mitternacht.
+  dayStartMinutes Int      @default(480)
+  dayEndMinutes   Int      @default(1020)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  targets   SlaTarget[]
+  contracts SupportContract[]
+  tickets   Ticket[]
+}
+
+model SlaTarget {
+  id                   String         @id @default(cuid())
+  policyId             String
+  priority             TicketPriority
+  firstResponseMinutes Int
+  resolutionMinutes    Int
+
+  policy SlaPolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+
+  @@unique([policyId, priority])
+}
+
+enum ContractStatus {
+  ACTIVE
+  ENDED
+}
+
+enum QuotaPeriod {
+  NONE
+  MONTH
+  QUARTER
+  YEAR
+  TOTAL
+}
+
+enum RoundingMode {
+  NONE
+  UP
+  NEAREST
+}
+
+model SupportContract {
+  id                       String         @id @default(cuid())
+  organizationId           String
+  name                     String
+  contractNumber           String?
+  status                   ContractStatus @default(ACTIVE)
+  validFrom                DateTime       @db.Date
+  validTo                  DateTime?      @db.Date
+  slaPolicyId              String?
+  /// Standard-Stundensatz des Vertrags in Cent.
+  hourlyRateCents          Int
+  /// Enthaltenes Supportkontingent je Periode in Minuten (null = kein Kontingent).
+  includedMinutes          Int?
+  quotaPeriod              QuotaPeriod    @default(NONE)
+  roundingMode             RoundingMode   @default(UP)
+  roundingIncrementMinutes Int            @default(15)
+  minimumMinutes           Int            @default(0)
+  /// Standardvertrag für neue Tickets des Kunden.
+  isDefault                Boolean        @default(false)
+  notes                    String?
+  createdAt                DateTime       @default(now())
+  updatedAt                DateTime       @updatedAt
+
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  slaPolicy    SlaPolicy?     @relation(fields: [slaPolicyId], references: [id], onDelete: SetNull)
+  rates        ContractRate[]
+  tickets      Ticket[]
+  timeEntries  TimeEntry[]
+
+  @@unique([id, organizationId])
+  @@index([organizationId, status])
+}
+
+model ContractRate {
+  contractId      String
+  serviceTypeId   String
+  hourlyRateCents Int
+
+  contract    SupportContract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  serviceType ServiceType     @relation(fields: [serviceTypeId], references: [id], onDelete: Cascade)
+
+  @@id([contractId, serviceTypeId])
+}
+
+/// Leistungsart (z. B. Support, Beratung, Entwicklung).
+model ServiceType {
+  id                     String   @id @default(cuid())
+  name                   String   @unique
+  /// Kürzel für Exporte, z. B. die Artikelnummer in SAP Business One.
+  code                   String?  @unique
+  defaultHourlyRateCents Int?
+  billableByDefault      Boolean  @default(true)
+  isActive               Boolean  @default(true)
+  sortOrder              Int      @default(0)
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  contractRates ContractRate[]
+  timeEntries   TimeEntry[]
+}
+
+// ───────────────────────────── Tickets ─────────────────────────────
+
+enum TicketStatus {
+  NEW
+  OPEN
+  PENDING
+  ON_HOLD
+  SOLVED
+  CLOSED
+}
+
+enum TicketPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+enum TicketChannel {
+  MANUAL
+  PHONE
+  EMAIL
+  API
+}
+
+enum BillingStatus {
+  /// Keine Zeiten gebucht.
+  NO_TIME
+  /// Nur nicht abrechenbare Zeiten.
+  NOT_BILLABLE
+  /// Abrechenbare Zeiten, noch nicht vollständig freigegeben.
+  OPEN
+  /// Alle abrechenbaren Zeiten freigegeben, noch nicht exportiert.
+  APPROVED
+  /// Alle abrechenbaren Zeiten exportiert.
+  EXPORTED
+}
+
+model Category {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  color       String   @default("slate")
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  tickets Ticket[]
+}
+
+model Tag {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  createdAt DateTime @default(now())
+
+  tickets TicketTag[]
+}
+
+model TicketTag {
+  ticketId String
+  tagId    String
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  tag    Tag    @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([ticketId, tagId])
+  @@index([tagId])
+}
+
+model Ticket {
+  id             String         @id @default(cuid())
+  number         Int            @unique @default(autoincrement())
+  subject        String
+  /// Klartext der ursprünglichen Anfrage (die Anfrage ist zusätzlich die erste Nachricht).
+  description    String
+  organizationId String
+  contactId      String?
+  assigneeId     String?
+  createdById    String?
+  status         TicketStatus   @default(NEW)
+  priority       TicketPriority @default(NORMAL)
+  channel        TicketChannel  @default(MANUAL)
+  categoryId     String?
+  contractId     String?
+
+  // SLA
+  slaPolicyId        String?
+  firstResponseDueAt DateTime?
+  resolutionDueAt    DateTime?
+  firstRespondedAt   DateTime?
+  /// Gesetzt, solange die Lösungs-SLA pausiert ist (Status „Wartet auf Kunde“ oder „Zurückgestellt“).
+  slaPausedAt        DateTime?
+  /// Summe der bisher pausierten Geschäftsminuten (verlängert die Lösungsfrist).
+  slaPausedMinutes   Int       @default(0)
+  solvedAt           DateTime?
+  closedAt           DateTime?
+
+  /// Manuell gesetztes Fälligkeitsdatum.
+  dueAt        DateTime?
+  /// Wiedervorlage.
+  followUpAt   DateTime?
+  followUpNote String?
+
+  billingStatus BillingStatus @default(NO_TIME)
+  mergedIntoId  String?
+
+  lastCustomerMessageAt DateTime?
+  lastAgentReplyAt      DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  contact      Contact?         @relation(fields: [contactId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  contract     SupportContract? @relation(fields: [contractId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  assignee     User?            @relation("TicketAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  createdBy    User?            @relation("TicketCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  category     Category?        @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  slaPolicy    SlaPolicy?       @relation(fields: [slaPolicyId], references: [id], onDelete: SetNull)
+  mergedInto   Ticket?          @relation("TicketMerge", fields: [mergedIntoId], references: [id], onDelete: SetNull)
+  mergedFrom   Ticket[]         @relation("TicketMerge")
+
+  tags          TicketTag[]
+  comments      Comment[]
+  attachments   Attachment[]
+  timeEntries   TimeEntry[]
+  timers        Timer[]
+  linksOut      TicketLink[]   @relation("LinkSource")
+  linksIn       TicketLink[]   @relation("LinkTarget")
+  notifications Notification[]
+
+  @@unique([id, organizationId])
+  @@index([status, updatedAt])
+  @@index([assigneeId, status])
+  @@index([organizationId, status])
+  @@index([followUpAt])
+  @@index([resolutionDueAt])
+  @@index([createdAt])
+}
+
+enum CommentVisibility {
+  /// Öffentliche Antwort – für den Kunden bestimmt.
+  PUBLIC
+  /// Interne Notiz – verlässt niemals das System.
+  INTERNAL
+}
+
+enum AuthorType {
+  AGENT
+  CONTACT
+  SYSTEM
+}
+
+model Comment {
+  id              String            @id @default(cuid())
+  ticketId        String
+  organizationId  String
+  visibility      CommentVisibility
+  authorType      AuthorType
+  authorUserId    String?
+  authorContactId String?
+  bodyHtml        String
+  bodyText        String
+  createdAt       DateTime          @default(now())
+  editedAt        DateTime?
+
+  ticket        Ticket       @relation(fields: [ticketId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  organization  Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  authorUser    User?        @relation(fields: [authorUserId], references: [id], onDelete: SetNull)
+  authorContact Contact?     @relation(fields: [authorContactId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  attachments   Attachment[]
+
+  @@unique([id, ticketId])
+  @@index([ticketId, createdAt])
+}
+
+model Attachment {
+  id             String    @id @default(cuid())
+  organizationId String
+  ticketId       String
+  /// null, solange der Upload noch keiner Nachricht zugeordnet ist.
+  commentId      String?
+  uploadedById   String?
+  fileName       String
+  /// Per Inhaltsanalyse ermittelter MIME-Typ (nicht der vom Client gemeldete).
+  mimeType       String
+  sizeBytes      Int
+  sha256         String
+  storageKey     String    @unique
+  createdAt      DateTime  @default(now())
+
+  ticket       Ticket       @relation(fields: [ticketId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  comment      Comment?     @relation(fields: [commentId, ticketId], references: [id, ticketId], onDelete: Restrict)
+  uploadedBy   User?        @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([ticketId])
+  @@index([commentId])
+}
+
+enum LinkType {
+  RELATES_TO
+  DUPLICATE_OF
+  BLOCKS
+  CAUSED_BY
+  FOLLOW_UP_OF
+}
+
+model TicketLink {
+  id          String   @id @default(cuid())
+  sourceId    String
+  targetId    String
+  type        LinkType
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  source    Ticket @relation("LinkSource", fields: [sourceId], references: [id], onDelete: Cascade)
+  target    Ticket @relation("LinkTarget", fields: [targetId], references: [id], onDelete: Cascade)
+  createdBy User?  @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@unique([sourceId, targetId, type])
+  @@index([targetId])
+}
+
+/// Gespeicherte Ticketansicht (Filter + Sortierung).
+model TicketView {
+  id        String   @id @default(cuid())
+  name      String
+  /// null = gemeinsame Ansicht für alle Benutzer.
+  ownerId   String?
+  /// Schlüssel fest eingebauter Standardansichten (nicht löschbar).
+  systemKey String?  @unique
+  filter    Json
+  sortField String   @default("updatedAt")
+  sortDir   String   @default("desc")
+  position  Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  owner User? @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId])
+}
+
+// ───────────────────────────── Zeiterfassung ─────────────────────────────
+
+enum TimeEntryStatus {
+  DRAFT
+  APPROVED
+  EXPORTED
+}
+
+enum TimeEntrySource {
+  MANUAL
+  TIMER
+}
+
+model TimeEntry {
+  id              String          @id @default(cuid())
+  ticketId        String
+  organizationId  String
+  userId          String
+  serviceTypeId   String
+  contractId      String?
+  workDate        DateTime        @db.Date
+  startedAt       DateTime?
+  endedAt         DateTime?
+  /// Tatsächlich geleistete Minuten.
+  durationMinutes Int
+  /// Nach Rundungsregel abzurechnende Minuten (0 bei nicht abrechenbar).
+  billableMinutes Int
+  billable        Boolean
+  description     String
+  /// Zum Buchungszeitpunkt gültiger Stundensatz (Momentaufnahme).
+  hourlyRateCents Int
+  amountCents     Int
+  status          TimeEntryStatus @default(DRAFT)
+  source          TimeEntrySource @default(MANUAL)
+  approvedById    String?
+  approvedAt      DateTime?
+  exportBatchId   String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  ticket       Ticket           @relation(fields: [ticketId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  user         User             @relation("TimeEntryUser", fields: [userId], references: [id], onDelete: Restrict)
+  serviceType  ServiceType      @relation(fields: [serviceTypeId], references: [id], onDelete: Restrict)
+  contract     SupportContract? @relation(fields: [contractId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  approvedBy   User?            @relation("TimeEntryApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+  exportBatch  ExportBatch?     @relation(fields: [exportBatchId], references: [id], onDelete: Restrict)
+
+  @@index([ticketId])
+  @@index([organizationId, workDate])
+  @@index([userId, workDate])
+  @@index([status])
+  @@index([exportBatchId])
+}
+
+enum TimerState {
+  RUNNING
+  PAUSED
+}
+
+/// Explizit gestarteter Timer. Eine geöffnete Ticketseite erzeugt niemals Arbeitszeit.
+model Timer {
+  id                 String     @id @default(cuid())
+  userId             String
+  ticketId           String
+  state              TimerState @default(RUNNING)
+  startedAt          DateTime   @default(now())
+  lastResumedAt      DateTime?
+  accumulatedSeconds Int        @default(0)
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, ticketId])
+}
+
+/// Protokollierter, unveränderlicher CSV-Export abrechnungsfähiger Leistungen.
+model ExportBatch {
+  id                   String   @id @default(cuid())
+  number               Int      @unique @default(autoincrement())
+  createdById          String?
+  createdAt            DateTime @default(now())
+  entryCount           Int
+  totalBillableMinutes Int
+  totalAmountCents     Int
+  filter               Json
+  csv                  String
+  csvSha256            String
+
+  createdBy User?       @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  entries   TimeEntry[]
+}
+
+// ───────────────────────────── Querschnitt ─────────────────────────────
+
+enum ActorType {
+  USER
+  SYSTEM
+  WORKER
+}
+
+/// Unveränderliches Änderungsprotokoll; dient zugleich als Ticket-Verlauf.
+model AuditLog {
+  id             String    @id @default(cuid())
+  at             DateTime  @default(now())
+  actorType      ActorType @default(USER)
+  actorUserId    String?
+  action         String
+  entityType     String
+  entityId       String
+  organizationId String?
+  ticketId       String?
+  changes        Json?
+  metadata       Json?
+  ip             String?
+  requestId      String?
+
+  actor User? @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([ticketId, at])
+  @@index([entityType, entityId, at])
+  @@index([at])
+  @@index([actorUserId, at])
+}
+
+/// Transaktionale Outbox: Ereignisse werden in derselben Transaktion wie die
+/// fachliche Änderung geschrieben und vom Worker verarbeitet.
+model OutboxEvent {
+  id             String    @id @default(cuid())
+  type           String
+  aggregateType  String
+  aggregateId    String
+  organizationId String?
+  payload        Json
+  createdAt      DateTime  @default(now())
+  processedAt    DateTime?
+  attempts       Int       @default(0)
+  lastError      String?
+
+  @@index([processedAt, createdAt])
+}
+
+enum NotificationType {
+  TICKET_ASSIGNED
+  FOLLOW_UP_DUE
+  DUE_DATE_REACHED
+  SLA_AT_RISK
+  SLA_BREACHED
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  type      NotificationType
+  title     String
+  body      String?
+  ticketId  String?
+  /// Verhindert doppelte Benachrichtigungen für dasselbe Ereignis.
+  dedupeKey String?          @unique
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ticket Ticket? @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt, createdAt])
+}
+
+enum SearchSourceType {
+  TICKET
+  COMMENT
+}
+
+/// Zentraler Suchindex (Volltext). Phase 3 ergänzt hier die Embedding-Spalte (pgvector)
+/// und weitere Quellen (Wissensartikel, Dokumente, Logdateien).
+model SearchDocument {
+  id             String                   @id @default(cuid())
+  sourceType     SearchSourceType
+  sourceId       String
+  organizationId String?
+  ticketId       String?
+  visibility     CommentVisibility
+  title          String
+  content        String
+  /// Wird per Trigger aus title/content berechnet (siehe Migration).
+  tsv            Unsupported("tsvector")?
+  updatedAt      DateTime                 @updatedAt
+
+  @@unique([sourceType, sourceId])
+  @@index([tsv], type: Gin)
+  @@index([organizationId])
+  @@index([ticketId])
+}

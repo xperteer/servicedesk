@@ -1,0 +1,100 @@
+# Betrieb der gesamten Anwendung: PostgreSQL (mit pgvector), Redis, Migration, Web, Worker.
+#
+#   cp .env.example .env    # Werte anpassen, mindestens POSTGRES_PASSWORD, APP_URL und die ENTRA_*-Variablen
+#   docker compose up -d --build
+#
+name: xperteer-servicedesk
+
+x-app-environment: &app-environment
+  # Fest verdrahtet: Dieses Compose-Setup ist für den Produktivbetrieb gedacht.
+  APP_ENV: production
+  AUTH_DEV_LOGIN: "false"
+  APP_URL: ${APP_URL:?APP_URL muss gesetzt sein, z. B. https://servicedesk.example.de}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  DATABASE_URL: postgresql://servicedesk:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD muss gesetzt sein}@db:5432/servicedesk
+  REDIS_URL: redis://redis:6379
+  STORAGE_DIR: /data/storage
+  MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-25}
+  SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-12}
+  SESSION_MAX_HOURS: ${SESSION_MAX_HOURS:-168}
+  AUTO_CLOSE_SOLVED_AFTER_DAYS: ${AUTO_CLOSE_SOLVED_AFTER_DAYS:-14}
+  ENTRA_TENANT_ID: ${ENTRA_TENANT_ID:-}
+  ENTRA_CLIENT_ID: ${ENTRA_CLIENT_ID:-}
+  ENTRA_CLIENT_SECRET: ${ENTRA_CLIENT_SECRET:-}
+  ENTRA_AUTO_PROVISION: ${ENTRA_AUTO_PROVISION:-false}
+  INITIAL_ADMIN_EMAILS: ${INITIAL_ADMIN_EMAILS:-}
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: servicedesk
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: servicedesk
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U servicedesk -d servicedesk"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Einmaliger Lauf vor jedem Start: Migrationen anwenden und Basis-Stammdaten sicherstellen.
+  migrate:
+    build: .
+    restart: "no"
+    command: ["sh", "-c", "npx prisma migrate deploy && node --import tsx prisma/seed.ts"]
+    environment: *app-environment
+    depends_on:
+      db:
+        condition: service_healthy
+
+  app:
+    build: .
+    restart: unless-stopped
+    environment: *app-environment
+    ports:
+      # Standardmäßig nur lokal erreichbar – davor gehört ein Reverse Proxy mit TLS (siehe docs/OPERATIONS.md).
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-3000}:3000"
+    volumes:
+      - storage:/data/storage
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  worker:
+    build: .
+    restart: unless-stopped
+    command: ["node", "--import", "tsx", "src/worker/main.ts"]
+    environment:
+      <<: *app-environment
+      SD_SERVICE_NAME: worker
+    volumes:
+      - storage:/data/storage
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+
+volumes:
+  db-data:
+  redis-data:
+  storage:

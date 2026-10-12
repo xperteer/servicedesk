@@ -1,0 +1,775 @@
+"use client";
+
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { ArrowDown, ArrowUp, BookmarkPlus, ChevronLeft, ChevronRight, Inbox, Link2, PanelLeft, Pencil, Plus, Search, Trash2, UserRoundCheck, X } from "lucide-react";
+import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import * as React from "react";
+import { toast } from "sonner";
+import { PriorityMark, SlaBadge, StatusBadge, TagChip } from "@/components/common/badges";
+import { Picker, type PickerOption } from "@/components/common/picker";
+import { Button } from "@/components/ui/button";
+import { CLOSE_TICKET_CONFIRM, useConfirm } from "@/components/ui/confirm";
+import { Checkbox, Field, Input } from "@/components/ui/input";
+import { Avatar, EmptyState, ErrorNote, Skeleton } from "@/components/ui/misc";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+  ContextMenuTrigger,
+  Dialog,
+  DialogContent,
+  DialogFooter,
+} from "@/components/ui/overlays";
+import type { BillingStatus, TicketPriority, TicketStatus } from "@/generated/prisma/enums";
+import { apiFetch } from "@/lib/client/api";
+import { useHotkeys } from "@/lib/client/hotkeys";
+import { qk, showError, useBulkUpdate, useCan, useMeta, useTickets, useViews, type MetaDto, type TicketListItemDto, type ViewDto } from "@/lib/client/queries";
+import { useWorkspace } from "@/lib/client/store";
+import { formatRelative } from "@/lib/format";
+import { BILLING_LABEL, PRIORITY_LABEL, PRIORITY_ORDER, STATUS_LABEL, STATUS_ORDER } from "@/lib/labels";
+import { cn } from "@/lib/utils";
+import type { TicketFilter, TicketSortField } from "@/modules/tickets/schemas";
+
+// ───────────────────────────── URL-Zustand ─────────────────────────────
+
+type ListState = { viewId: string | null; filter: TicketFilter; sort?: TicketSortField; dir?: "asc" | "desc"; page: number };
+
+const LIST_KEYS = ["status", "priority", "assignee", "organizationId", "categoryId", "tags", "billingStatus"] as const;
+
+function parseState(sp: URLSearchParams): ListState {
+  const filter: TicketFilter = {};
+  for (const key of LIST_KEYS) {
+    const values = sp.get(key)?.split(",").filter(Boolean);
+    if (values?.length) (filter as Record<string, string[]>)[key] = values;
+  }
+  const q = sp.get("q")?.trim();
+  if (q) filter.q = q;
+  return {
+    viewId: sp.get("view"),
+    filter,
+    sort: (sp.get("sort") as TicketSortField | null) ?? undefined,
+    dir: (sp.get("dir") as "asc" | "desc" | null) ?? undefined,
+    page: Math.max(1, Number(sp.get("page")) || 1),
+  };
+}
+
+function toSearch(state: ListState): string {
+  const sp = new URLSearchParams();
+  if (state.viewId) sp.set("view", state.viewId);
+  for (const key of LIST_KEYS) {
+    const values = state.filter[key] as string[] | undefined;
+    if (values?.length) sp.set(key, values.join(","));
+  }
+  if (state.filter.q) sp.set("q", state.filter.q);
+  if (state.sort) sp.set("sort", state.sort);
+  if (state.dir) sp.set("dir", state.dir);
+  if (state.page > 1) sp.set("page", String(state.page));
+  const qs = sp.toString();
+  return qs ? `?${qs}` : "";
+}
+
+// ───────────────────────────── Ansichten ─────────────────────────────
+
+function RenameViewForm({ view, onClose }: { view: ViewDto; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [name, setName] = React.useState(view.name);
+  const save = useMutation({
+    mutationFn: () => apiFetch(`/api/v1/views/${view.id}`, { method: "PATCH", body: { name } }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.views });
+      toast.success("Ansicht umbenannt");
+      onClose();
+    },
+  });
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        save.mutate();
+      }}
+      className="space-y-3"
+    >
+      <Field label="Name">
+        <Input value={name} onChange={(e) => setName(e.target.value)} autoFocus required maxLength={80} />
+      </Field>
+      <ErrorNote error={save.error} />
+      <DialogFooter>
+        <Button variant="ghost" onClick={onClose}>
+          Abbrechen
+        </Button>
+        <Button type="submit" variant="primary" disabled={!name.trim() || save.isPending}>
+          Umbenennen
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+function ViewsSidebar({ views, activeId, onSelect, onDeleted }: { views: ViewDto[] | undefined; activeId: string | null; onSelect: (id: string) => void; onDeleted: (id: string) => void }) {
+  const qc = useQueryClient();
+  const confirm = useConfirm();
+  const [renaming, setRenaming] = React.useState<ViewDto | null>(null);
+  const remove = useMutation({
+    mutationFn: (id: string) => apiFetch(`/api/v1/views/${id}`, { method: "DELETE" }),
+    onSuccess: (_result, id) => {
+      toast.success("Ansicht gelöscht");
+      onDeleted(id);
+      void qc.invalidateQueries({ queryKey: qk.views });
+    },
+    onError: showError,
+  });
+  const groups = [
+    { title: "Ansichten", items: views?.filter((v) => v.shared) ?? [] },
+    { title: "Meine Ansichten", items: views?.filter((v) => !v.shared) ?? [] },
+  ];
+  const actionButton = "flex size-5 items-center justify-center rounded text-ink-3 hover:bg-line";
+  return (
+    <nav aria-label="Ticketansichten" className="scroll-thin h-full overflow-y-auto px-2 py-3">
+      {!views ? (
+        <div className="space-y-2 px-1.5">
+          {Array.from({ length: 7 }, (_, i) => (
+            <Skeleton key={i} className="h-6" />
+          ))}
+        </div>
+      ) : null}
+      {groups.map((group) =>
+        group.items.length ? (
+          <div key={group.title} className="mb-4">
+            <h2 className="px-2 pb-1 text-[12px] font-medium text-ink-3">{group.title}</h2>
+            <ul>
+              {group.items.map((view) => {
+                const active = view.id === activeId;
+                return (
+                  <li key={view.id} className="group relative">
+                    <button
+                      type="button"
+                      onClick={() => onSelect(view.id)}
+                      aria-current={active ? "true" : undefined}
+                      className={cn("flex h-7 w-full items-center justify-between gap-2 rounded-md px-2 text-left", active ? "bg-accent-soft font-medium text-accent" : "text-ink-2 hover:bg-surface-2 hover:text-ink")}
+                    >
+                      <span className="truncate">{view.name}</span>
+                      <span className={cn("tnum text-[12px]", active ? "text-accent" : "text-ink-3", view.canEdit && "group-focus-within:opacity-0 group-hover:opacity-0")}>{view.count}</span>
+                    </button>
+                    {view.canEdit ? (
+                      // Sichtbar bei Mauszeiger oder Tastaturfokus – nie per display:none aus der Tab-Reihenfolge genommen.
+                      <span className="absolute top-1 right-1 flex gap-0.5 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
+                        <button type="button" onClick={() => setRenaming(view)} aria-label={`Ansicht ${view.name} umbenennen`} className={cn(actionButton, "hover:text-ink")}>
+                          <Pencil className="size-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (await confirm({ title: `Ansicht „${view.name}“ löschen?`, description: "Die Tickets selbst bleiben unverändert.", confirmLabel: "Ansicht löschen", danger: true })) remove.mutate(view.id);
+                          }}
+                          aria-label={`Ansicht ${view.name} löschen`}
+                          className={cn(actionButton, "hover:text-danger")}
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      </span>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ) : null,
+      )}
+      <Dialog open={renaming !== null} onOpenChange={(open) => !open && setRenaming(null)}>
+        <DialogContent title="Ansicht umbenennen">{renaming ? <RenameViewForm view={renaming} onClose={() => setRenaming(null)} /> : null}</DialogContent>
+      </Dialog>
+    </nav>
+  );
+}
+
+function SaveViewForm({ state, baseView, onClose, onSaved }: { state: ListState; baseView: ViewDto | undefined; onClose: () => void; onSaved: (id: string) => void }) {
+  const qc = useQueryClient();
+  const canShare = useCan("view.manageShared");
+  const [name, setName] = React.useState("");
+  const [shared, setShared] = React.useState(false);
+  const save = useMutation({
+    mutationFn: () =>
+      apiFetch<{ id: string }>("/api/v1/views", {
+        method: "POST",
+        body: { name, shared, filter: { ...baseView?.filter, ...state.filter }, sortField: state.sort ?? baseView?.sortField ?? "updatedAt", sortDir: state.dir ?? baseView?.sortDir ?? "desc" },
+      }),
+    onSuccess: async (created) => {
+      await qc.invalidateQueries({ queryKey: qk.views });
+      toast.success("Ansicht gespeichert");
+      onClose();
+      onSaved(created.id);
+    },
+  });
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        save.mutate();
+      }}
+      className="space-y-3"
+    >
+      <Field label="Name">
+        <Input value={name} onChange={(e) => setName(e.target.value)} autoFocus required maxLength={80} placeholder="z. B. EDI-Tickets mit hoher Priorität" />
+      </Field>
+      {canShare ? (
+        <label className="flex items-center gap-2">
+          <Checkbox checked={shared} onChange={(e) => setShared(e.target.checked)} /> Für alle Benutzer sichtbar
+        </label>
+      ) : null}
+      <ErrorNote error={save.error} />
+      <DialogFooter>
+        <Button variant="ghost" onClick={onClose}>
+          Abbrechen
+        </Button>
+        <Button type="submit" variant="primary" disabled={!name.trim() || save.isPending}>
+          Ansicht speichern
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+function SaveViewDialog({ open, onOpenChange, state, baseView, onSaved }: { open: boolean; onOpenChange: (o: boolean) => void; state: ListState; baseView: ViewDto | undefined; onSaved: (id: string) => void }) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent title="Ansicht speichern" description="Speichert die aktuellen Filter und die Sortierung als wiederverwendbare Ansicht.">
+        <SaveViewForm state={state} baseView={baseView} onClose={() => onOpenChange(false)} onSaved={onSaved} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ───────────────────────────── Filterleiste ─────────────────────────────
+
+function useFilterOptions(meta: MetaDto | undefined) {
+  return React.useMemo(() => {
+    const status: PickerOption[] = STATUS_ORDER.map((s) => ({ value: s, label: STATUS_LABEL[s] }));
+    const priority: PickerOption[] = [...PRIORITY_ORDER].reverse().map((p) => ({ value: p, label: PRIORITY_LABEL[p] }));
+    const assignee: PickerOption[] = [
+      { value: "me", label: "Mir zugewiesen" },
+      { value: "none", label: "Nicht zugewiesen" },
+      ...(meta?.users.filter((u) => u.id !== meta.me.id).map((u) => ({ value: u.id, label: u.name, hint: u.email })) ?? []),
+    ];
+    const organization: PickerOption[] = meta?.organizations.map((o) => ({ value: o.id, label: o.name })) ?? [];
+    const category: PickerOption[] = [{ value: "none", label: "Ohne Kategorie" }, ...(meta?.categories.map((c) => ({ value: c.id, label: c.name })) ?? [])];
+    const tags: PickerOption[] = meta?.tags.map((t) => ({ value: t, label: t })) ?? [];
+    const billing: PickerOption[] = (Object.keys(BILLING_LABEL) as BillingStatus[]).map((b) => ({ value: b, label: BILLING_LABEL[b] }));
+    return { status, priority, assignee, organization, category, tags, billing };
+  }, [meta]);
+}
+
+function FilterPicker({ label, options, value, onChange }: { label: string; options: PickerOption[]; value: string[] | undefined; onChange: (v: string[]) => void }) {
+  const count = value?.length ?? 0;
+  return (
+    <Picker
+      multiple
+      variant="inline"
+      label={`Filter ${label}`}
+      options={options}
+      value={value ?? []}
+      onChange={onChange}
+      className={cn("border", count ? "border-accent/40 bg-accent-soft text-accent hover:bg-accent-soft" : "border-line text-ink-2")}
+      renderValue={(selected) => (
+        <span className={cn(count ? "text-accent" : "text-ink-2")}>
+          {label}
+          {count === 1 ? `: ${selected[0]?.label ?? ""}` : count > 1 ? ` (${count})` : ""}
+        </span>
+      )}
+    />
+  );
+}
+
+// ───────────────────────────── Tabelle ─────────────────────────────
+
+const COLUMNS: { key: string; label: string; sort?: TicketSortField; className?: string }[] = [
+  { key: "number", label: "Nr.", sort: "number", className: "w-16" },
+  { key: "subject", label: "Betreff", sort: "subject" },
+  { key: "organization", label: "Kunde", sort: "organization", className: "hidden w-48 md:table-cell" },
+  { key: "assignee", label: "Bearbeiter", sort: "assignee", className: "hidden w-36 lg:table-cell" },
+  { key: "status", label: "Status", sort: "status", className: "w-32" },
+  { key: "priority", label: "Priorität", sort: "priority", className: "hidden w-24 sm:table-cell" },
+  { key: "sla", label: "SLA", sort: "resolutionDueAt", className: "hidden w-36 xl:table-cell" },
+  { key: "updatedAt", label: "Aktualisiert", sort: "updatedAt", className: "hidden w-28 sm:table-cell" },
+];
+
+function TicketRow({
+  ticket,
+  selected,
+  focused,
+  meId,
+  onToggle,
+  onOpen,
+  onQuick,
+}: {
+  ticket: TicketListItemDto;
+  selected: boolean;
+  focused: boolean;
+  meId: string | undefined;
+  onToggle: (shift: boolean) => void;
+  onOpen: () => void;
+  onQuick: (changes: { status?: TicketStatus; priority?: TicketPriority; assigneeId?: string | null }) => void;
+}) {
+  const confirm = useConfirm();
+  const rowRef = React.useRef<HTMLTableRowElement>(null);
+  React.useEffect(() => {
+    if (focused) rowRef.current?.scrollIntoView({ block: "nearest" });
+  }, [focused]);
+  const closed = ticket.status === "CLOSED";
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <tr
+          ref={rowRef}
+          onClick={onOpen}
+          data-focused={focused || undefined}
+          aria-selected={selected}
+          className={cn("group h-10 cursor-pointer border-b border-line hover:bg-surface-2/70", selected && "bg-accent-soft/60 hover:bg-accent-soft/80", focused && "shadow-[inset_2px_0_0_var(--accent)]")}
+        >
+          <td className="w-9 pl-3" onClick={(e) => e.stopPropagation()}>
+            <Checkbox checked={selected} onChange={() => undefined} onClick={(e) => onToggle(e.shiftKey)} aria-label={`Ticket ${ticket.number} auswählen`} />
+          </td>
+          <td className="tnum text-ink-3">{ticket.number}</td>
+          <td className="max-w-0 pr-3">
+            <div className="flex items-center gap-2">
+              <Link href={`/tickets/${ticket.number}`} onClick={(e) => e.stopPropagation()} className={cn("truncate", ticket.status === "NEW" ? "font-semibold" : "font-medium", closed && "font-normal text-ink-2")}>
+                {ticket.subject}
+              </Link>
+              {ticket.tags.slice(0, 2).map((tag) => (
+                <span key={tag} className="hidden shrink-0 2xl:inline">
+                  <TagChip name={tag} />
+                </span>
+              ))}
+            </div>
+            <div className="truncate text-[12px] text-ink-3 md:hidden">{ticket.organization.name}</div>
+          </td>
+          <td className="hidden max-w-0 truncate pr-3 text-ink-2 md:table-cell">{ticket.organization.name}</td>
+          <td className="hidden max-w-0 pr-3 lg:table-cell">
+            {ticket.assignee ? (
+              <span className="flex items-center gap-1.5">
+                <Avatar name={ticket.assignee.name} size={18} />
+                <span className="truncate text-ink-2">{ticket.assignee.name}</span>
+              </span>
+            ) : (
+              <span className="text-ink-3">Nicht zugewiesen</span>
+            )}
+          </td>
+          <td>
+            <StatusBadge status={ticket.status} />
+          </td>
+          <td className="hidden sm:table-cell">
+            <PriorityMark priority={ticket.priority} />
+          </td>
+          <td className="hidden xl:table-cell">
+            <SlaBadge sla={ticket.sla} compact />
+          </td>
+          <td className="hidden pr-3 text-ink-3 sm:table-cell" title={new Date(ticket.updatedAt).toLocaleString("de-DE")}>
+            {formatRelative(ticket.updatedAt)}
+          </td>
+        </tr>
+      </ContextMenuTrigger>
+      <ContextMenuContent>
+        <ContextMenuItem onSelect={onOpen}>Ticket öffnen</ContextMenuItem>
+        <ContextMenuItem
+          onSelect={() => {
+            void navigator.clipboard.writeText(`${window.location.origin}/tickets/${ticket.number}`);
+            toast.success("Link kopiert");
+          }}
+        >
+          <Link2 /> Link kopieren
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem disabled={closed || !meId || ticket.assignee?.id === meId} onSelect={() => onQuick({ assigneeId: meId })}>
+          <UserRoundCheck /> Mir zuweisen
+        </ContextMenuItem>
+        <ContextMenuSub>
+          <ContextMenuSubTrigger disabled={closed}>Status ändern</ContextMenuSubTrigger>
+          <ContextMenuSubContent>
+            {STATUS_ORDER.filter((s) => s !== "NEW" && s !== ticket.status).map((s) => (
+              <ContextMenuItem
+                key={s}
+                onSelect={async () => {
+                  if (s !== "CLOSED" || (await confirm(CLOSE_TICKET_CONFIRM()))) onQuick({ status: s });
+                }}
+              >
+                {STATUS_LABEL[s]}
+              </ContextMenuItem>
+            ))}
+          </ContextMenuSubContent>
+        </ContextMenuSub>
+        <ContextMenuSub>
+          <ContextMenuSubTrigger disabled={closed}>Priorität ändern</ContextMenuSubTrigger>
+          <ContextMenuSubContent>
+            {[...PRIORITY_ORDER].reverse().filter((p) => p !== ticket.priority).map((p) => (
+              <ContextMenuItem key={p} onSelect={() => onQuick({ priority: p })}>
+                {PRIORITY_LABEL[p]}
+              </ContextMenuItem>
+            ))}
+          </ContextMenuSubContent>
+        </ContextMenuSub>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
+
+// ───────────────────────────── Massenaktionen ─────────────────────────────
+
+function BulkBar({ ids, meta, onDone }: { ids: string[]; meta: MetaDto | undefined; onDone: () => void }) {
+  const bulk = useBulkUpdate();
+  const confirm = useConfirm();
+  const apply = (changes: Parameters<typeof bulk.mutate>[0]["changes"]) => bulk.mutate({ ticketIds: ids, changes }, { onSuccess: onDone });
+  const [tag, setTag] = React.useState("");
+  return (
+    <div role="toolbar" aria-label="Massenaktionen" className="flex flex-wrap items-center gap-2 border-b border-accent/30 bg-accent-soft px-3 py-1.5">
+      <span className="font-medium text-accent">
+        {ids.length} {ids.length === 1 ? "Ticket" : "Tickets"} ausgewählt
+      </span>
+      <Picker
+        variant="inline"
+        label="Bearbeiter für Auswahl setzen"
+        className="border border-accent/30 bg-surface"
+        options={[{ value: "__none__", label: "Zuweisung entfernen" }, ...(meta?.users.map((u) => ({ value: u.id, label: u.name })) ?? [])]}
+        value={null}
+        onChange={(v) => v && apply({ assigneeId: v === "__none__" ? null : v })}
+        renderValue={() => <span className="text-ink">Zuweisen</span>}
+      />
+      <Picker
+        variant="inline"
+        label="Status für Auswahl setzen"
+        className="border border-accent/30 bg-surface"
+        options={STATUS_ORDER.filter((s) => s !== "NEW").map((s) => ({ value: s, label: STATUS_LABEL[s] }))}
+        value={null}
+        onChange={async (v) => {
+          if (v && (v !== "CLOSED" || (await confirm(CLOSE_TICKET_CONFIRM(ids.length))))) apply({ status: v as TicketStatus });
+        }}
+        renderValue={() => <span className="text-ink">Status</span>}
+      />
+      <Picker
+        variant="inline"
+        label="Priorität für Auswahl setzen"
+        className="border border-accent/30 bg-surface"
+        options={[...PRIORITY_ORDER].reverse().map((p) => ({ value: p, label: PRIORITY_LABEL[p] }))}
+        value={null}
+        onChange={(v) => v && apply({ priority: v as TicketPriority })}
+        renderValue={() => <span className="text-ink">Priorität</span>}
+      />
+      <Picker
+        variant="inline"
+        label="Kategorie für Auswahl setzen"
+        className="border border-accent/30 bg-surface"
+        options={[{ value: "__none__", label: "Kategorie entfernen" }, ...(meta?.categories.map((c) => ({ value: c.id, label: c.name })) ?? [])]}
+        value={null}
+        onChange={(v) => v && apply({ categoryId: v === "__none__" ? null : v })}
+        renderValue={() => <span className="text-ink">Kategorie</span>}
+      />
+      <form
+        className="flex items-center gap-1"
+        onSubmit={(e) => {
+          e.preventDefault();
+          // Wie im Ticket: Leerzeichen werden zu Bindestrichen.
+          const name = tag.trim().toLowerCase().replace(/\s+/g, "-");
+          if (name) apply({ addTags: [name] });
+          setTag("");
+        }}
+      >
+        <Input value={tag} onChange={(e) => setTag(e.target.value)} placeholder="Tag hinzufügen" aria-label="Tag für Auswahl hinzufügen" className="h-7 w-32 text-[12px]" />
+      </form>
+      <Button variant="ghost" size="sm" onClick={onDone} className="ml-auto">
+        <X /> Auswahl aufheben
+      </Button>
+    </div>
+  );
+}
+
+// ───────────────────────────── Bildschirm ─────────────────────────────
+
+const NO_SELECTION: Set<string> = new Set();
+
+export function TicketListScreen() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const qc = useQueryClient();
+  const meta = useMeta();
+  const views = useViews();
+  const setLastListUrl = useWorkspace((s) => s.setLastListUrl);
+
+  const state = React.useMemo(() => parseState(new URLSearchParams(searchParams.toString())), [searchParams]);
+  const defaultViewId = views.data?.find((v) => v.systemKey === "my_unsolved")?.id ?? views.data?.[0]?.id ?? null;
+  // Unbekannte Ansicht in der URL (gelöscht oder nicht mehr freigegeben): auf die Standardansicht zurückfallen.
+  const viewId = state.viewId && (!views.data || views.data.some((v) => v.id === state.viewId)) ? state.viewId : defaultViewId;
+  const activeView = views.data?.find((v) => v.id === viewId);
+  const sort = state.sort ?? activeView?.sortField ?? "updatedAt";
+  const dir = state.dir ?? activeView?.sortDir ?? "desc";
+
+  const [searchText, setSearchText] = React.useState(state.filter.q ?? "");
+  const setState = React.useCallback(
+    (next: Partial<ListState>, resetPage = true) => {
+      const merged: ListState = { ...state, ...next, page: next.page ?? (resetPage ? 1 : state.page) };
+      router.replace(`${pathname}${toSearch(merged)}`, { scroll: false });
+    },
+    [state, router, pathname],
+  );
+  const setFilter = (patch: Partial<TicketFilter>) => setState({ filter: { ...state.filter, ...patch } });
+  const resetFilters = () => {
+    clearSearch();
+    setState({ filter: {}, sort: undefined, dir: undefined });
+  };
+
+  React.useEffect(() => {
+    setLastListUrl(`${pathname}${toSearch(state)}`);
+  }, [state, pathname, setLastListUrl]);
+
+  const tickets = useTickets({ viewId: viewId ?? undefined, filter: state.filter, sort: state.sort, dir: state.dir, page: state.page }, views.isSuccess);
+  const items = tickets.data?.items ?? [];
+  const options = useFilterOptions(meta.data);
+
+  // Suchfeld: Die Eingabe wird mit Verzögerung in den Filter übernommen. Der Timer liest dabei den Zustand
+  // zum Zeitpunkt seines Ablaufs (nicht den beim Tippen) – ein zwischenzeitlicher Ansichtswechsel oder
+  // „Zurücksetzen“ wird sonst von der verspäteten Suche wieder rückgängig gemacht.
+  const latest = React.useRef({ state, pathname });
+  React.useEffect(() => {
+    latest.current = { state, pathname };
+  });
+  const searchTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const onSearchChange = (text: string) => {
+    setSearchText(text);
+    clearTimeout(searchTimer.current);
+    searchTimer.current = setTimeout(() => {
+      const current = latest.current;
+      const q = text.trim() || undefined;
+      if (q === current.state.filter.q) return;
+      router.replace(`${current.pathname}${toSearch({ ...current.state, filter: { ...current.state.filter, q }, page: 1 })}`, { scroll: false });
+    }, 300);
+  };
+  const clearSearch = () => {
+    clearTimeout(searchTimer.current);
+    setSearchText("");
+  };
+  React.useEffect(() => () => clearTimeout(searchTimer.current), []);
+
+  // Auswahl und Tastaturfokus gelten nur für die aktuelle Liste (Ansicht, Filter, Seite) –
+  // wechselt diese, sind beide automatisch leer.
+  const scope = `${viewId ?? ""}|${searchParams.toString()}`;
+  const [selection, setSelection] = React.useState<{ scope: string; ids: Set<string> }>({ scope, ids: NO_SELECTION });
+  const [focus, setFocus] = React.useState({ scope, index: -1 });
+  const selected = selection.scope === scope ? selection.ids : NO_SELECTION;
+  const focusIndex = focus.scope === scope ? focus.index : -1;
+  const setSelected = (update: Set<string> | ((prev: Set<string>) => Set<string>)) =>
+    setSelection((prev) => ({ scope, ids: typeof update === "function" ? update(prev.scope === scope ? prev.ids : NO_SELECTION) : update }));
+  const setFocusIndex = (update: (prev: number) => number) => setFocus((prev) => ({ scope, index: update(prev.scope === scope ? prev.index : -1) }));
+  const lastToggled = React.useRef<number | null>(null);
+
+  const toggle = (index: number, shift: boolean) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      const id = items[index]!.id;
+      if (shift && lastToggled.current !== null) {
+        const [a, b] = [Math.min(lastToggled.current, index), Math.max(lastToggled.current, index)];
+        for (let i = a; i <= b; i++) next.add(items[i]!.id);
+      } else if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+    lastToggled.current = index;
+  };
+
+  const open = (ticket: TicketListItemDto) => router.push(`/tickets/${ticket.number}`);
+  const quick = useMutation({
+    mutationFn: ({ id, changes }: { id: string; changes: object }) => apiFetch(`/api/v1/tickets/${id}`, { method: "PATCH", body: changes }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["tickets"] });
+      void qc.invalidateQueries({ queryKey: qk.views });
+      void qc.invalidateQueries({ queryKey: ["ticket"] });
+    },
+    onError: showError,
+  });
+
+  useHotkeys({
+    j: () => setFocusIndex((i) => Math.min(items.length - 1, i + 1)),
+    k: () => setFocusIndex((i) => Math.max(0, i - 1)),
+    Enter: () => focusIndex >= 0 && items[focusIndex] && open(items[focusIndex]),
+    o: () => focusIndex >= 0 && items[focusIndex] && open(items[focusIndex]),
+    x: () => focusIndex >= 0 && items[focusIndex] && toggle(focusIndex, false),
+    Escape: () => setSelected(new Set()),
+  });
+
+  const [saveOpen, setSaveOpen] = React.useState(false);
+  const [sidebarOpen, setSidebarOpen] = React.useState(false);
+  const hasAdHocFilter = Object.keys(state.filter).length > 0;
+  const allSelected = items.length > 0 && items.every((t) => selected.has(t.id));
+  const total = tickets.data?.total ?? 0;
+  const pageSize = tickets.data?.pageSize ?? 50;
+  const from = total === 0 ? 0 : (state.page - 1) * pageSize + 1;
+  const to = Math.min(total, state.page * pageSize);
+
+  const toggleSort = (field: TicketSortField) => {
+    if (sort === field) setState({ sort: field, dir: dir === "asc" ? "desc" : "asc" });
+    else setState({ sort: field, dir: field === "updatedAt" || field === "createdAt" || field === "priority" ? "desc" : "asc" });
+  };
+
+  return (
+    <div className="flex h-full">
+      {/* Ansichten */}
+      <aside className={cn("w-56 shrink-0 border-r border-line bg-surface max-lg:absolute max-lg:z-30 max-lg:h-[calc(100dvh-2.75rem)] max-lg:shadow-pop", sidebarOpen ? "max-lg:block" : "max-lg:hidden")}>
+        <ViewsSidebar
+          views={views.data}
+          activeId={viewId}
+          onSelect={(id) => {
+            setSidebarOpen(false);
+            clearSearch();
+            router.replace(`${pathname}?view=${id}`, { scroll: false });
+          }}
+          onDeleted={(id) => {
+            // Die gerade angezeigte Ansicht wurde gelöscht: zur Standardansicht wechseln.
+            if (id === viewId) {
+              clearSearch();
+              router.replace(pathname, { scroll: false });
+            }
+          }}
+        />
+      </aside>
+
+      <section className="flex min-w-0 flex-1 flex-col" aria-label="Ticketliste">
+        {/* Kopf */}
+        <div className="flex items-center gap-2 border-b border-line bg-surface px-3 py-2">
+          <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={() => setSidebarOpen((o) => !o)} aria-label="Ansichten ein- oder ausblenden">
+            <PanelLeft />
+          </Button>
+          <h1 className="truncate text-[15px] font-semibold">{activeView?.name ?? "Tickets"}</h1>
+          <span className="tnum text-ink-3">{tickets.data ? total : ""}</span>
+          <div className="ml-auto flex items-center gap-2">
+            <Button variant="primary" size="sm" onClick={() => router.push("/tickets/new")}>
+              <Plus /> Neues Ticket
+            </Button>
+          </div>
+        </div>
+
+        {/* Filter */}
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-line bg-surface px-3 py-1.5">
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-ink-3" />
+            <Input value={searchText} onChange={(e) => onSearchChange(e.target.value)} placeholder="In dieser Ansicht suchen" aria-label="In dieser Ansicht suchen" className="h-7 w-56 pl-7 text-[12px]" />
+          </div>
+          <FilterPicker label="Status" options={options.status} value={state.filter.status} onChange={(v) => setFilter({ status: v.length ? (v as TicketStatus[]) : undefined })} />
+          <FilterPicker label="Priorität" options={options.priority} value={state.filter.priority} onChange={(v) => setFilter({ priority: v.length ? (v as TicketPriority[]) : undefined })} />
+          <FilterPicker label="Bearbeiter" options={options.assignee} value={state.filter.assignee} onChange={(v) => setFilter({ assignee: v.length ? v : undefined })} />
+          <FilterPicker label="Kunde" options={options.organization} value={state.filter.organizationId} onChange={(v) => setFilter({ organizationId: v.length ? v : undefined })} />
+          <FilterPicker label="Kategorie" options={options.category} value={state.filter.categoryId} onChange={(v) => setFilter({ categoryId: v.length ? v : undefined })} />
+          {/* Immer rendern (auch ohne Tags): gleiche Struktur bei Server- und Client-Rendering. */}
+          <FilterPicker label="Tags" options={options.tags} value={state.filter.tags} onChange={(v) => setFilter({ tags: v.length ? v : undefined })} />
+          <FilterPicker label="Abrechnung" options={options.billing} value={state.filter.billingStatus} onChange={(v) => setFilter({ billingStatus: v.length ? (v as BillingStatus[]) : undefined })} />
+          {hasAdHocFilter || state.sort ? (
+            <>
+              <Button variant="ghost" size="sm" onClick={resetFilters}>
+                Zurücksetzen
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => setSaveOpen(true)}>
+                <BookmarkPlus /> Als Ansicht speichern
+              </Button>
+            </>
+          ) : null}
+        </div>
+
+        {selected.size > 0 ? <BulkBar ids={[...selected]} meta={meta.data} onDone={() => setSelected(new Set())} /> : null}
+
+        {/* Tabelle */}
+        <div className="scroll-thin min-h-0 flex-1 overflow-auto bg-surface">
+          <ErrorNote error={tickets.error ?? views.error} className="m-3" />
+          <table className="w-full table-fixed border-collapse text-left">
+            <thead className="sticky top-0 z-10 bg-surface shadow-[inset_0_-1px_0_var(--line)]">
+              <tr className="h-8 text-[12px] text-ink-3">
+                <th className="w-9 pl-3">
+                  <Checkbox
+                    checked={allSelected}
+                    onChange={() => setSelected(allSelected ? new Set() : new Set(items.map((t) => t.id)))}
+                    aria-label="Alle Tickets dieser Seite auswählen"
+                    disabled={items.length === 0}
+                  />
+                </th>
+                {COLUMNS.map((col) => (
+                  <th key={col.key} className={cn("font-medium", col.className)} aria-sort={col.sort === sort ? (dir === "asc" ? "ascending" : "descending") : undefined}>
+                    {col.sort ? (
+                      <button type="button" onClick={() => toggleSort(col.sort!)} className={cn("inline-flex items-center gap-1 hover:text-ink", col.sort === sort && "text-ink")}>
+                        {col.label}
+                        {col.sort === sort ? dir === "asc" ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" /> : null}
+                      </button>
+                    ) : (
+                      col.label
+                    )}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {tickets.isLoading || views.isLoading
+                ? Array.from({ length: 12 }, (_, i) => (
+                    <tr key={i} className="h-10 border-b border-line">
+                      <td colSpan={COLUMNS.length + 1} className="px-3">
+                        <Skeleton className="h-4" />
+                      </td>
+                    </tr>
+                  ))
+                : items.map((ticket, index) => (
+                    <TicketRow
+                      key={ticket.id}
+                      ticket={ticket}
+                      selected={selected.has(ticket.id)}
+                      focused={index === focusIndex}
+                      meId={meta.data?.me.id}
+                      onToggle={(shift) => toggle(index, shift)}
+                      onOpen={() => open(ticket)}
+                      onQuick={(changes) => quick.mutate({ id: ticket.id, changes })}
+                    />
+                  ))}
+            </tbody>
+          </table>
+          {tickets.isSuccess && items.length === 0 ? (
+            <EmptyState
+              icon={<Inbox />}
+              title={hasAdHocFilter ? "Keine Tickets für diese Filter" : "Keine Tickets in dieser Ansicht"}
+              hint={hasAdHocFilter ? "Filter anpassen oder zurücksetzen, um mehr Tickets zu sehen." : "Sobald Tickets zu dieser Ansicht passen, erscheinen sie hier."}
+              action={
+                hasAdHocFilter ? (
+                  <Button onClick={resetFilters}>Filter zurücksetzen</Button>
+                ) : (
+                  <Button variant="primary" onClick={() => router.push("/tickets/new")}>
+                    <Plus /> Neues Ticket
+                  </Button>
+                )
+              }
+            />
+          ) : null}
+        </div>
+
+        {/* Fuß */}
+        <div className="flex h-9 shrink-0 items-center justify-between border-t border-line bg-surface px-3 text-[12px] text-ink-3">
+          <span className="tnum">{total > 0 ? `${from}–${to} von ${total}` : ""}</span>
+          <div className="flex items-center gap-1">
+            <Button variant="ghost" size="icon-sm" disabled={state.page <= 1} onClick={() => setState({ page: state.page - 1 }, false)} aria-label="Vorherige Seite">
+              <ChevronLeft />
+            </Button>
+            <Button variant="ghost" size="icon-sm" disabled={to >= total} onClick={() => setState({ page: state.page + 1 }, false)} aria-label="Nächste Seite">
+              <ChevronRight />
+            </Button>
+          </div>
+        </div>
+      </section>
+
+      <SaveViewDialog
+        open={saveOpen}
+        onOpenChange={setSaveOpen}
+        state={state}
+        baseView={activeView}
+        onSaved={(id) => {
+          clearSearch();
+          router.replace(`${pathname}?view=${id}`);
+        }}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,315 @@
+"use client";
+
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Link2, X } from "lucide-react";
+import Link from "next/link";
+import * as React from "react";
+import { PriorityMark, StatusBadge, TagChip } from "@/components/common/badges";
+import { Picker } from "@/components/common/picker";
+import { Button } from "@/components/ui/button";
+import { CLOSE_TICKET_CONFIRM, useConfirm } from "@/components/ui/confirm";
+import { Input } from "@/components/ui/input";
+import { Avatar } from "@/components/ui/misc";
+import type { TicketChannel, TicketPriority, TicketStatus } from "@/generated/prisma/enums";
+import { apiFetch } from "@/lib/client/api";
+import { invalidateTicket, showError, useMeta, useOrganizationOptions, useUpdateTicket, type TicketDto } from "@/lib/client/queries";
+import { formatDateTime, fromLocalInputValue, toLocalInputValue } from "@/lib/format";
+import { CHANNEL_LABEL, LINK_LABEL, LINK_LABEL_INVERSE, PRIORITY_LABEL, PRIORITY_ORDER, STATUS_LABEL, STATUS_ORDER } from "@/lib/labels";
+import { toast } from "sonner";
+
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-center gap-1.5">
+      <span className="text-[12px] text-ink-3">{label}</span>
+      <div className="min-w-0">{children}</div>
+    </div>
+  );
+}
+
+type DateTimeFieldProps = { label: string; value: string | null; onCommit: (iso: string | null) => void; disabled?: boolean };
+
+function DateTimeFieldInner({ label, value, onCommit, disabled }: DateTimeFieldProps) {
+  const [local, setLocal] = React.useState(toLocalInputValue(value));
+  const commit = () => {
+    const iso = fromLocalInputValue(local);
+    if ((iso ?? null) !== (value ? new Date(value).toISOString() : null)) onCommit(iso);
+  };
+  return <Input type="datetime-local" aria-label={label} value={local} disabled={disabled} onChange={(e) => setLocal(e.target.value)} onBlur={commit} className="h-7 border-transparent bg-transparent px-1.5 hover:border-line-strong" />;
+}
+
+/** Datum/Uhrzeit-Feld, das beim Verlassen speichert. Ändert sich der gespeicherte Wert, startet das Feld neu (key). */
+function DateTimeField(props: DateTimeFieldProps) {
+  return <DateTimeFieldInner key={props.value ?? "leer"} {...props} />;
+}
+
+function FollowUpNote({ value, disabled, onCommit }: { value: string | null; disabled: boolean; onCommit: (note: string | null) => void }) {
+  const [note, setNote] = React.useState(value ?? "");
+  return (
+    <Input
+      aria-label="Notiz zur Wiedervorlage"
+      placeholder="Notiz, z. B. Rückruf nach Hotfix"
+      value={note}
+      disabled={disabled}
+      maxLength={500}
+      onChange={(e) => setNote(e.target.value)}
+      onBlur={() => note !== (value ?? "") && onCommit(note || null)}
+      className="h-7"
+    />
+  );
+}
+
+/** Linke Spalte: Eigenschaften des Tickets. Jede Änderung wird sofort gespeichert und protokolliert. */
+export function TicketProperties({ ticket, onLink }: { ticket: TicketDto; onLink: () => void }) {
+  const qc = useQueryClient();
+  const meta = useMeta();
+  const options = useOrganizationOptions(ticket.organization.id);
+  const update = useUpdateTicket(ticket.number);
+  const closed = ticket.status === "CLOSED";
+  const confirm = useConfirm();
+  const patch = (changes: Parameters<typeof update.mutate>[0]) => update.mutate(changes);
+  /** Ergänzt den aktuell gesetzten Wert, falls er (z. B. weil inzwischen deaktiviert) nicht mehr zur Auswahl steht. */
+  const withCurrent = <T extends { value: string }>(options: T[], current: T | null): T[] => (current && !options.some((o) => o.value === current.value) ? [...options, current] : options);
+
+  const unlink = useMutation({
+    mutationFn: (linkId: string) => apiFetch(`/api/v1/tickets/${ticket.number}/links/${linkId}`, { method: "DELETE" }),
+    onSuccess: () => invalidateTicket(qc, ticket.number),
+    onError: showError,
+  });
+
+  const users = meta.data?.users ?? [];
+  const me = meta.data?.me;
+  const tagOptions = [...new Set([...(meta.data?.tags ?? []), ...ticket.tags])].map((t) => ({ value: t, label: t }));
+  const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
+  const tomorrowNine = () => {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    d.setHours(9, 0, 0, 0);
+    return d.toISOString();
+  };
+
+  return (
+    <div className="space-y-5 px-4 py-4">
+      <section className="space-y-1" aria-label="Eigenschaften">
+        <Row label="Status">
+          <Picker
+            variant="inline"
+            label="Status"
+            disabled={closed}
+            options={STATUS_ORDER.filter((s) => s !== "NEW" || ticket.status === "NEW").map((s) => ({ value: s, label: STATUS_LABEL[s] }))}
+            value={ticket.status}
+            onChange={async (v) => {
+              if (!v || v === ticket.status) return;
+              // „Geschlossen“ ist endgültig – einzige Statusänderung mit Rückfrage.
+              if (v === "CLOSED" && !(await confirm(CLOSE_TICKET_CONFIRM()))) return;
+              patch({ status: v as TicketStatus });
+            }}
+            renderValue={() => <StatusBadge status={ticket.status} />}
+          />
+        </Row>
+        <Row label="Priorität">
+          <Picker
+            variant="inline"
+            label="Priorität"
+            disabled={closed}
+            options={[...PRIORITY_ORDER].reverse().map((p) => ({ value: p, label: PRIORITY_LABEL[p], icon: <PriorityMark priority={p} withLabel={false} /> }))}
+            value={ticket.priority}
+            onChange={(v) => v && v !== ticket.priority && patch({ priority: v as TicketPriority })}
+            renderValue={() => <PriorityMark priority={ticket.priority} />}
+          />
+        </Row>
+        <Row label="Bearbeiter">
+          <Picker
+            variant="inline"
+            label="Bearbeiter"
+            disabled={closed}
+            clearable
+            placeholder="Nicht zugewiesen"
+            options={users.map((u) => ({ value: u.id, label: u.id === me?.id ? `${u.name} (ich)` : u.name, hint: u.email }))}
+            value={ticket.assignee?.id ?? null}
+            onChange={(v) => patch({ assigneeId: v })}
+            className="max-w-full"
+            renderValue={() =>
+              ticket.assignee ? (
+                <span className="flex items-center gap-1.5">
+                  <Avatar name={ticket.assignee.name} size={18} />
+                  <span className="truncate">{ticket.assignee.name}</span>
+                </span>
+              ) : (
+                <span className="text-ink-3">Nicht zugewiesen</span>
+              )
+            }
+          />
+          {!closed && me && ticket.assignee?.id !== me.id ? (
+            <button type="button" className="ml-1.5 block rounded text-[12px] font-medium text-accent hover:underline" onClick={() => patch({ assigneeId: me.id })}>
+              Mir zuweisen
+            </button>
+          ) : null}
+        </Row>
+        <Row label="Ansprechpartner">
+          <Picker
+            variant="inline"
+            label="Ansprechpartner"
+            disabled={closed}
+            clearable
+            placeholder="Kein Ansprechpartner"
+            options={withCurrent(
+              options.data?.contacts.map((c) => ({ value: c.id, label: c.name, hint: c.email ?? undefined })) ?? [],
+              ticket.contact ? { value: ticket.contact.id, label: ticket.contact.name, hint: "nicht mehr aktiv" } : null,
+            )}
+            value={ticket.contact?.id ?? null}
+            onChange={(v) => patch({ contactId: v })}
+          />
+        </Row>
+        <Row label="Kategorie">
+          <Picker
+            variant="inline"
+            label="Kategorie"
+            disabled={closed}
+            clearable
+            placeholder="Keine Kategorie"
+            options={withCurrent(meta.data?.categories.map((c) => ({ value: c.id, label: c.name })) ?? [], ticket.category ? { value: ticket.category.id, label: ticket.category.name } : null)}
+            value={ticket.category?.id ?? null}
+            onChange={(v) => patch({ categoryId: v })}
+          />
+        </Row>
+        <Row label="Supportvertrag">
+          <Picker
+            variant="inline"
+            label="Supportvertrag"
+            disabled={closed}
+            clearable
+            placeholder="Kein Vertrag"
+            options={withCurrent(options.data?.contracts.map((c) => ({ value: c.id, label: c.name })) ?? [], ticket.contract ? { value: ticket.contract.id, label: ticket.contract.name } : null)}
+            value={ticket.contract?.id ?? null}
+            onChange={(v) => patch({ contractId: v })}
+          />
+        </Row>
+        <Row label="Kanal">
+          <Picker
+            variant="inline"
+            label="Kanal"
+            disabled={closed}
+            options={(["MANUAL", "PHONE", "EMAIL"] as TicketChannel[]).map((c) => ({ value: c, label: CHANNEL_LABEL[c] }))}
+            value={ticket.channel}
+            onChange={(v) => v && v !== ticket.channel && patch({ channel: v as TicketChannel })}
+          />
+        </Row>
+        <Row label="Tags">
+          <Picker
+            multiple
+            variant="inline"
+            label="Tags"
+            disabled={closed}
+            searchPlaceholder="Tag suchen oder anlegen …"
+            options={tagOptions}
+            value={ticket.tags}
+            onChange={(tags) => patch({ tags })}
+            onCreate={(text) => {
+              const name = text.toLowerCase().replace(/\s+/g, "-");
+              if (/^[\p{L}\p{N}][\p{L}\p{N}_\-.]*$/u.test(name)) patch({ tags: [...new Set([...ticket.tags, name])] });
+              else toast.error("Tags dürfen nur Buchstaben, Ziffern, Punkt, Binde- und Unterstrich enthalten.");
+            }}
+            className="h-auto min-h-7 py-1"
+            renderValue={() =>
+              ticket.tags.length ? (
+                <span className="flex flex-wrap gap-1">
+                  {ticket.tags.map((t) => (
+                    <TagChip key={t} name={t} />
+                  ))}
+                </span>
+              ) : (
+                <span className="text-ink-3">Keine Tags</span>
+              )
+            }
+          />
+        </Row>
+        <Row label="Fällig am">
+          <DateTimeField label="Fällig am" value={ticket.dueAt} disabled={closed} onCommit={(iso) => patch({ dueAt: iso })} />
+        </Row>
+      </section>
+
+      <section aria-labelledby="followup-title">
+        <h2 id="followup-title" className="mb-1.5 font-semibold">
+          Wiedervorlage
+        </h2>
+        {ticket.followUpAt ? (
+          <div className="space-y-1.5">
+            <DateTimeField label="Wiedervorlage am" value={ticket.followUpAt} disabled={closed} onCommit={(iso) => patch({ followUpAt: iso })} />
+            <FollowUpNote key={ticket.followUpNote ?? "leer"} value={ticket.followUpNote} disabled={closed} onCommit={(followUpNote) => patch({ followUpNote })} />
+            <Button variant="ghost" size="sm" className="-ml-1.5" disabled={closed} onClick={() => patch({ followUpAt: null, followUpNote: null })}>
+              Wiedervorlage entfernen
+            </Button>
+          </div>
+        ) : (
+          <div className="flex flex-wrap gap-1.5">
+            <Button size="sm" disabled={closed} onClick={() => patch({ followUpAt: tomorrowNine() })}>
+              Morgen 9 Uhr
+            </Button>
+            <Button size="sm" disabled={closed} onClick={() => patch({ followUpAt: inHours(72) })}>
+              In 3 Tagen
+            </Button>
+            <Button size="sm" disabled={closed} onClick={() => patch({ followUpAt: inHours(168) })}>
+              In 1 Woche
+            </Button>
+          </div>
+        )}
+      </section>
+
+      <section aria-labelledby="links-title">
+        <div className="mb-1.5 flex items-center justify-between">
+          <h2 id="links-title" className="font-semibold">
+            Verknüpfte Tickets
+          </h2>
+          <Button variant="ghost" size="sm" onClick={onLink}>
+            <Link2 /> Verknüpfen
+          </Button>
+        </div>
+        {ticket.mergedInto ? (
+          <p className="mb-1.5 text-ink-2">
+            Zusammengeführt in{" "}
+            <Link href={`/tickets/${ticket.mergedInto.number}`} className="font-medium text-accent hover:underline">
+              #{ticket.mergedInto.number}
+            </Link>
+          </p>
+        ) : null}
+        {ticket.mergedFrom.map((m) => (
+          <p key={m.id} className="mb-1 truncate text-ink-2">
+            Enthält{" "}
+            <Link href={`/tickets/${m.number}`} className="font-medium text-accent hover:underline">
+              #{m.number}
+            </Link>{" "}
+            {m.subject}
+          </p>
+        ))}
+        {ticket.links.length === 0 && !ticket.mergedInto && ticket.mergedFrom.length === 0 ? <p className="text-[12px] text-ink-3">Keine Verknüpfungen.</p> : null}
+        <ul className="space-y-1">
+          {ticket.links.map((link) => (
+            <li key={link.id} className="group flex items-center gap-1.5">
+              <span className="min-w-0 flex-1">
+                <span className="block text-[11px] text-ink-3">{link.direction === "out" ? LINK_LABEL[link.type] : LINK_LABEL_INVERSE[link.type]}</span>
+                <Link href={`/tickets/${link.ticket.number}`} className="block truncate hover:underline">
+                  <span className="tnum text-accent">#{link.ticket.number}</span> {link.ticket.subject}
+                </Link>
+              </span>
+              <StatusBadge status={link.ticket.status} />
+              <button type="button" onClick={() => unlink.mutate(link.id)} aria-label={`Verknüpfung zu Ticket ${link.ticket.number} entfernen`} className="rounded p-0.5 text-ink-3 opacity-0 group-hover:opacity-100 hover:bg-surface-2 hover:text-danger focus-visible:opacity-100">
+                <X className="size-3.5" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="space-y-0.5 text-[12px] text-ink-3" aria-label="Verlaufsdaten">
+        <p>
+          Angelegt am {formatDateTime(ticket.createdAt)}
+          {ticket.createdBy ? ` von ${ticket.createdBy.name}` : ""}
+        </p>
+        <p>Zuletzt geändert am {formatDateTime(ticket.updatedAt)}</p>
+        {ticket.firstRespondedAt ? <p>Erste Antwort am {formatDateTime(ticket.firstRespondedAt)}</p> : null}
+        {ticket.solvedAt ? <p>Gelöst am {formatDateTime(ticket.solvedAt)}</p> : null}
+        {ticket.slaPolicy ? <p>SLA-Richtlinie: {ticket.slaPolicy.name}</p> : null}
+      </section>
+    </div>
+  );
+}

@@ -1,0 +1,103 @@
+import type {
+  BillingStatus,
+  ContractStatus,
+  LinkType,
+  QuotaPeriod,
+  RoundingMode,
+  TicketChannel,
+  TicketPriority,
+  TicketStatus,
+  TimeEntryStatus,
+  UserRole,
+} from "@/generated/prisma/enums";
+
+/** Deutsche Bezeichnungen für alle fachlichen Aufzählungen (Server und Client). */
+
+export const STATUS_LABEL: Record<TicketStatus, string> = {
+  NEW: "Neu",
+  OPEN: "Offen",
+  PENDING: "Wartet auf Kunde",
+  ON_HOLD: "Zurückgestellt",
+  SOLVED: "Gelöst",
+  CLOSED: "Geschlossen",
+};
+export const STATUS_ORDER: TicketStatus[] = ["NEW", "OPEN", "PENDING", "ON_HOLD", "SOLVED", "CLOSED"];
+export const ACTIVE_STATUSES: TicketStatus[] = ["NEW", "OPEN", "PENDING", "ON_HOLD"];
+
+export const PRIORITY_LABEL: Record<TicketPriority, string> = {
+  LOW: "Niedrig",
+  NORMAL: "Normal",
+  HIGH: "Hoch",
+  URGENT: "Dringend",
+};
+export const PRIORITY_ORDER: TicketPriority[] = ["LOW", "NORMAL", "HIGH", "URGENT"];
+
+export const CHANNEL_LABEL: Record<TicketChannel, string> = {
+  MANUAL: "Manuell erfasst",
+  PHONE: "Telefon",
+  EMAIL: "E-Mail",
+  API: "API",
+};
+
+export const BILLING_LABEL: Record<BillingStatus, string> = {
+  NO_TIME: "Keine Zeiten",
+  NOT_BILLABLE: "Nicht abrechenbar",
+  OPEN: "Offen",
+  APPROVED: "Freigegeben",
+  EXPORTED: "Exportiert",
+};
+
+export const LINK_LABEL: Record<LinkType, string> = {
+  RELATES_TO: "Verwandt mit",
+  DUPLICATE_OF: "Duplikat von",
+  BLOCKS: "Blockiert",
+  CAUSED_BY: "Verursacht durch",
+  FOLLOW_UP_OF: "Folgeticket zu",
+};
+/** Bezeichnung aus Sicht des Zieltickets. */
+export const LINK_LABEL_INVERSE: Record<LinkType, string> = {
+  RELATES_TO: "Verwandt mit",
+  DUPLICATE_OF: "Hat Duplikat",
+  BLOCKS: "Blockiert durch",
+  CAUSED_BY: "Verursacht",
+  FOLLOW_UP_OF: "Hat Folgeticket",
+};
+
+export const TIME_STATUS_LABEL: Record<TimeEntryStatus, string> = {
+  DRAFT: "Entwurf",
+  APPROVED: "Freigegeben",
+  EXPORTED: "Exportiert",
+};
+
+export const ROLE_LABEL: Record<UserRole, string> = { ADMIN: "Administrator", AGENT: "Agent" };
+
+export const CONTRACT_STATUS_LABEL: Record<ContractStatus, string> = { ACTIVE: "Aktiv", ENDED: "Beendet" };
+
+export const QUOTA_PERIOD_LABEL: Record<QuotaPeriod, string> = {
+  NONE: "Kein Kontingent",
+  MONTH: "pro Monat",
+  QUARTER: "pro Quartal",
+  YEAR: "pro Jahr",
+  TOTAL: "gesamt",
+};
+
+export const ROUNDING_LABEL: Record<RoundingMode, string> = {
+  NONE: "Keine Rundung",
+  UP: "Aufrunden",
+  NEAREST: "Kaufmännisch runden",
+};
+
+export const AUDIT_FIELD_LABEL: Record<string, string> = {
+  subject: "Betreff",
+  status: "Status",
+  priority: "Priorität",
+  assigneeId: "Bearbeiter",
+  contactId: "Ansprechpartner",
+  categoryId: "Kategorie",
+  contractId: "Supportvertrag",
+  dueAt: "Fälligkeit",
+  followUpAt: "Wiedervorlage",
+  followUpNote: "Wiedervorlage-Notiz",
+  tags: "Tags",
+  channel: "Kanal",
+};

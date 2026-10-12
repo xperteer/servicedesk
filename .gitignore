@@ -1,0 +1,14 @@
+node_modules
+.next
+dist
+.env
+.env.local
+.env.test.local
+src/generated
+storage
+test-results
+playwright-report
+coverage
+*.tsbuildinfo
+next-env.d.ts
+.DS_Store

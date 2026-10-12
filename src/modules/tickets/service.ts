@@ -1,0 +1,895 @@
+import type { z } from "zod";
+import type { Prisma } from "@/generated/prisma/client";
+import type { AuthorType, CommentVisibility, LinkType, TicketStatus } from "@/generated/prisma/enums";
+import type { Ctx } from "@/lib/context";
+import { inTransaction, prisma, type Db } from "@/lib/db";
+import { ConflictError, NotFoundError, ValidationError } from "@/lib/errors";
+import { htmlToText, sanitizeRichText } from "@/lib/html";
+import { audit, type FieldChanges } from "@/modules/audit/audit";
+import { assertCan, assertOrgAccess, hasOrgAccess, orgScopeWhere, requireUser } from "@/modules/auth/permissions";
+import { currentContractWhere } from "@/modules/contracts/validity";
+import { emit } from "@/modules/events/outbox";
+import { indexDocument, parseTicketNumber, searchTicketHits } from "@/modules/search/service";
+import { recomputeBillingStatus } from "@/modules/time/billing-status";
+import { buildTicketOrderBy, buildTicketWhere } from "./filters";
+import type { bulkUpdateSchema, createCommentSchema, createTicketSchema, TicketFilter, TicketSortField, updateTicketSchema } from "./schemas";
+import { addBusinessMinutes, businessMinutesBetween, slaState, type SlaPolicyLike } from "./sla";
+
+type Tx = Prisma.TransactionClient;
+
+/** In diesen Status ruht die Lösungsfrist (es wird auf den Kunden oder auf Dritte gewartet). */
+const SLA_PAUSING_STATUSES: TicketStatus[] = ["PENDING", "ON_HOLD"];
+
+type CreateTicketData = z.output<typeof createTicketSchema>;
+type TicketPatch = z.output<typeof updateTicketSchema>;
+type CommentData = z.output<typeof createCommentSchema>;
+type BulkData = z.output<typeof bulkUpdateSchema>;
+
+// ───────────────────────────── Lesemodelle ─────────────────────────────
+
+const listInclude = {
+  organization: { select: { id: true, name: true } },
+  contact: { select: { id: true, firstName: true, lastName: true, email: true } },
+  assignee: { select: { id: true, name: true } },
+  category: { select: { id: true, name: true, color: true } },
+  tags: { select: { tag: { select: { name: true } } } },
+} satisfies Prisma.TicketInclude;
+
+type ListRow = Prisma.TicketGetPayload<{ include: typeof listInclude }>;
+
+function contactName(c: { firstName: string | null; lastName: string } | null): string | null {
+  return c ? [c.firstName, c.lastName].filter(Boolean).join(" ") : null;
+}
+
+function toListItem(t: ListRow, now: Date) {
+  return {
+    id: t.id,
+    number: t.number,
+    subject: t.subject,
+    preview: t.description.slice(0, 180),
+    status: t.status,
+    priority: t.priority,
+    channel: t.channel,
+    billingStatus: t.billingStatus,
+    organization: t.organization,
+    contact: t.contact ? { id: t.contact.id, name: contactName(t.contact)!, email: t.contact.email } : null,
+    assignee: t.assignee,
+    category: t.category,
+    tags: t.tags.map((x) => x.tag.name).sort(),
+    sla: slaState(t, now),
+    dueAt: t.dueAt,
+    followUpAt: t.followUpAt,
+    mergedIntoId: t.mergedIntoId,
+    createdAt: t.createdAt,
+    updatedAt: t.updatedAt,
+  };
+}
+export type TicketListItem = ReturnType<typeof toListItem>;
+
+const coreInclude = {
+  assignee: { select: { id: true, name: true } },
+  contact: { select: { id: true, firstName: true, lastName: true } },
+  category: { select: { id: true, name: true } },
+  contract: { select: { id: true, name: true } },
+  tags: { select: { tag: { select: { id: true, name: true } } } },
+} satisfies Prisma.TicketInclude;
+type CoreTicket = Prisma.TicketGetPayload<{ include: typeof coreInclude }>;
+
+function ticketRefWhere(ref: string): Prisma.TicketWhereInput {
+  return /^\d{1,9}$/.test(ref) ? { number: Number(ref) } : { id: ref };
+}
+
+/** Lädt ein Ticket anhand von ID oder Nummer – nur innerhalb des zulässigen Kundenumfangs. */
+async function loadTicket(db: Db, ctx: Ctx, ref: string): Promise<CoreTicket> {
+  const ticket = await db.ticket.findFirst({ where: { AND: [ticketRefWhere(ref), orgScopeWhere(ctx)] }, include: coreInclude });
+  if (!ticket) throw new NotFoundError("Ticket");
+  return ticket;
+}
+
+async function loadSlaPolicy(db: Db, contractId: string | null): Promise<SlaPolicyLike | null> {
+  if (contractId) {
+    const contract = await db.supportContract.findUnique({
+      where: { id: contractId },
+      select: { slaPolicy: { include: { targets: true } } },
+    });
+    if (contract?.slaPolicy) return contract.slaPolicy;
+  }
+  return db.slaPolicy.findFirst({ where: { isDefault: true }, include: { targets: true } });
+}
+
+// ───────────────────────────── Liste & Detail ─────────────────────────────
+
+export async function listTickets(
+  ctx: Ctx,
+  query: { filter: TicketFilter; sort?: TicketSortField; dir?: "asc" | "desc"; page?: number; pageSize?: number },
+) {
+  assertCan(ctx, "ticket.read");
+  const now = new Date();
+  const page = query.page ?? 1;
+  const pageSize = query.pageSize ?? 50;
+  const where = await ticketWhere(ctx, query.filter, now);
+  const [total, rows] = await Promise.all([
+    prisma.ticket.count({ where }),
+    prisma.ticket.findMany({
+      where,
+      include: listInclude,
+      orderBy: buildTicketOrderBy(query.sort ?? "updatedAt", query.dir ?? "desc"),
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+    }),
+  ]);
+  return { items: rows.map((r) => toListItem(r, now)), total, page, pageSize };
+}
+
+/** Filterbedingung inklusive Volltextsuche – gemeinsam für Liste und Zähler, damit beide übereinstimmen. */
+async function ticketWhere(ctx: Ctx, filter: TicketFilter, now: Date): Promise<Prisma.TicketWhereInput> {
+  const q = filter.q?.trim();
+  const textMatchIds = q ? (await searchTicketHits(ctx, q, 500)).map((h) => h.ticketId) : undefined;
+  return buildTicketWhere(filter, ctx, { now, textMatchIds, ticketNumber: q ? parseTicketNumber(q) : null });
+}
+
+export async function countTickets(ctx: Ctx, filter: TicketFilter, now = new Date()): Promise<number> {
+  assertCan(ctx, "ticket.read");
+  return prisma.ticket.count({ where: await ticketWhere(ctx, filter, now) });
+}
+
+export async function getTicket(ctx: Ctx, ref: string) {
+  assertCan(ctx, "ticket.read");
+  const now = new Date();
+  const t = await prisma.ticket.findFirst({
+    where: { AND: [ticketRefWhere(ref), orgScopeWhere(ctx)] },
+    include: {
+      organization: { select: { id: true, name: true, customerNumber: true, phone: true, technicalNotes: true, notes: true } },
+      contact: { select: { id: true, firstName: true, lastName: true, email: true, phone: true, mobile: true, position: true } },
+      assignee: { select: { id: true, name: true, email: true } },
+      createdBy: { select: { id: true, name: true } },
+      category: { select: { id: true, name: true, color: true } },
+      contract: {
+        select: { id: true, name: true, contractNumber: true, hourlyRateCents: true, includedMinutes: true, quotaPeriod: true, roundingMode: true, roundingIncrementMinutes: true, minimumMinutes: true, status: true },
+      },
+      slaPolicy: { select: { id: true, name: true } },
+      tags: { select: { tag: { select: { name: true } } } },
+      mergedInto: { select: { id: true, number: true, subject: true } },
+      mergedFrom: { select: { id: true, number: true, subject: true } },
+      linksOut: { include: { target: { select: { id: true, number: true, subject: true, status: true, organizationId: true, organization: { select: { name: true } } } } } },
+      linksIn: { include: { source: { select: { id: true, number: true, subject: true, status: true, organizationId: true, organization: { select: { name: true } } } } } },
+    },
+  });
+  if (!t) throw new NotFoundError("Ticket");
+
+  const totals = await prisma.timeEntry.aggregate({ where: { ticketId: t.id }, _sum: { durationMinutes: true, billableMinutes: true, amountCents: true } });
+  const linked = (x: { id: string; number: number; subject: string; status: TicketStatus; organization: { name: string } }) => ({
+    id: x.id,
+    number: x.number,
+    subject: x.subject,
+    status: x.status,
+    organizationName: x.organization.name,
+  });
+  // Verknüpfungen zu Tickets fremder (nicht zugänglicher) Kunden werden nicht ausgeliefert.
+  const links = [
+    ...t.linksOut.filter((l) => hasOrgAccess(ctx.scope, l.target.organizationId)).map((l) => ({ id: l.id, type: l.type, direction: "out" as const, ticket: linked(l.target) })),
+    ...t.linksIn.filter((l) => hasOrgAccess(ctx.scope, l.source.organizationId)).map((l) => ({ id: l.id, type: l.type, direction: "in" as const, ticket: linked(l.source) })),
+  ];
+
+  return {
+    id: t.id,
+    number: t.number,
+    subject: t.subject,
+    description: t.description,
+    status: t.status,
+    priority: t.priority,
+    channel: t.channel,
+    billingStatus: t.billingStatus,
+    organization: t.organization,
+    contact: t.contact ? { ...t.contact, name: contactName(t.contact)! } : null,
+    assignee: t.assignee,
+    createdBy: t.createdBy,
+    category: t.category,
+    contract: t.contract,
+    slaPolicy: t.slaPolicy,
+    tags: t.tags.map((x) => x.tag.name).sort(),
+    sla: slaState(t, now),
+    firstResponseDueAt: t.firstResponseDueAt,
+    firstRespondedAt: t.firstRespondedAt,
+    resolutionDueAt: t.resolutionDueAt,
+    slaPausedAt: t.slaPausedAt,
+    solvedAt: t.solvedAt,
+    closedAt: t.closedAt,
+    dueAt: t.dueAt,
+    followUpAt: t.followUpAt,
+    followUpNote: t.followUpNote,
+    mergedInto: t.mergedInto,
+    mergedFrom: t.mergedFrom,
+    links,
+    timeTotals: {
+      durationMinutes: totals._sum.durationMinutes ?? 0,
+      billableMinutes: totals._sum.billableMinutes ?? 0,
+      amountCents: totals._sum.amountCents ?? 0,
+    },
+    lastCustomerMessageAt: t.lastCustomerMessageAt,
+    lastAgentReplyAt: t.lastAgentReplyAt,
+    createdAt: t.createdAt,
+    updatedAt: t.updatedAt,
+  };
+}
+export type TicketDetail = Awaited<ReturnType<typeof getTicket>>;
+
+/** Verlauf eines Tickets: Nachrichten (öffentlich und intern, klar gekennzeichnet) und Änderungsprotokoll. */
+export async function getTimeline(ctx: Ctx, ref: string) {
+  assertCan(ctx, "ticket.read");
+  const ticket = await loadTicket(prisma, ctx, ref);
+  const [comments, events] = await Promise.all([
+    prisma.comment.findMany({
+      where: { ticketId: ticket.id },
+      orderBy: { createdAt: "asc" },
+      include: {
+        authorUser: { select: { id: true, name: true } },
+        authorContact: { select: { id: true, firstName: true, lastName: true } },
+        attachments: { select: { id: true, fileName: true, mimeType: true, sizeBytes: true }, orderBy: { createdAt: "asc" } },
+      },
+    }),
+    prisma.auditLog.findMany({
+      where: { ticketId: ticket.id, action: { in: ["ticket.create", "ticket.update", "ticket.merge", "ticket.link", "ticket.unlink", "ticket.followup_due", "ticket.auto_close", "time_entry.create", "time_entry.approve"] } },
+      orderBy: { at: "asc" },
+      include: { actor: { select: { id: true, name: true } } },
+    }),
+  ]);
+  return {
+    comments: comments.map((c) => ({
+      id: c.id,
+      visibility: c.visibility,
+      authorType: c.authorType,
+      authorName: c.authorType === "SYSTEM" ? "System" : c.authorType === "CONTACT" ? (contactName(c.authorContact) ?? "Kunde") : (c.authorUser?.name ?? "Unbekannt"),
+      authorUserId: c.authorUserId,
+      bodyHtml: c.bodyHtml,
+      attachments: c.attachments,
+      createdAt: c.createdAt,
+    })),
+    events: events.flatMap((e) => {
+      const metadata = e.metadata as Record<string, unknown> | null;
+      // Verknüpfungen zu Tickets nicht zugänglicher Kunden erscheinen nicht im Verlauf
+      // (sonst wären deren Ticketnummern sichtbar).
+      if ((e.action === "ticket.link" || e.action === "ticket.unlink") && typeof metadata?.otherOrganizationId === "string" && !hasOrgAccess(ctx.scope, metadata.otherOrganizationId)) {
+        return [];
+      }
+      return [
+        {
+          id: e.id,
+          at: e.at,
+          action: e.action,
+          actorType: e.actorType,
+          actorName: e.actor?.name ?? (e.actorType === "USER" ? "Unbekannt" : "System"),
+          changes: e.changes as FieldChanges | null,
+          metadata,
+        },
+      ];
+    }),
+  };
+}
+export type TicketTimeline = Awaited<ReturnType<typeof getTimeline>>;
+
+// ───────────────────────────── Anlegen ─────────────────────────────
+
+async function resolveTagIds(tx: Tx, names: string[]): Promise<string[]> {
+  const unique = [...new Set(names)];
+  if (unique.length === 0) return [];
+  await tx.tag.createMany({ data: unique.map((name) => ({ name })), skipDuplicates: true });
+  const tags = await tx.tag.findMany({ where: { name: { in: unique } }, select: { id: true } });
+  return tags.map((t) => t.id);
+}
+
+async function assertAssignable(db: Db, assigneeId: string, organizationId: string) {
+  const user = await db.user.findUnique({ where: { id: assigneeId }, include: { organizationAccess: { select: { organizationId: true } } } });
+  if (!user || !user.isActive) throw new ValidationError("Der gewählte Bearbeiter existiert nicht oder ist deaktiviert.");
+  if (user.role !== "ADMIN" && user.restrictedToOrganizations && !user.organizationAccess.some((a) => a.organizationId === organizationId)) {
+    throw new ValidationError("Der gewählte Bearbeiter hat keinen Zugriff auf diesen Kunden.");
+  }
+  return user;
+}
+
+/** Ein Vertrag kann einem Ticket nur zugeordnet werden, wenn er zum Kunden gehört, aktiv ist und läuft. */
+async function assertUsableContract(tx: Tx, contractId: string, organizationId: string, now: Date) {
+  const contract = await tx.supportContract.findFirst({ where: { id: contractId, organizationId } });
+  if (!contract) throw new ValidationError("Der Supportvertrag gehört nicht zu diesem Kunden.");
+  const usable = await tx.supportContract.count({ where: { id: contractId, ...currentContractWhere(now) } });
+  if (!usable) throw new ValidationError(`Der Supportvertrag „${contract.name}“ ist beendet oder außerhalb seiner Laufzeit.`);
+  return contract;
+}
+
+async function indexTicket(tx: Tx, t: { id: string; number: number; subject: string; organizationId: string }) {
+  await indexDocument(tx, {
+    sourceType: "TICKET",
+    sourceId: t.id,
+    organizationId: t.organizationId,
+    ticketId: t.id,
+    visibility: "PUBLIC",
+    title: `#${t.number} ${t.subject}`,
+    content: "",
+  });
+}
+
+async function insertComment(
+  tx: Tx,
+  ticket: { id: string; subject: string; organizationId: string },
+  data: { visibility: CommentVisibility; authorType: AuthorType; authorUserId?: string | null; authorContactId?: string | null; bodyHtml: string; createdAt?: Date },
+) {
+  const bodyHtml = sanitizeRichText(data.bodyHtml);
+  const bodyText = htmlToText(bodyHtml);
+  if (!bodyText) throw new ValidationError("Die Nachricht ist leer.");
+  const comment = await tx.comment.create({
+    data: {
+      ticketId: ticket.id,
+      organizationId: ticket.organizationId,
+      visibility: data.visibility,
+      authorType: data.authorType,
+      authorUserId: data.authorUserId ?? null,
+      authorContactId: data.authorContactId ?? null,
+      bodyHtml,
+      bodyText,
+      ...(data.createdAt ? { createdAt: data.createdAt } : {}),
+    },
+  });
+  await indexDocument(tx, {
+    sourceType: "COMMENT",
+    sourceId: comment.id,
+    organizationId: ticket.organizationId,
+    ticketId: ticket.id,
+    visibility: data.visibility,
+    title: ticket.subject,
+    content: bodyText,
+  });
+  return comment;
+}
+
+export async function createTicket(ctx: Ctx, input: CreateTicketData, now = new Date()) {
+  assertCan(ctx, "ticket.write");
+  assertOrgAccess(ctx, input.organizationId, "Kunde");
+
+  return inTransaction(prisma, async (tx) => {
+    const organization = await tx.organization.findUnique({ where: { id: input.organizationId } });
+    if (!organization) throw new NotFoundError("Kunde");
+    if (!organization.isActive) throw new ValidationError("Für deaktivierte Kunden können keine Tickets angelegt werden.");
+
+    if (input.contactId) {
+      const contact = await tx.contact.findFirst({ where: { id: input.contactId, organizationId: organization.id } });
+      if (!contact) throw new ValidationError("Der Ansprechpartner gehört nicht zu diesem Kunden.");
+    }
+    if (input.assigneeId) await assertAssignable(tx, input.assigneeId, organization.id);
+    if (input.categoryId && !(await tx.category.findUnique({ where: { id: input.categoryId } }))) {
+      throw new ValidationError("Die gewählte Kategorie existiert nicht.");
+    }
+
+    let contractId: string | null = null;
+    if (input.contractId) {
+      contractId = (await assertUsableContract(tx, input.contractId, organization.id, now)).id;
+    } else if (input.contractId === undefined) {
+      // Standardvertrag nur, wenn er aktiv ist und heute innerhalb seiner Laufzeit liegt.
+      const fallback = await tx.supportContract.findFirst({ where: { organizationId: organization.id, isDefault: true, ...currentContractWhere(now) } });
+      contractId = fallback?.id ?? null;
+    }
+
+    const policy = await loadSlaPolicy(tx, contractId);
+    const target = policy?.targets.find((t) => t.priority === input.priority);
+    const descriptionHtml = sanitizeRichText(input.descriptionHtml);
+    const description = htmlToText(descriptionHtml);
+    if (!description) throw new ValidationError("Die Beschreibung darf nicht leer sein.");
+
+    const ticket = await tx.ticket.create({
+      data: {
+        subject: input.subject,
+        description,
+        organizationId: organization.id,
+        contactId: input.contactId ?? null,
+        assigneeId: input.assigneeId ?? null,
+        createdById: ctx.user?.id ?? null,
+        status: input.assigneeId ? "OPEN" : "NEW",
+        priority: input.priority,
+        channel: input.channel,
+        categoryId: input.categoryId ?? null,
+        contractId,
+        slaPolicyId: policy?.id ?? null,
+        firstResponseDueAt: policy && target ? addBusinessMinutes(now, target.firstResponseMinutes, policy) : null,
+        resolutionDueAt: policy && target ? addBusinessMinutes(now, target.resolutionMinutes, policy) : null,
+        dueAt: input.dueAt ? new Date(input.dueAt) : null,
+        lastCustomerMessageAt: input.contactId ? now : null,
+        createdAt: now,
+      },
+    });
+
+    const tagIds = await resolveTagIds(tx, input.tags);
+    if (tagIds.length) await tx.ticketTag.createMany({ data: tagIds.map((tagId) => ({ ticketId: ticket.id, tagId })) });
+
+    // Die Anfrage ist zugleich die erste Nachricht im Verlauf.
+    const firstComment = await insertComment(tx, ticket, {
+      visibility: "PUBLIC",
+      authorType: input.contactId ? "CONTACT" : "AGENT",
+      authorContactId: input.contactId ?? null,
+      authorUserId: input.contactId ? null : (ctx.user?.id ?? null),
+      bodyHtml: descriptionHtml,
+      createdAt: now,
+    });
+    await indexTicket(tx, ticket);
+
+    if (input.followUpOfTicketId) {
+      const origin = await tx.ticket.findFirst({ where: { AND: [{ id: input.followUpOfTicketId, organizationId: organization.id }, orgScopeWhere(ctx)] } });
+      if (!origin) throw new ValidationError("Das Ursprungsticket wurde nicht gefunden oder gehört zu einem anderen Kunden.");
+      await tx.ticketLink.create({ data: { sourceId: ticket.id, targetId: origin.id, type: "FOLLOW_UP_OF", createdById: ctx.user?.id ?? null } });
+    }
+
+    await audit(tx, ctx, {
+      action: "ticket.create",
+      entityType: "ticket",
+      entityId: ticket.id,
+      organizationId: ticket.organizationId,
+      ticketId: ticket.id,
+      metadata: { number: ticket.number, channel: ticket.channel, priority: ticket.priority },
+    });
+    await emit(tx, { type: "ticket.created", ticketId: ticket.id, organizationId: ticket.organizationId });
+    if (ticket.assigneeId) {
+      await emit(tx, { type: "ticket.assigned", ticketId: ticket.id, organizationId: ticket.organizationId, assigneeId: ticket.assigneeId, actorUserId: ctx.user?.id ?? null });
+    }
+    return { id: ticket.id, number: ticket.number, firstCommentId: firstComment.id };
+  });
+}
+
+// ───────────────────────────── Ändern ─────────────────────────────
+
+/**
+ * Kern aller Ticketänderungen (Einzeländerung, Massenaktion, „Senden als …“, Worker).
+ * Wendet Statusregeln, SLA-Neuberechnung, Audit und Ereignisse einheitlich an.
+ */
+async function applyTicketPatch(tx: Tx, ctx: Ctx, ticket: CoreTicket, patch: TicketPatch, now = new Date()): Promise<string[]> {
+  if (ticket.status === "CLOSED") {
+    throw new ConflictError(`Ticket #${ticket.number} ist geschlossen und kann nicht mehr geändert werden. Legen Sie bei Bedarf ein Folgeticket an.`);
+  }
+  const data: Prisma.TicketUncheckedUpdateInput = {};
+  const changes: FieldChanges = {};
+  let assigneeId = ticket.assigneeId;
+  let contractId = ticket.contractId;
+  let priority = ticket.priority;
+  let pausedMinutes = ticket.slaPausedMinutes;
+  let recomputeSla = false;
+
+  if (patch.subject !== undefined && patch.subject !== ticket.subject) {
+    data.subject = patch.subject;
+    changes.subject = { from: ticket.subject, to: patch.subject };
+  }
+
+  if (patch.assigneeId !== undefined && patch.assigneeId !== ticket.assigneeId) {
+    const user = patch.assigneeId ? await assertAssignable(tx, patch.assigneeId, ticket.organizationId) : null;
+    assigneeId = patch.assigneeId;
+    data.assigneeId = assigneeId;
+    changes.assigneeId = { from: ticket.assignee?.name ?? null, to: user?.name ?? null };
+  }
+
+  if (patch.contactId !== undefined && patch.contactId !== ticket.contactId) {
+    let name: string | null = null;
+    if (patch.contactId) {
+      const contact = await tx.contact.findFirst({ where: { id: patch.contactId, organizationId: ticket.organizationId } });
+      if (!contact) throw new ValidationError("Der Ansprechpartner gehört nicht zu diesem Kunden.");
+      name = contactName(contact);
+    }
+    data.contactId = patch.contactId;
+    changes.contactId = { from: contactName(ticket.contact), to: name };
+  }
+
+  if (patch.categoryId !== undefined && patch.categoryId !== ticket.categoryId) {
+    let name: string | null = null;
+    if (patch.categoryId) {
+      const category = await tx.category.findUnique({ where: { id: patch.categoryId } });
+      if (!category) throw new ValidationError("Die gewählte Kategorie existiert nicht.");
+      name = category.name;
+    }
+    data.categoryId = patch.categoryId;
+    changes.categoryId = { from: ticket.category?.name ?? null, to: name };
+  }
+
+  if (patch.contractId !== undefined && patch.contractId !== ticket.contractId) {
+    let name: string | null = null;
+    if (patch.contractId) name = (await assertUsableContract(tx, patch.contractId, ticket.organizationId, now)).name;
+    contractId = patch.contractId;
+    data.contractId = contractId;
+    changes.contractId = { from: ticket.contract?.name ?? null, to: name };
+    recomputeSla = true;
+  }
+
+  if (patch.channel !== undefined && patch.channel !== ticket.channel) {
+    data.channel = patch.channel;
+    changes.channel = { from: ticket.channel, to: patch.channel };
+  }
+
+  const dateField = (field: "dueAt" | "followUpAt") => {
+    const next = patch[field];
+    if (next === undefined) return;
+    const nextDate = next ? new Date(next) : null;
+    if ((ticket[field]?.getTime() ?? null) === (nextDate?.getTime() ?? null)) return;
+    data[field] = nextDate;
+    changes[field] = { from: ticket[field]?.toISOString() ?? null, to: nextDate?.toISOString() ?? null };
+  };
+  dateField("dueAt");
+  dateField("followUpAt");
+
+  if (patch.followUpNote !== undefined && (patch.followUpNote || null) !== ticket.followUpNote) {
+    data.followUpNote = patch.followUpNote || null;
+    changes.followUpNote = { from: ticket.followUpNote, to: patch.followUpNote || null };
+  }
+
+  if (patch.priority !== undefined && patch.priority !== ticket.priority) {
+    priority = patch.priority;
+    data.priority = priority;
+    changes.priority = { from: ticket.priority, to: priority };
+    recomputeSla = true;
+  }
+
+  // ── Status ──
+  let status: TicketStatus = patch.status ?? ticket.status;
+  if (patch.status === "NEW" && ticket.status !== "NEW") {
+    throw new ValidationError("Ein Ticket kann nicht auf „Neu“ zurückgesetzt werden.");
+  }
+  if (patch.status === undefined && ticket.status === "NEW" && assigneeId && !ticket.assigneeId) status = "OPEN";
+  if ((status === "SOLVED" || status === "CLOSED") && !assigneeId && ctx.user) {
+    // Wer ein nicht zugewiesenes Ticket löst, übernimmt es.
+    assigneeId = ctx.user.id;
+    data.assigneeId = assigneeId;
+    changes.assigneeId = { from: ticket.assignee?.name ?? null, to: ctx.user.name };
+    if (ticket.assigneeId === assigneeId) {
+      // Die Anfrage wollte die Zuweisung entfernen, das Lösen weist aber wieder demselben Benutzer zu: keine Änderung.
+      delete data.assigneeId;
+      delete changes.assigneeId;
+    }
+  }
+  if (status !== ticket.status) {
+    data.status = status;
+    changes.status = { from: ticket.status, to: status };
+    const wasPaused = SLA_PAUSING_STATUSES.includes(ticket.status);
+    const willPause = SLA_PAUSING_STATUSES.includes(status);
+    if (wasPaused && !willPause && ticket.slaPausedAt) {
+      // SLA-Pause beenden: pausierte Geschäftszeit verlängert die Lösungsfrist.
+      const current = ticket.slaPolicyId ? await tx.slaPolicy.findUnique({ where: { id: ticket.slaPolicyId }, include: { targets: true } }) : null;
+      if (current) pausedMinutes += businessMinutesBetween(ticket.slaPausedAt, now, current);
+      data.slaPausedAt = null;
+      data.slaPausedMinutes = pausedMinutes;
+      recomputeSla = true;
+    }
+    if (!wasPaused && willPause) data.slaPausedAt = now;
+    if (status === "SOLVED") data.solvedAt = now;
+    if (status === "CLOSED") {
+      data.closedAt = now;
+      if (!ticket.solvedAt) data.solvedAt = now;
+    }
+    if (ticket.status === "SOLVED" && status !== "CLOSED") data.solvedAt = null;
+    if ((status === "SOLVED" || status === "CLOSED") && ticket.followUpAt && patch.followUpAt === undefined) {
+      data.followUpAt = null;
+      data.followUpNote = null;
+      changes.followUpAt = { from: ticket.followUpAt.toISOString(), to: null };
+    }
+  }
+
+  if (recomputeSla) {
+    const policy = await loadSlaPolicy(tx, contractId);
+    const target = policy?.targets.find((t) => t.priority === priority);
+    data.slaPolicyId = policy?.id ?? null;
+    if (policy && target) {
+      if (!ticket.firstRespondedAt) data.firstResponseDueAt = addBusinessMinutes(ticket.createdAt, target.firstResponseMinutes, policy);
+      data.resolutionDueAt = addBusinessMinutes(ticket.createdAt, target.resolutionMinutes + pausedMinutes, policy);
+    } else {
+      if (!ticket.firstRespondedAt) data.firstResponseDueAt = null;
+      data.resolutionDueAt = null;
+    }
+  }
+
+  // ── Tags ──
+  let tagsChanged = false;
+  if (patch.tags !== undefined) {
+    const before = ticket.tags.map((t) => t.tag.name).sort();
+    const after = [...new Set(patch.tags)].sort();
+    if (JSON.stringify(before) !== JSON.stringify(after)) {
+      tagsChanged = true;
+      changes.tags = { from: before, to: after };
+      const tagIds = await resolveTagIds(tx, after);
+      await tx.ticketTag.deleteMany({ where: { ticketId: ticket.id } });
+      if (tagIds.length) await tx.ticketTag.createMany({ data: tagIds.map((tagId) => ({ ticketId: ticket.id, tagId })) });
+    }
+  }
+
+  const changed = Object.keys(changes);
+  if (changed.length === 0) return [];
+
+  // Auch reine Tag-Änderungen aktualisieren `updatedAt`.
+  await tx.ticket.update({ where: { id: ticket.id }, data: tagsChanged && Object.keys(data).length === 0 ? { updatedAt: now } : data });
+
+  if (changes.subject) await indexTicket(tx, { ...ticket, subject: String(changes.subject.to) });
+
+  await audit(tx, ctx, { action: "ticket.update", entityType: "ticket", entityId: ticket.id, organizationId: ticket.organizationId, ticketId: ticket.id, changes });
+  await emit(tx, { type: "ticket.updated", ticketId: ticket.id, organizationId: ticket.organizationId, fields: changed });
+  if (changes.assigneeId) {
+    await emit(tx, { type: "ticket.assigned", ticketId: ticket.id, organizationId: ticket.organizationId, assigneeId, actorUserId: ctx.user?.id ?? null });
+  }
+  if (changes.status) {
+    await emit(tx, { type: "ticket.status_changed", ticketId: ticket.id, organizationId: ticket.organizationId, from: ticket.status, to: status });
+  }
+  return changed;
+}
+
+export async function updateTicket(ctx: Ctx, ref: string, patch: TicketPatch, now = new Date()) {
+  assertCan(ctx, "ticket.write");
+  return inTransaction(prisma, async (tx) => {
+    const ticket = await loadTicket(tx, ctx, ref);
+    const changed = await applyTicketPatch(tx, ctx, ticket, patch, now);
+    return { id: ticket.id, number: ticket.number, changed };
+  });
+}
+
+/** Massenaktion: jedes Ticket in eigener Transaktion, damit einzelne Fehler die übrigen nicht blockieren. */
+export async function bulkUpdateTickets(ctx: Ctx, input: BulkData) {
+  assertCan(ctx, "ticket.write");
+  const updated: string[] = [];
+  const skipped: { id: string; number?: number; reason: string }[] = [];
+  const { addTags, removeTags, ...direct } = input.changes;
+  for (const ticketId of [...new Set(input.ticketIds)]) {
+    try {
+      await inTransaction(prisma, async (tx) => {
+        const ticket = await loadTicket(tx, ctx, ticketId);
+        const patch: TicketPatch = { ...direct };
+        if (addTags?.length || removeTags?.length) {
+          const tags = new Set(ticket.tags.map((t) => t.tag.name));
+          addTags?.forEach((t) => tags.add(t));
+          removeTags?.forEach((t) => tags.delete(t));
+          patch.tags = [...tags];
+        }
+        await applyTicketPatch(tx, ctx, ticket, patch);
+      });
+      updated.push(ticketId);
+    } catch (err) {
+      if (err instanceof ConflictError || err instanceof ValidationError || err instanceof NotFoundError) {
+        skipped.push({ id: ticketId, reason: err.message });
+      } else {
+        throw err;
+      }
+    }
+  }
+  return { updated: updated.length, skipped };
+}
+
+// ───────────────────────────── Nachrichten ─────────────────────────────
+
+export async function addComment(ctx: Ctx, ref: string, input: CommentData, now = new Date()) {
+  assertCan(ctx, "ticket.write");
+  const user = requireUser(ctx);
+  return inTransaction(prisma, async (tx) => {
+    const ticket = await loadTicket(tx, ctx, ref);
+    const isNote = input.kind === "INTERNAL_NOTE";
+    if (ticket.status === "CLOSED" && !isNote) {
+      throw new ConflictError("Geschlossene Tickets können nicht mehr beantwortet werden. Legen Sie ein Folgeticket an.");
+    }
+    if (ticket.status === "CLOSED" && input.setStatus) {
+      throw new ConflictError("Der Status eines geschlossenen Tickets kann nicht geändert werden.");
+    }
+
+    let authorContactId: string | null = null;
+    if (input.kind === "CUSTOMER_MESSAGE") {
+      authorContactId = input.contactId ?? ticket.contactId;
+      if (!authorContactId) throw new ValidationError("Für eine Kundennachricht muss ein Ansprechpartner am Ticket hinterlegt sein.");
+      const contact = await tx.contact.findFirst({ where: { id: authorContactId, organizationId: ticket.organizationId } });
+      if (!contact) throw new ValidationError("Der Ansprechpartner gehört nicht zu diesem Kunden.");
+    }
+
+    const comment = await insertComment(tx, ticket, {
+      visibility: isNote ? "INTERNAL" : "PUBLIC",
+      authorType: input.kind === "CUSTOMER_MESSAGE" ? "CONTACT" : "AGENT",
+      authorUserId: input.kind === "CUSTOMER_MESSAGE" ? null : user.id,
+      authorContactId,
+      bodyHtml: input.bodyHtml,
+      createdAt: now,
+    });
+
+    if (input.attachmentIds.length) {
+      // Nur eigene, noch nicht zugeordnete Uploads dieses Tickets dürfen angehängt werden.
+      const result = await tx.attachment.updateMany({
+        where: { id: { in: input.attachmentIds }, ticketId: ticket.id, commentId: null, uploadedById: user.id },
+        data: { commentId: comment.id },
+      });
+      if (result.count !== new Set(input.attachmentIds).size) {
+        throw new ValidationError("Mindestens ein Anhang konnte nicht zugeordnet werden.");
+      }
+    }
+
+    // Zeitstempel und Folgeänderungen
+    const stamps: Prisma.TicketUncheckedUpdateInput = { updatedAt: now };
+    const patch: TicketPatch = {};
+    if (input.setStatus) patch.status = input.setStatus;
+    if (input.kind === "PUBLIC_REPLY") {
+      stamps.lastAgentReplyAt = now;
+      if (!ticket.firstRespondedAt) stamps.firstRespondedAt = now;
+      if (!ticket.assigneeId) patch.assigneeId = user.id; // Wer antwortet, übernimmt.
+      if (!input.setStatus && ticket.status === "NEW") patch.status = "OPEN";
+    }
+    if (input.kind === "CUSTOMER_MESSAGE") {
+      stamps.lastCustomerMessageAt = now;
+      if (!input.setStatus && (ticket.status === "PENDING" || ticket.status === "ON_HOLD" || ticket.status === "SOLVED")) patch.status = "OPEN";
+    }
+    await tx.ticket.update({ where: { id: ticket.id }, data: stamps });
+
+    await audit(tx, ctx, {
+      action: "comment.create",
+      entityType: "comment",
+      entityId: comment.id,
+      organizationId: ticket.organizationId,
+      ticketId: ticket.id,
+      metadata: { kind: input.kind, visibility: comment.visibility, attachments: input.attachmentIds.length },
+    });
+    await emit(tx, {
+      type: "comment.created",
+      ticketId: ticket.id,
+      organizationId: ticket.organizationId,
+      commentId: comment.id,
+      visibility: comment.visibility,
+      authorType: comment.authorType,
+    });
+
+    if (Object.keys(patch).length) {
+      const fresh = await loadTicket(tx, ctx, ticket.id);
+      await applyTicketPatch(tx, ctx, fresh, patch, now);
+    }
+    return { id: comment.id, visibility: comment.visibility };
+  });
+}
+
+// ───────────────────────────── Zusammenführen & Verknüpfen ─────────────────────────────
+
+async function systemNote(tx: Tx, ticket: { id: string; subject: string; organizationId: string }, text: string) {
+  await insertComment(tx, ticket, { visibility: "INTERNAL", authorType: "SYSTEM", bodyHtml: `<p>${text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</p>` });
+}
+
+/**
+ * Führt `sourceRef` in `targetRef` zusammen: Nachrichten, Anhänge und Zeitbuchungen wandern
+ * zum Zielticket, das Quellticket wird geschlossen. Nur innerhalb desselben Kunden möglich.
+ */
+export async function mergeTickets(ctx: Ctx, sourceRef: string, targetRef: string, now = new Date()) {
+  assertCan(ctx, "ticket.write");
+  return inTransaction(prisma, async (tx) => {
+    const source = await loadTicket(tx, ctx, sourceRef);
+    const target = await loadTicket(tx, ctx, targetRef);
+    if (source.id === target.id) throw new ValidationError("Ein Ticket kann nicht mit sich selbst zusammengeführt werden.");
+    if (source.organizationId !== target.organizationId) {
+      throw new ValidationError("Tickets unterschiedlicher Kunden können nicht zusammengeführt werden.");
+    }
+    if (source.mergedIntoId) throw new ConflictError(`Ticket #${source.number} wurde bereits zusammengeführt.`);
+    if (source.status === "CLOSED") throw new ConflictError(`Ticket #${source.number} ist geschlossen und kann nicht zusammengeführt werden.`);
+    if (target.status === "CLOSED" || target.mergedIntoId) throw new ConflictError(`Zielticket #${target.number} ist geschlossen.`);
+    await moveTimers(tx, source.id, target.id, now);
+
+    // Nachrichten umhängen; Anhänge an Nachrichten folgen über den zusammengesetzten Fremdschlüssel.
+    await tx.comment.updateMany({ where: { ticketId: source.id }, data: { ticketId: target.id } });
+    await tx.attachment.updateMany({ where: { ticketId: source.id }, data: { ticketId: target.id } });
+    await tx.timeEntry.updateMany({ where: { ticketId: source.id }, data: { ticketId: target.id } });
+    await tx.searchDocument.updateMany({ where: { ticketId: source.id, sourceType: "COMMENT" }, data: { ticketId: target.id, title: target.subject } });
+
+    const tagIds = new Set([...target.tags, ...source.tags].map((t) => t.tag.id));
+    await tx.ticketTag.createMany({ data: [...tagIds].map((tagId) => ({ ticketId: target.id, tagId })), skipDuplicates: true });
+
+    await tx.ticket.update({
+      where: { id: source.id },
+      data: { status: "CLOSED", mergedIntoId: target.id, closedAt: now, solvedAt: source.solvedAt ?? now, followUpAt: null, followUpNote: null, slaPausedAt: null },
+    });
+    await tx.ticket.update({ where: { id: target.id }, data: { updatedAt: now } });
+
+    await systemNote(tx, source, `Dieses Ticket wurde in Ticket #${target.number} zusammengeführt.`);
+    await systemNote(tx, target, `Ticket #${source.number} „${source.subject}“ wurde in dieses Ticket zusammengeführt.`);
+    await recomputeBillingStatus(tx, source.id);
+    await recomputeBillingStatus(tx, target.id);
+
+    for (const t of [source, target]) {
+      await audit(tx, ctx, {
+        action: "ticket.merge",
+        entityType: "ticket",
+        entityId: t.id,
+        organizationId: t.organizationId,
+        ticketId: t.id,
+        metadata: { sourceNumber: source.number, targetNumber: target.number, role: t.id === source.id ? "source" : "target" },
+      });
+    }
+    await emit(tx, { type: "ticket.merged", ticketId: source.id, organizationId: source.organizationId, intoTicketId: target.id });
+    return { sourceId: source.id, targetId: target.id, targetNumber: target.number };
+  });
+}
+
+/**
+ * Timer wandern beim Zusammenführen mit. Hat ein Benutzer auf beiden Tickets einen Timer,
+ * wird die bisher gemessene Zeit im Timer des Zieltickets zusammengefasst.
+ */
+async function moveTimers(tx: Tx, sourceId: string, targetId: string, now: Date) {
+  const timers = await tx.timer.findMany({ where: { ticketId: sourceId } });
+  for (const timer of timers) {
+    const measured = timer.accumulatedSeconds + (timer.state === "RUNNING" && timer.lastResumedAt ? Math.max(0, Math.floor((now.getTime() - timer.lastResumedAt.getTime()) / 1000)) : 0);
+    const existing = await tx.timer.findUnique({ where: { userId_ticketId: { userId: timer.userId, ticketId: targetId } } });
+    if (!existing) {
+      await tx.timer.update({ where: { id: timer.id }, data: { ticketId: targetId } });
+      continue;
+    }
+    // Erst löschen (höchstens ein laufender Timer je Benutzer), dann die Zeit übertragen.
+    await tx.timer.delete({ where: { id: timer.id } });
+    await tx.timer.update({
+      where: { id: existing.id },
+      data: {
+        accumulatedSeconds: existing.accumulatedSeconds + measured,
+        startedAt: timer.startedAt < existing.startedAt ? timer.startedAt : existing.startedAt,
+        ...(timer.state === "RUNNING" ? { state: "RUNNING" as const, lastResumedAt: now } : {}),
+      },
+    });
+  }
+}
+
+export async function linkTickets(ctx: Ctx, sourceRef: string, targetRef: string, type: LinkType) {
+  assertCan(ctx, "ticket.write");
+  return inTransaction(prisma, async (tx) => {
+    // Beide Tickets müssen im Kundenumfang des Benutzers liegen.
+    const source = await loadTicket(tx, ctx, sourceRef);
+    const target = await loadTicket(tx, ctx, targetRef);
+    if (source.id === target.id) throw new ValidationError("Ein Ticket kann nicht mit sich selbst verknüpft werden.");
+    const existing = await tx.ticketLink.findFirst({
+      where: { type, OR: [{ sourceId: source.id, targetId: target.id }, ...(type === "RELATES_TO" ? [{ sourceId: target.id, targetId: source.id }] : [])] },
+    });
+    if (existing) throw new ConflictError("Diese Verknüpfung besteht bereits.");
+    const link = await tx.ticketLink.create({ data: { sourceId: source.id, targetId: target.id, type, createdById: ctx.user?.id ?? null } });
+    for (const [t, other] of [[source, target], [target, source]] as const) {
+      await audit(tx, ctx, {
+        action: "ticket.link",
+        entityType: "ticket",
+        entityId: t.id,
+        organizationId: t.organizationId,
+        ticketId: t.id,
+        metadata: { type, otherNumber: other.number, otherOrganizationId: other.organizationId, direction: t.id === source.id ? "out" : "in" },
+      });
+    }
+    return { id: link.id };
+  });
+}
+
+export async function unlinkTickets(ctx: Ctx, ticketRef: string, linkId: string) {
+  assertCan(ctx, "ticket.write");
+  return inTransaction(prisma, async (tx) => {
+    const ticket = await loadTicket(tx, ctx, ticketRef);
+    const link = await tx.ticketLink.findFirst({
+      where: { id: linkId, OR: [{ sourceId: ticket.id }, { targetId: ticket.id }] },
+      include: { source: { select: { id: true, number: true, organizationId: true } }, target: { select: { id: true, number: true, organizationId: true } } },
+    });
+    // Beide Enden müssen im Kundenumfang liegen – wie beim Anlegen der Verknüpfung.
+    if (!link || !hasOrgAccess(ctx.scope, link.source.organizationId) || !hasOrgAccess(ctx.scope, link.target.organizationId)) {
+      throw new NotFoundError("Verknüpfung");
+    }
+    await tx.ticketLink.delete({ where: { id: link.id } });
+    for (const [t, other] of [[link.source, link.target], [link.target, link.source]] as const) {
+      await audit(tx, ctx, {
+        action: "ticket.unlink",
+        entityType: "ticket",
+        entityId: t.id,
+        organizationId: t.organizationId,
+        ticketId: t.id,
+        metadata: { type: link.type, otherNumber: other.number, otherOrganizationId: other.organizationId },
+      });
+    }
+  });
+}
+
+/** Für Hintergrundprozesse: Statuswechsel ohne Benutzerkontext (z. B. Wiedervorlage, Auto-Schließen). */
+export async function systemUpdateTicket(ctx: Ctx, ticketId: string, patch: TicketPatch, now = new Date()): Promise<string[]> {
+  return inTransaction(prisma, async (tx) => {
+    const ticket = await tx.ticket.findUnique({ where: { id: ticketId }, include: coreInclude });
+    if (!ticket) throw new NotFoundError("Ticket");
+    return applyTicketPatch(tx, ctx, ticket, patch, now);
+  });
+}
+
+/**
+ * Hebt Zuweisungen offener Tickets auf, auf deren Kunden der Benutzer keinen Zugriff (mehr) hat –
+ * z. B. nachdem sein Zugriff auf bestimmte Kunden beschränkt wurde.
+ */
+export async function unassignOutOfScope(ctx: Ctx, userId: string, allowedOrganizationIds: string[]): Promise<number> {
+  const tickets = await prisma.ticket.findMany({
+    where: { assigneeId: userId, status: { not: "CLOSED" }, organizationId: { notIn: allowedOrganizationIds } },
+    select: { id: true },
+  });
+  for (const ticket of tickets) await systemUpdateTicket(ctx, ticket.id, { assigneeId: null });
+  return tickets.length;
+}

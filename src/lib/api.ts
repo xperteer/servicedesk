@@ -1,0 +1,198 @@
+import { randomUUID } from "node:crypto";
+import type { NextRequest } from "next/server";
+import { ZodError, type z } from "zod";
+import type { Ctx } from "@/lib/context";
+import { env } from "@/lib/env";
+import { AppError, ForbiddenError, UnauthorizedError, ValidationError } from "@/lib/errors";
+import { logger } from "@/lib/logger";
+import { assertCan, type Permission } from "@/modules/auth/permissions";
+import { ctxFromSession, resolveSession, SESSION_COOKIE } from "@/modules/auth/session";
+
+type RouteParams = Record<string, string>;
+
+export type ApiArgs<P extends RouteParams> = { req: NextRequest; ctx: Ctx; params: P };
+type AuthedHandler<P extends RouteParams> = (args: ApiArgs<P>) => Promise<unknown>;
+type PublicHandler<P extends RouteParams> = (args: { req: NextRequest; params: P; requestId: string; ip?: string }) => Promise<unknown>;
+
+/** Obergrenze für JSON-Anfragen (das größte Feld, eine Nachricht, ist auf 500.000 Zeichen begrenzt). */
+const MAX_JSON_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Client-Adresse für das Audit-Log. Maßgeblich ist der letzte Eintrag von X-Forwarded-For –
+ * den hängt der eigene Reverse Proxy an; weiter links stehende Einträge kann der Client frei wählen.
+ */
+export function clientIp(req: NextRequest): string | undefined {
+  const forwarded = req.headers.get("x-forwarded-for")?.split(",").map((part) => part.trim()).filter(Boolean);
+  const ip = forwarded?.at(-1) ?? req.headers.get("x-real-ip") ?? undefined;
+  return ip?.slice(0, 64);
+}
+
+function requestIdOf(req: NextRequest): string {
+  const given = req.headers.get("x-request-id");
+  return given && /^[A-Za-z0-9._-]{8,64}$/.test(given) ? given : randomUUID();
+}
+
+/**
+ * Schutz vor Cross-Site-Anfragen: schreibende Anfragen müssen vom eigenen Ursprung stammen.
+ * In Produktion zählt ausschließlich APP_URL; in Entwicklung und Tests zusätzlich der Host der Anfrage
+ * (z. B. localhost und 127.0.0.1 nebeneinander).
+ */
+function assertSameOrigin(req: NextRequest): void {
+  if (req.method === "GET" || req.method === "HEAD") return;
+  const origin = req.headers.get("origin");
+  if (!origin) return; // Nicht-Browser-Clients senden keinen Origin; Cookies sind zusätzlich SameSite=Lax.
+  const e = env();
+  const allowed = new Set([new URL(e.APP_URL).origin]);
+  if (e.APP_ENV !== "production") {
+    const host = req.headers.get("host");
+    if (host) {
+      allowed.add(`http://${host}`);
+      allowed.add(`https://${host}`);
+    }
+  }
+  if (!allowed.has(origin)) throw new ForbiddenError("Anfrage von fremdem Ursprung abgelehnt.");
+}
+
+/** Liest den Anfragetext mit harter Größenbegrenzung – unabhängig davon, ob Content-Length gesendet wurde. */
+export async function readBodyLimited(req: NextRequest, maxBytes: number): Promise<Uint8Array<ArrayBuffer>> {
+  const tooLarge = () => new AppError("too_large", `Die Anfrage ist größer als ${Math.floor(maxBytes / 1024 / 1024)} MB.`, 413);
+  if (Number(req.headers.get("content-length") ?? 0) > maxBytes) throw tooLarge();
+  if (!req.body) return new Uint8Array(new ArrayBuffer(0));
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw tooLarge();
+    }
+    chunks.push(value);
+  }
+  const body = new Uint8Array(new ArrayBuffer(total));
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return body;
+}
+
+/** Liest multipart/form-data mit Größenbegrenzung. */
+export async function readFormDataLimited(req: NextRequest, maxBytes: number): Promise<FormData> {
+  const body = await readBodyLimited(req, maxBytes);
+  try {
+    return await new Response(body, { headers: { "content-type": req.headers.get("content-type") ?? "" } }).formData();
+  } catch {
+    throw new ValidationError("Der Upload konnte nicht gelesen werden.");
+  }
+}
+
+function errorResponse(err: unknown, requestId: string): Response {
+  const headers = { "x-request-id": requestId };
+  if (err instanceof AppError) {
+    return Response.json({ error: { code: err.code, message: err.message, details: err.details } }, { status: err.status, headers });
+  }
+  if (err instanceof ZodError) {
+    const details = err.issues.map((i) => ({ path: i.path.join("."), message: i.message }));
+    return Response.json({ error: { code: "validation", message: "Die Eingabe ist ungültig.", details } }, { status: 400, headers });
+  }
+  // Prisma-Fehler ohne Abhängigkeit auf Klassen-Identität auswerten.
+  const code = (err as { code?: string } | null)?.code;
+  if (code === "P2002") {
+    return Response.json({ error: { code: "conflict", message: "Ein Eintrag mit diesen Daten existiert bereits." } }, { status: 409, headers });
+  }
+  if (code === "P2025") {
+    return Response.json({ error: { code: "not_found", message: "Eintrag wurde nicht gefunden." } }, { status: 404, headers });
+  }
+  if (code === "P2003" || code === "P2014") {
+    return Response.json({ error: { code: "conflict", message: "Der Eintrag wird noch verwendet oder verweist auf nicht vorhandene Daten." } }, { status: 409, headers });
+  }
+  logger.error({ err, requestId }, "Unbehandelter Fehler in API-Route");
+  return Response.json({ error: { code: "internal", message: "Interner Fehler. Bitte erneut versuchen.", requestId } }, { status: 500, headers });
+}
+
+function toResponse(result: unknown, requestId: string): Response {
+  if (result instanceof Response) {
+    result.headers.set("x-request-id", requestId);
+    return result;
+  }
+  if (result === undefined || result === null) return new Response(null, { status: 204, headers: { "x-request-id": requestId } });
+  return Response.json(result, { headers: { "x-request-id": requestId, "cache-control": "no-store" } });
+}
+
+/**
+ * Wrapper für authentifizierte API-Routen: Sitzung, Berechtigung, Ursprungsprüfung,
+ * einheitliche Fehlerantworten und Request-Logging.
+ */
+export function api<P extends RouteParams = RouteParams>(options: { permission?: Permission }, handler: AuthedHandler<P>) {
+  return async (req: NextRequest, route: { params: Promise<P> }): Promise<Response> => {
+    const requestId = requestIdOf(req);
+    const started = performance.now();
+    let status = 500;
+    let userId: string | undefined;
+    try {
+      assertSameOrigin(req);
+      const session = await resolveSession(req.cookies.get(SESSION_COOKIE)?.value);
+      if (!session) throw new UnauthorizedError();
+      userId = session.user.id;
+      const ctx = ctxFromSession(session, { requestId, ip: clientIp(req) });
+      if (options.permission) assertCan(ctx, options.permission);
+      const res = toResponse(await handler({ req, ctx, params: await route.params }), requestId);
+      status = res.status;
+      return res;
+    } catch (err) {
+      const res = errorResponse(err, requestId);
+      status = res.status;
+      return res;
+    } finally {
+      logger.debug({ requestId, method: req.method, path: req.nextUrl.pathname, status, userId, ms: Math.round(performance.now() - started) }, "api");
+    }
+  };
+}
+
+/** Wrapper für Routen ohne Sitzung (Anmeldung, Health). */
+export function publicApi<P extends RouteParams = RouteParams>(handler: PublicHandler<P>) {
+  return async (req: NextRequest, route: { params: Promise<P> }): Promise<Response> => {
+    const requestId = requestIdOf(req);
+    try {
+      assertSameOrigin(req);
+      return toResponse(await handler({ req, params: await route.params, requestId, ip: clientIp(req) }), requestId);
+    } catch (err) {
+      return errorResponse(err, requestId);
+    }
+  };
+}
+
+export async function parseBody<S extends z.ZodType>(req: NextRequest, schema: S): Promise<z.infer<S>> {
+  const body = await readBodyLimited(req, MAX_JSON_BYTES);
+  let json: unknown;
+  try {
+    json = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+  } catch {
+    throw new ValidationError("Der Anfragetext ist kein gültiges JSON.");
+  }
+  return schema.parse(json);
+}
+
+/**
+ * Liest Query-Parameter. Der Parameter `filter` darf JSON enthalten; mehrfach vorkommende
+ * Parameter werden zu Arrays.
+ */
+export function parseQuery<S extends z.ZodType>(req: NextRequest, schema: S): z.infer<S> {
+  const raw: Record<string, unknown> = {};
+  for (const key of new Set(req.nextUrl.searchParams.keys())) {
+    const values = req.nextUrl.searchParams.getAll(key);
+    raw[key] = values.length > 1 ? values : values[0];
+  }
+  if (typeof raw.filter === "string") {
+    try {
+      raw.filter = JSON.parse(raw.filter);
+    } catch {
+      throw new ValidationError("Der Parameter „filter“ ist kein gültiges JSON.");
+    }
+  }
+  return schema.parse(raw);
+}

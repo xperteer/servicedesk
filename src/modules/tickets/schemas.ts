@@ -1,0 +1,140 @@
+import { z } from "zod";
+import { BillingStatus, LinkType, TicketChannel, TicketPriority, TicketStatus } from "@/generated/prisma/enums";
+
+/** Eingabe- und Filterschemata des Ticketmoduls – gemeinsam für API, Services und Oberfläche. */
+
+const id = z.string().min(1).max(64);
+const isoDate = z.iso.datetime({ offset: true });
+const tagName = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(1)
+  .max(40)
+  .regex(/^[\p{L}\p{N}][\p{L}\p{N}_\-.]*$/u, "Tags dürfen nur Buchstaben, Ziffern, Punkt, Binde- und Unterstrich enthalten.");
+
+export const ticketStatusSchema = z.enum(TicketStatus);
+export const ticketPrioritySchema = z.enum(TicketPriority);
+
+export const createTicketSchema = z.object({
+  subject: z.string().trim().min(3, "Der Betreff muss mindestens 3 Zeichen haben.").max(250),
+  descriptionHtml: z.string().max(200_000),
+  organizationId: id,
+  contactId: id.nullish(),
+  assigneeId: id.nullish(),
+  priority: ticketPrioritySchema.default("NORMAL"),
+  channel: z.enum(TicketChannel).default("MANUAL"),
+  categoryId: id.nullish(),
+  /** undefined = Standardvertrag des Kunden, null = ausdrücklich kein Vertrag */
+  contractId: id.nullish(),
+  tags: z.array(tagName).max(20).default([]),
+  dueAt: isoDate.nullish(),
+  /** Folgeticket zu einem (z. B. geschlossenen) Ticket – interne ID des Ursprungstickets. */
+  followUpOfTicketId: id.optional(),
+});
+export type CreateTicketInput = z.input<typeof createTicketSchema>;
+
+export const updateTicketSchema = z
+  .object({
+    subject: z.string().trim().min(3).max(250),
+    status: ticketStatusSchema,
+    priority: ticketPrioritySchema,
+    assigneeId: id.nullable(),
+    contactId: id.nullable(),
+    categoryId: id.nullable(),
+    contractId: id.nullable(),
+    channel: z.enum(TicketChannel),
+    dueAt: isoDate.nullable(),
+    followUpAt: isoDate.nullable(),
+    followUpNote: z.string().trim().max(500).nullable(),
+    tags: z.array(tagName).max(20),
+  })
+  .partial();
+export type UpdateTicketInput = z.input<typeof updateTicketSchema>;
+
+export const commentKindSchema = z.enum(["PUBLIC_REPLY", "INTERNAL_NOTE", "CUSTOMER_MESSAGE"]);
+export type CommentKind = z.infer<typeof commentKindSchema>;
+
+export const createCommentSchema = z.object({
+  kind: commentKindSchema,
+  bodyHtml: z.string().min(1).max(500_000),
+  attachmentIds: z.array(id).max(20).default([]),
+  /** Optional: Ticketstatus mit dem Absenden setzen („Senden als …“). */
+  setStatus: ticketStatusSchema.optional(),
+  /** Nur bei CUSTOMER_MESSAGE: von welchem Ansprechpartner die Nachricht stammt. */
+  contactId: id.optional(),
+});
+export type CreateCommentInput = z.input<typeof createCommentSchema>;
+
+export const bulkUpdateSchema = z.object({
+  ticketIds: z.array(id).min(1).max(200),
+  changes: z
+    .object({
+      status: ticketStatusSchema,
+      priority: ticketPrioritySchema,
+      assigneeId: id.nullable(),
+      categoryId: id.nullable(),
+      addTags: z.array(tagName).max(10),
+      removeTags: z.array(tagName).max(10),
+    })
+    .partial()
+    .refine((c) => Object.keys(c).length > 0, "Mindestens eine Änderung angeben."),
+});
+export type BulkUpdateInput = z.input<typeof bulkUpdateSchema>;
+
+export const mergeSchema = z.object({ targetTicketId: id });
+export const linkSchema = z.object({ targetTicketId: id, type: z.enum(LinkType) });
+
+// ───────────── Filter & Ansichten ─────────────
+
+export const ticketFilterSchema = z
+  .object({
+    q: z.string().trim().max(200),
+    status: z.array(ticketStatusSchema),
+    priority: z.array(ticketPrioritySchema),
+    /** Benutzer-IDs sowie die Sonderwerte "me" und "none" */
+    assignee: z.array(z.string().min(1).max(64)),
+    organizationId: z.array(id),
+    /** Kategorie-IDs sowie der Sonderwert "none" */
+    categoryId: z.array(z.string().min(1).max(64)),
+    tags: z.array(tagName),
+    billingStatus: z.array(z.enum(BillingStatus)),
+    sla: z.enum(["breached", "atRisk"]),
+    followUp: z.enum(["due", "scheduled"]),
+    /** Manuelles Fälligkeitsdatum: überschritten bzw. in den nächsten sieben Tagen */
+    due: z.enum(["overdue", "upcoming"]),
+    createdFrom: isoDate,
+    createdTo: isoDate,
+    /** Seit mindestens N Tagen ohne Änderung */
+    inactiveDays: z.number().int().min(1).max(3650),
+    /** Zusammengeführte Tickets einschließen (Standard: ausgeblendet) */
+    includeMerged: z.boolean(),
+  })
+  .partial();
+export type TicketFilter = z.infer<typeof ticketFilterSchema>;
+
+export const TICKET_SORT_FIELDS = ["number", "subject", "status", "priority", "updatedAt", "createdAt", "resolutionDueAt", "organization", "assignee"] as const;
+export const ticketSortFieldSchema = z.enum(TICKET_SORT_FIELDS);
+export type TicketSortField = z.infer<typeof ticketSortFieldSchema>;
+export const sortDirSchema = z.enum(["asc", "desc"]);
+
+export const listTicketsQuerySchema = z.object({
+  filter: ticketFilterSchema.default({}),
+  viewId: id.optional(),
+  sort: ticketSortFieldSchema.optional(),
+  dir: sortDirSchema.optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+// Ohne `.default()`: Diese Felder werden auch für Teiländerungen verwendet (siehe Zod-4-Verhalten
+// von Standardwerten in `.partial()`); die Vorgaben setzt der Service.
+const viewFields = {
+  name: z.string().trim().min(1).max(80),
+  shared: z.boolean(),
+  filter: ticketFilterSchema,
+  sortField: ticketSortFieldSchema,
+  sortDir: sortDirSchema,
+};
+export const viewSchema = z.object(viewFields).partial().required({ name: true, filter: true });
+export const updateViewSchema = z.object({ ...viewFields, position: z.number().int().min(0).max(10_000) }).partial();

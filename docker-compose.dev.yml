@@ -1,0 +1,27 @@
+# Nur die Infrastruktur für die lokale Entwicklung (Anwendung läuft mit `npm run dev`).
+#
+#   docker compose -f docker-compose.dev.yml up -d
+#
+name: xperteer-servicedesk-dev
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: servicedesk
+      POSTGRES_PASSWORD: servicedesk
+      POSTGRES_DB: servicedesk
+    ports:
+      - "5432:5432"
+    volumes:
+      - db-dev-data:/var/lib/postgresql/data
+      # Legt zusätzlich die Datenbanken für Integrations- und E2E-Tests an.
+      - ./docker/init-test-databases.sql:/docker-entrypoint-initdb.d/10-test-databases.sql:ro
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+volumes:
+  db-dev-data:

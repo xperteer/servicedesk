@@ -1,0 +1,237 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * Farbsystem: kühle Neutraltöne mit einem ruhigen Kobaltblau als einzigem Akzent.
+ * Alle Textfarben erreichen auf ihren Hintergründen mindestens 4,5:1 Kontrast (WCAG AA),
+ * auch die zurückgenommene Stufe --ink-3 für kleine Nebeninformationen.
+ * Bernstein ist ausschließlich internen Notizen vorbehalten – so ist auf einen Blick
+ * erkennbar, was den Kunden erreicht und was nicht.
+ */
+:root {
+  --canvas: #f4f5f8;
+  --surface: #ffffff;
+  --surface-2: #eef0f4;
+  --ink: #1a2330;
+  --ink-2: #4b5565;
+  --ink-3: #626c7c;
+  --line: #e0e4ea;
+  --line-strong: #c9d0da;
+  --accent: #2a5bd7;
+  --accent-hover: #2350c2;
+  --accent-ink: #ffffff;
+  --accent-soft: #e8eefc;
+  --note: #fff7de;
+  --note-line: #ecd89a;
+  --note-ink: #7a5c00;
+  --danger: #c2332f;
+  --danger-soft: #fdeceb;
+  --ok: #176e49;
+  --ok-soft: #e4f4ec;
+  --warn: #8f5607;
+  --warn-soft: #fdf1dc;
+  --violet: #6b4fc4;
+  --violet-soft: #efebfb;
+  --shadow-pop: 0 1px 2px rgb(16 24 40 / 6%), 0 8px 24px rgb(16 24 40 / 10%);
+}
+
+.dark {
+  --canvas: #11151b;
+  --surface: #181d25;
+  --surface-2: #212833;
+  --ink: #e5e8ee;
+  --ink-2: #a3acba;
+  --ink-3: #8c96a6;
+  --line: #2a323e;
+  --line-strong: #3a4452;
+  --accent: #6f97f2;
+  --accent-hover: #86a8f5;
+  --accent-ink: #0d1422;
+  --accent-soft: #1e2a45;
+  --note: #2e2813;
+  --note-line: #5a4b17;
+  --note-ink: #e6c766;
+  --danger: #f0736e;
+  --danger-soft: #3a1e1d;
+  --ok: #4fc08f;
+  --ok-soft: #16302598;
+  --warn: #e5a94a;
+  --warn-soft: #3a2b12;
+  --violet: #a48df0;
+  --violet-soft: #2a2447;
+  --shadow-pop: 0 1px 2px rgb(0 0 0 / 40%), 0 10px 30px rgb(0 0 0 / 45%);
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
+  --color-note: var(--note);
+  --color-note-line: var(--note-line);
+  --color-note-ink: var(--note-ink);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-violet: var(--violet);
+  --color-violet-soft: var(--violet-soft);
+  --font-sans: "IBM Plex Sans Variable", "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --shadow-pop: var(--shadow-pop);
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
+  body {
+    background: var(--canvas);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.5;
+    font-feature-settings: "tnum" 0;
+    -webkit-font-smoothing: antialiased;
+  }
+  *,
+  ::before,
+  ::after {
+    border-color: var(--line);
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--accent) 25%, transparent);
+  }
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  [role="menuitem"],
+  [role="option"],
+  summary {
+    cursor: pointer;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@utility tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Schlanke Scrollbalken in den Arbeitsbereichen */
+@utility scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+/* ───────── Formatierter Text (Nachrichten und Editor) ───────── */
+.rich-text {
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.rich-text > * + * {
+  margin-top: 0.6em;
+}
+.rich-text p:empty::before {
+  content: "\00a0";
+}
+.rich-text ul {
+  list-style: disc;
+  padding-left: 1.4em;
+}
+.rich-text ol {
+  list-style: decimal;
+  padding-left: 1.4em;
+}
+.rich-text li > p {
+  margin: 0;
+}
+.rich-text a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.rich-text blockquote {
+  border-left: 2px solid var(--line-strong);
+  padding-left: 0.9em;
+  color: var(--ink-2);
+}
+.rich-text code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  border-radius: 4px;
+  padding: 0.1em 0.35em;
+}
+.rich-text pre {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.7em 0.9em;
+  overflow-x: auto;
+  white-space: pre;
+}
+.rich-text pre code {
+  background: none;
+  padding: 0;
+  font-size: inherit;
+}
+.rich-text h1,
+.rich-text h2,
+.rich-text h3,
+.rich-text h4 {
+  font-weight: 600;
+  font-size: 1.05em;
+}
+.rich-text hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.rich-text table {
+  border-collapse: collapse;
+}
+.rich-text td,
+.rich-text th {
+  border: 1px solid var(--line);
+  padding: 0.25em 0.5em;
+}
+
+/* Tiptap */
+.ProseMirror {
+  outline: none;
+  min-height: inherit;
+}
+.ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  color: var(--ink-3);
+  float: left;
+  height: 0;
+  pointer-events: none;
+}

@@ -1,0 +1,200 @@
+import type { Prisma } from "@/generated/prisma/client";
+import { workerCtx } from "@/lib/context";
+import { prisma } from "@/lib/db";
+import { env } from "@/lib/env";
+import { ACTIVE_STATUSES } from "@/lib/labels";
+import { logger } from "@/lib/logger";
+import { cleanupOrphanAttachments } from "@/modules/attachments/service";
+import { audit } from "@/modules/audit/audit";
+import { deleteExpiredSessions } from "@/modules/auth/session";
+import type { DomainEvent, DomainEventType } from "@/modules/events/outbox";
+import { notify } from "@/modules/notifications/service";
+import { systemUpdateTicket } from "@/modules/tickets/service";
+import { slaState } from "@/modules/tickets/sla";
+
+/**
+ * Hintergrundjobs. Jede Funktion ist für sich aufrufbar und idempotent –
+ * der Worker (main.ts) plant sie lediglich über BullMQ ein.
+ */
+
+const MAX_ATTEMPTS = 8;
+
+type EventOf<T extends DomainEventType> = Extract<DomainEvent, { type: T }> & { eventId: string };
+type Handler<T extends DomainEventType> = (event: EventOf<T>) => Promise<void>;
+
+/**
+ * Ereignis-Handler. Erweiterungspunkte der späteren Phasen:
+ *  - `ticket.created`      → KI-Intake-Pipeline (Phase 3)
+ *  - `comment.created`     → E-Mail-Versand öffentlicher Antworten (Phase 2), Wissensindex (Phase 3)
+ *  - `time_entry.created`  → Aktivitätsdaten für Zeitbuchungsvorschläge (Phase 4)
+ */
+const handlers: { [T in DomainEventType]?: Handler<T> } = {
+  "ticket.assigned": async (event) => {
+    if (!event.assigneeId || event.assigneeId === event.actorUserId) return;
+    const ticket = await prisma.ticket.findUnique({ where: { id: event.ticketId }, select: { assigneeId: true } });
+    // Zwischenzeitlich wieder umgehängt? Dann keine Benachrichtigung.
+    if (!ticket || ticket.assigneeId !== event.assigneeId) return;
+    // Die Outbox-ID macht die Benachrichtigung idempotent, falls das Ereignis erneut verarbeitet wird.
+    await notify(prisma, { userId: event.assigneeId, type: "TICKET_ASSIGNED", title: "Ihnen wurde ein Ticket zugewiesen", ticketId: event.ticketId, dedupeKey: `assigned:${event.eventId}` });
+  },
+};
+
+/** Verarbeitet offene Outbox-Ereignisse in Reihenfolge ihrer Entstehung. */
+export async function dispatchOutbox(limit = 100): Promise<{ processed: number; failed: number }> {
+  let processed = 0;
+  let failed = 0;
+  const events = await prisma.outboxEvent.findMany({ where: { processedAt: null, attempts: { lt: MAX_ATTEMPTS } }, orderBy: { createdAt: "asc" }, take: limit });
+  for (const row of events) {
+    // Atomar beanspruchen, damit parallele Worker dasselbe Ereignis nicht doppelt verarbeiten.
+    const claimed = await prisma.outboxEvent.updateMany({ where: { id: row.id, processedAt: null, attempts: row.attempts }, data: { attempts: { increment: 1 } } });
+    if (claimed.count === 0) continue;
+    try {
+      const handler = handlers[row.type as DomainEventType] as Handler<DomainEventType> | undefined;
+      if (handler) await handler({ type: row.type, eventId: row.id, ...(row.payload as object) } as EventOf<DomainEventType>);
+      await prisma.outboxEvent.update({ where: { id: row.id }, data: { processedAt: new Date(), lastError: null } });
+      processed++;
+    } catch (err) {
+      failed++;
+      const message = err instanceof Error ? err.message : String(err);
+      await prisma.outboxEvent.update({ where: { id: row.id }, data: { lastError: message.slice(0, 1000) } });
+      logger.error({ err, eventId: row.id, type: row.type }, "Outbox-Ereignis konnte nicht verarbeitet werden");
+    }
+  }
+  return { processed, failed };
+}
+
+/**
+ * Empfänger einer Benachrichtigung zu einem Ticket: der Bearbeiter – sofern er aktiv ist und auf den Kunden
+ * zugreifen darf –, sonst alle aktiven Administratoren.
+ */
+async function recipientsFor(assigneeId: string | null, organizationId: string): Promise<string[]> {
+  if (assigneeId) {
+    const assignee = await prisma.user.findUnique({ where: { id: assigneeId }, include: { organizationAccess: { select: { organizationId: true } } } });
+    const hasAccess = assignee && (assignee.role === "ADMIN" || !assignee.restrictedToOrganizations || assignee.organizationAccess.some((a) => a.organizationId === organizationId));
+    if (assignee?.isActive && hasAccess) return [assigneeId];
+  }
+  const admins = await prisma.user.findMany({ where: { role: "ADMIN", isActive: true }, select: { id: true } });
+  return admins.map((a) => a.id);
+}
+
+/** Fällige Wiedervorlagen: benachrichtigen und wartende Tickets wieder öffnen. */
+export async function processFollowUps(now = new Date()): Promise<number> {
+  const due = await prisma.ticket.findMany({
+    where: { followUpAt: { lte: now }, status: { in: ACTIVE_STATUSES }, mergedIntoId: null },
+    select: { id: true, organizationId: true, number: true, status: true, assigneeId: true, followUpAt: true, followUpNote: true },
+    take: 500,
+  });
+  let handled = 0;
+  for (const ticket of due) {
+    try {
+      // Reihenfolge: erst das Ticket wieder öffnen (idempotent), dann melden. Die Benachrichtigung dient als
+      // Erledigt-Marke – schlägt das Öffnen fehl, wird beim nächsten Lauf alles erneut versucht.
+      if (ticket.status === "ON_HOLD" || ticket.status === "PENDING") {
+        // followUpAt ausdrücklich beibehalten: der Mitarbeiter hakt die Wiedervorlage selbst ab.
+        await systemUpdateTicket(workerCtx(), ticket.id, { status: "OPEN" }, now);
+      }
+      const key = `followup:${ticket.id}:${ticket.followUpAt!.toISOString()}`;
+      let created = false;
+      for (const userId of await recipientsFor(ticket.assigneeId, ticket.organizationId)) {
+        created = (await notify(prisma, { userId, type: "FOLLOW_UP_DUE", title: "Wiedervorlage fällig", body: ticket.followUpNote, ticketId: ticket.id, dedupeKey: `${key}:${userId}` })) || created;
+      }
+      if (!created) continue; // bereits verarbeitet
+      await audit(prisma, workerCtx(), { action: "ticket.followup_due", entityType: "ticket", entityId: ticket.id, organizationId: ticket.organizationId, ticketId: ticket.id, metadata: { followUpAt: ticket.followUpAt!.toISOString() } });
+      handled++;
+    } catch (err) {
+      logger.error({ err, ticketId: ticket.id }, "Wiedervorlage konnte nicht verarbeitet werden");
+    }
+  }
+  return handled;
+}
+
+/** Manuell gesetzte Fälligkeit erreicht: einmalig benachrichtigen. */
+export async function processDueDates(now = new Date()): Promise<number> {
+  const due = await prisma.ticket.findMany({
+    where: { dueAt: { lte: now }, status: { in: ACTIVE_STATUSES }, mergedIntoId: null },
+    select: { id: true, organizationId: true, assigneeId: true, dueAt: true },
+    take: 500,
+  });
+  let handled = 0;
+  for (const ticket of due) {
+    let created = false;
+    for (const userId of await recipientsFor(ticket.assigneeId, ticket.organizationId)) {
+      created = (await notify(prisma, { userId, type: "DUE_DATE_REACHED", title: "Fälligkeit erreicht", ticketId: ticket.id, dedupeKey: `due:${ticket.id}:${ticket.dueAt!.toISOString()}:${userId}` })) || created;
+    }
+    if (created) handled++;
+  }
+  return handled;
+}
+
+/** SLA-Überwachung: benachrichtigt einmalig bei gefährdeten und verletzten Fristen. */
+export async function scanSla(now = new Date()): Promise<{ atRisk: number; breached: number }> {
+  const tickets = await prisma.ticket.findMany({
+    where: { status: { in: ACTIVE_STATUSES }, mergedIntoId: null, OR: [{ resolutionDueAt: { not: null } }, { firstResponseDueAt: { not: null } }] },
+    select: { id: true, organizationId: true, number: true, status: true, assigneeId: true, firstResponseDueAt: true, firstRespondedAt: true, resolutionDueAt: true, slaPausedAt: true, solvedAt: true },
+    take: 2000,
+  });
+  const result = { atRisk: 0, breached: 0 };
+  for (const ticket of tickets) {
+    const sla = slaState(ticket, now);
+    if ((sla.state !== "atRisk" && sla.state !== "breached") || !sla.nextDueAt) continue;
+    const kind = sla.kind === "firstResponse" ? "Reaktionsfrist" : "Lösungsfrist";
+    const breached = sla.state === "breached";
+    let created = false;
+    for (const userId of await recipientsFor(ticket.assigneeId, ticket.organizationId)) {
+      created =
+        (await notify(prisma, {
+          userId,
+          type: breached ? "SLA_BREACHED" : "SLA_AT_RISK",
+          title: breached ? `${kind} überschritten` : `${kind} läuft bald ab`,
+          ticketId: ticket.id,
+          dedupeKey: `sla:${sla.state}:${sla.kind}:${ticket.id}:${sla.nextDueAt.toISOString()}:${userId}`,
+        })) || created;
+    }
+    if (created) result[breached ? "breached" : "atRisk"]++;
+  }
+  return result;
+}
+
+/** Schließt gelöste Tickets nach der konfigurierten Frist endgültig. */
+export async function autoCloseSolved(now = new Date(), days = env().AUTO_CLOSE_SOLVED_AFTER_DAYS): Promise<number> {
+  if (days <= 0) return 0;
+  const cutoff = new Date(now.getTime() - days * 86_400_000);
+  const tickets = await prisma.ticket.findMany({ where: { status: "SOLVED", solvedAt: { lte: cutoff } }, select: { id: true, organizationId: true }, take: 500 });
+  let closed = 0;
+  for (const ticket of tickets) {
+    try {
+      await systemUpdateTicket(workerCtx(), ticket.id, { status: "CLOSED" }, now);
+      await audit(prisma, workerCtx(), { action: "ticket.auto_close", entityType: "ticket", entityId: ticket.id, organizationId: ticket.organizationId, ticketId: ticket.id, metadata: { afterDays: days } });
+      closed++;
+    } catch (err) {
+      // Ein einzelnes Ticket darf den Lauf nicht abbrechen.
+      logger.error({ err, ticketId: ticket.id }, "Ticket konnte nicht automatisch geschlossen werden");
+    }
+  }
+  return closed;
+}
+
+/** Aufräumen: verwaiste Uploads, abgelaufene Sitzungen, verarbeitete Outbox-Ereignisse, alte gelesene Benachrichtigungen. */
+export async function housekeeping(now = new Date()): Promise<Record<string, number>> {
+  const outboxCutoff = new Date(now.getTime() - 30 * 86_400_000);
+  const notificationCutoff = new Date(now.getTime() - 90 * 86_400_000);
+  const [attachments, sessions, outbox, notifications] = await Promise.all([
+    cleanupOrphanAttachments(24, now),
+    deleteExpiredSessions(now),
+    prisma.outboxEvent.deleteMany({ where: { processedAt: { lt: outboxCutoff } } }),
+    prisma.notification.deleteMany({ where: { readAt: { lt: notificationCutoff } } }),
+  ]);
+  return { attachments, sessions, outbox: outbox.count, notifications: notifications.count };
+}
+
+export const JOBS = {
+  "outbox.dispatch": { everyMs: 5_000, run: () => dispatchOutbox() },
+  "followups.process": { everyMs: 60_000, run: () => processFollowUps() },
+  "due-dates.process": { everyMs: 60_000, run: () => processDueDates() },
+  "sla.scan": { everyMs: 5 * 60_000, run: () => scanSla() },
+  "tickets.auto-close": { everyMs: 60 * 60_000, run: () => autoCloseSolved() },
+  housekeeping: { everyMs: 60 * 60_000, run: () => housekeeping() },
+} satisfies Record<string, { everyMs: number; run: () => Promise<unknown> }>;
+
+export type JobName = keyof typeof JOBS;
+export type JobResult = Prisma.JsonValue;
