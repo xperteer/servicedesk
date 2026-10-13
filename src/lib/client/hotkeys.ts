@@ -108,7 +108,8 @@ export function useHotkeys(map: HotkeyMap, enabled = true): void {
   }, [enabled]);
 }
 
-export const SHORTCUT_HELP: { group: string; items: { keys: string[]; label: string }[] }[] = [
+/** `mail`: nur anzeigen, wenn der Benutzer den E-Mail-Eingang sieht. */
+export const SHORTCUT_HELP: { group: string; mail?: boolean; items: { keys: string[]; label: string; mail?: boolean }[] }[] = [
   {
     group: "Überall",
     items: [
@@ -116,6 +117,7 @@ export const SHORTCUT_HELP: { group: string; items: { keys: string[]; label: str
       { keys: ["/"], label: "Suche öffnen" },
       { keys: ["N"], label: "Neues Ticket" },
       { keys: ["G", "T"], label: "Zu den Tickets" },
+      { keys: ["G", "E"], label: "Zum E-Mail-Eingang", mail: true },
       { keys: ["G", "K"], label: "Zu den Kunden" },
       { keys: ["G", "Z"], label: "Zur Zeiterfassung" },
       { keys: ["["], label: "Vorheriger Ticket-Tab" },
@@ -132,6 +134,14 @@ export const SHORTCUT_HELP: { group: string; items: { keys: string[]; label: str
       { keys: ["Enter"], label: "Ticket öffnen" },
       { keys: ["X"], label: "Zeile auswählen" },
       { keys: ["Esc"], label: "Auswahl aufheben" },
+    ],
+  },
+  {
+    group: "E-Mail-Eingang",
+    mail: true,
+    items: [
+      { keys: ["J"], label: "Nächste E-Mail" },
+      { keys: ["K"], label: "Vorherige E-Mail" },
     ],
   },
   {

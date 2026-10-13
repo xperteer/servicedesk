@@ -21,42 +21,10 @@ import { cn, type Serialized } from "@/lib/utils";
 import { CATEGORY_COLORS } from "@/modules/catalog/schemas";
 import type { CategoryItem, ServiceTypeItem, SlaPolicyItem } from "@/modules/catalog/service";
 import type { AuditLogList, UserItem } from "@/modules/users/service";
+import { MailTab } from "./mail-admin";
+import { bodyRow, headRow, Panel, th, useAdminList, useSave } from "./shared";
 
 const euro = (cents: number | null | undefined) => (cents == null ? "" : (cents / 100).toFixed(2).replace(".", ","));
-const th = "font-medium";
-const headRow = "h-8 border-b border-line text-[12px] text-ink-3";
-const bodyRow = "h-10 border-b border-line last:border-b-0";
-
-function Panel({ title, description, action, children }: { title: string; description: string; action?: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <section className="rounded-lg border border-line bg-surface">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
-        <div>
-          <h2 className="font-semibold">{title}</h2>
-          <p className="text-[12px] text-ink-2">{description}</p>
-        </div>
-        {action}
-      </div>
-      <div className="overflow-x-auto">{children}</div>
-    </section>
-  );
-}
-
-function useAdminList<T>(key: string, path: string) {
-  return useQuery({ queryKey: ["admin", key], queryFn: () => apiFetch<T>(path) });
-}
-
-function useSave(key: string, onDone: () => void, message: string) {
-  const qc = useQueryClient();
-  return {
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["admin", key] });
-      void qc.invalidateQueries({ queryKey: ["meta"] });
-      toast.success(message);
-      onDone();
-    },
-  };
-}
 
 // ───────────────────────────── Benutzer ─────────────────────────────
 
@@ -498,6 +466,8 @@ function AuditTab() {
           <option value="time_entry.">Zeitbuchungen</option>
           <option value="export.">Exporte</option>
           <option value="attachment.">Anhänge</option>
+          <option value="mail.">E-Mail</option>
+          <option value="reply_template.">Antwortvorlagen</option>
           <option value="organization.">Kunden</option>
           <option value="contract.">Verträge</option>
           <option value="user.">Benutzer</option>
@@ -547,6 +517,7 @@ const TABS = [
   { key: "categories", label: "Kategorien", component: CategoriesTab },
   { key: "service-types", label: "Leistungsarten", component: ServiceTypesTab },
   { key: "sla", label: "SLA-Richtlinien", component: SlaTab },
+  { key: "mail", label: "E-Mail", component: MailTab },
   { key: "audit", label: "Audit-Log", component: AuditTab },
 ] as const;
 

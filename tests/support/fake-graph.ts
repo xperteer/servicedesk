@@ -156,14 +156,18 @@ export class FakeGraph {
 
   // ───────────────────────────── Lebenszyklus ─────────────────────────────
 
-  async start(): Promise<void> {
+  /** `port` 0 (Standard): freier Port. Ein fester Port dient den End-to-End-Tests, deren Webserver die Adresse vorab kennen muss. */
+  async start(port = 0): Promise<void> {
     this.server = createServer((req, res) => {
       this.handle(req, res).catch((err: unknown) => {
         if (!res.headersSent) this.json(res, 500, { error: { code: "FakeServerError", message: err instanceof Error ? err.message : String(err) } });
         else res.end();
       });
     });
-    await new Promise<void>((resolve) => this.server!.listen(0, "127.0.0.1", resolve));
+    await new Promise<void>((resolve, reject) => {
+      this.server!.once("error", reject);
+      this.server!.listen(port, "127.0.0.1", resolve);
+    });
     this.port = (this.server.address() as AddressInfo).port;
   }
 

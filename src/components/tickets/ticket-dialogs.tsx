@@ -16,7 +16,7 @@ import { LINK_LABEL } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 /** Ticketsuche mit Auswahl – nach Nummer, Betreff oder Inhalt. */
-function TicketSearch({ exclude, organizationId, selected, onSelect }: { exclude: string; organizationId?: string; selected: TicketListItemDto | null; onSelect: (t: TicketListItemDto | null) => void }) {
+export function TicketSearch({ exclude, organizationId, selected, onSelect }: { exclude?: string; organizationId?: string; selected: TicketListItemDto | null; onSelect: (t: TicketListItemDto | null) => void }) {
   const [text, setText] = React.useState("");
   const [query, setQuery] = React.useState("");
   React.useEffect(() => {

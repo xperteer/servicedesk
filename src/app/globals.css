@@ -159,6 +159,16 @@
 .rich-text > * + * {
   margin-top: 0.6em;
 }
+/* E-Mails verschachteln Absätze häufig in <div>-Blöcken: Dort gelten dieselben Abstände. */
+.rich-text div > * + p,
+.rich-text div > p + *,
+.rich-text blockquote > * + * {
+  margin-top: 0.6em;
+}
+.rich-text img {
+  max-width: 100%;
+  height: auto;
+}
 .rich-text p:empty::before {
   content: "\00a0";
 }

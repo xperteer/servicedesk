@@ -6,6 +6,11 @@ import type { CommentKind } from "@/modules/tickets/schemas";
 
 export type TicketTab = { number: number; subject: string };
 export type Draft = { kind: CommentKind; html: string };
+/**
+ * Vom Mitarbeiter geänderte Versandangaben einer öffentlichen Antwort. Nicht gesetzte Felder folgen den
+ * Vorgaben des Tickets (Ansprechpartner, CC-Liste).
+ */
+export type MailDraft = { send?: boolean; to?: string[]; cc?: string[] };
 
 type WorkspaceState = {
   /** Benutzer, dem Tabs und Entwürfe gehören. Meldet sich jemand anderes an, wird alles verworfen. */
@@ -14,11 +19,14 @@ type WorkspaceState = {
   tabs: TicketTab[];
   /** Ungesendete Entwürfe je Ticketnummer – bleiben beim Tabwechsel und Neuladen erhalten. */
   drafts: Record<number, Draft>;
+  /** Geänderte Empfänger und Versandwahl je Ticketnummer – bleiben wie die Entwürfe beim Tabwechsel erhalten. */
+  mailDrafts: Record<number, MailDraft>;
   /** Zuletzt geöffnete Listen-URL, damit der Listen-Tab dorthin zurückführt. */
   lastListUrl: string;
   openTab: (tab: TicketTab) => void;
   closeTab: (number: number) => void;
   setDraft: (number: number, draft: Draft | null) => void;
+  setMailDraft: (number: number, draft: MailDraft | null) => void;
   setLastListUrl: (url: string) => void;
   /** Übernimmt den Zustand für den angemeldeten Benutzer bzw. verwirft den eines anderen. */
   claim: (userId: string) => void;
@@ -26,7 +34,7 @@ type WorkspaceState = {
   reset: () => void;
 };
 
-const EMPTY = { ownerId: null, tabs: [] as TicketTab[], drafts: {} as Record<number, Draft>, lastListUrl: "/tickets" };
+const EMPTY = { ownerId: null, tabs: [] as TicketTab[], drafts: {} as Record<number, Draft>, mailDrafts: {} as Record<number, MailDraft>, lastListUrl: "/tickets" };
 
 const MAX_TABS = 12;
 
@@ -49,6 +57,13 @@ export const useWorkspace = create<WorkspaceState>()(
           if (draft) drafts[number] = draft;
           else delete drafts[number];
           return { drafts };
+        }),
+      setMailDraft: (number, draft) =>
+        set((s) => {
+          const mailDrafts = { ...s.mailDrafts };
+          if (draft && Object.keys(draft).length > 0) mailDrafts[number] = draft;
+          else delete mailDrafts[number];
+          return { mailDrafts };
         }),
       setLastListUrl: (lastListUrl) => set({ lastListUrl }),
     }),

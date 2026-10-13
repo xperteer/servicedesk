@@ -202,7 +202,7 @@ Signatur, Anzeigename des Postfachs und Antwortvorlagen sind keine Einstellungen
 
 **3. Stichtag beachten.** Beim ersten Start mit eingetragenem Postfach merkt sich die Anwendung den Zeitpunkt. **Nur E-Mails, die danach eingehen, werden übernommen** – der bisherige Inhalt des Postfachs wird nie importiert. Der Zeitpunkt bleibt auch nach Neustarts und Aktualisierungen derselbe.
 
-**4. Verbindung testen.** Administratoren finden im Administrationsbereich den Zustand des Postfachs und einen Verbindungstest. Der Test führt echte Aufrufe aus, sendet aber nichts. Er meldet Schritt für Schritt:
+**4. Verbindung testen.** Administratoren finden unter „Verwaltung“ → „E-Mail“ den Zustand des Postfachs und die Schaltfläche „Verbindung testen“. Der Test führt echte Aufrufe aus, sendet aber nichts. Er meldet Schritt für Schritt „in Ordnung“, „fehlgeschlagen“ oder „nicht prüfbar“:
 
 | Schritt | Was geschieht |
 |---|---|
@@ -211,7 +211,7 @@ Signatur, Anzeigename des Postfachs und Antwortvorlagen sind keine Einstellungen
 | Postfach | Der Posteingang ist erreichbar; die Zahl der Nachrichten wird genannt |
 | Lesen | Nachrichten können gelesen werden |
 | Schreiben | Ein Entwurf „ServiceDesk-Verbindungstest“ wird angelegt und sofort wieder gelöscht |
-| Senden | „In Ordnung“, wenn das Zugriffstoken die Berechtigung `Mail.Send` nennt; sonst „nicht prüfbar“ – bei Weg A ist das zu erwarten (Abschnitt 3.5). Gewissheit bringt erst Schritt 5 |
+| Senden | „in Ordnung“, wenn das Zugriffstoken die Berechtigung `Mail.Send` nennt; sonst „nicht prüfbar“ – bei Weg A ist das zu erwarten (Abschnitt 3.5). Gewissheit bringt erst Schritt 5 |
 
 Schlagen „Postfach“, „Lesen“ oder „Schreiben“ kurz nach dem Erteilen der Berechtigung mit „kein Zugriff (403)“ fehl, obwohl die Prüfung in Abschnitt 3.3 stimmt: bis zu zwei Stunden warten und wiederholen.
 
@@ -221,10 +221,10 @@ Ohne Oberfläche lässt sich der Zustand auch so ablesen: `sudo servicedesk-stat
 
 1. Einen Testkunden mit einem Ansprechpartner anlegen, dessen E-Mail-Adresse Sie selbst lesen können.
 2. Von dieser Adresse eine E-Mail an das Support-Postfach senden. Nach spätestens ein bis zwei Minuten gibt es ein neues Ticket mit dem Kanal „E-Mail“; die E-Mail ist im Postfach als gelesen markiert.
-3. Im Ticket öffentlich antworten und den Versand per E-Mail wählen. Die Antwort kommt beim Absender an, der Betreff endet auf die Ticketkennung (z. B. `[SD-1042]`), im Postfach liegt sie unter „Gesendete Elemente“.
+3. Im Ticket öffentlich antworten; „Per E-Mail senden“ ist eingeschaltet, die Schaltfläche heißt „Antwort senden“. Die Antwort kommt beim Absender an, der Betreff endet auf die Ticketkennung (z. B. `[SD-1042]`), im Postfach liegt sie unter „Gesendete Elemente“.
 4. Auf diese E-Mail antworten. Die Antwort erscheint als Kundennachricht im selben Ticket.
-5. Von einer Adresse schreiben, die keinem Kunden zugeordnet ist. Es entsteht kein Ticket; die E-Mail steht in der Liste „Nicht zugeordnet“.
-6. Zur Kontrolle eine interne Notiz schreiben: Für sie ist kein Versand möglich.
+5. Von einer Adresse schreiben, die keinem Kunden zugeordnet ist. Es entsteht kein Ticket; die E-Mail steht im E-Mail-Eingang unter „Nicht zugeordnet“.
+6. Zur Kontrolle eine interne Notiz schreiben: Für sie ist kein Versand möglich – die Angaben zum E-Mail-Versand erscheinen dort nicht.
 
 ## 6. Verhalten im Einzelnen
 
@@ -282,7 +282,7 @@ Irrt die Erkennung, lässt sich die E-Mail in der Liste der aussortierten Nachri
 ### 6.4 Antworten per E-Mail
 
 - Der Versand ist nur für **öffentliche Antworten** möglich und muss je Antwort gewählt werden. Vorgeschlagen wird als Empfänger der Ansprechpartner des Tickets (ohne ihn der Absender der jüngsten Kunden-E-Mail), als CC die am Ticket gemerkten Adressen. Gesendet wird an genau die Empfänger, die der Mitarbeiter bestätigt: höchstens 10 unter „An“ und 20 unter „CC“, nie an das Support-Postfach selbst.
-- Die E-Mail wird **zusammen mit der Antwort** gespeichert und unmittelbar danach vom Worker gesendet – in der Regel innerhalb weniger Sekunden. Zu jeder Antwort gehört der Stand ihres Versands: „Wartet auf Versand“, „Wird gesendet“, „Gesendet“ oder „Fehlgeschlagen“ mit Grund.
+- Die E-Mail wird **zusammen mit der Antwort** gespeichert und unmittelbar danach vom Worker gesendet – in der Regel innerhalb weniger Sekunden. Zu jeder Antwort gehört der Stand ihres Versands: „Wartet auf Versand“, „Wird gesendet“, „Gesendet“ oder „Fehlgeschlagen“ mit Grund – ablesbar an der Antwort im Ticket und im E-Mail-Eingang unter „Ausgang“ (Abschnitt 11.2).
 - Unter den Text setzt die Anwendung die **Signatur** des Postfachs. Die Platzhalter `{{agent.name}}` und `{{agent.email}}` stehen für den Verfasser der Antwort. Bilder sind in der Signatur nicht möglich. Im Ticket selbst bleibt die Antwort ohne Signatur gespeichert; was tatsächlich gesendet wurde, ist an der E-Mail abrufbar.
 - **Anhänge** der Antwort gehen als Anhänge der E-Mail mit. In den Text eingebettete Bilder werden in der E-Mail durch ihren Alternativtext ersetzt. Ist die Summe der Anhänge größer als `MAIL_MAX_ATTACHMENTS_MB`, wird die Antwort mit einem klaren Hinweis nicht gespeichert – sie lässt sich dann ohne E-Mail oder mit weniger Anhängen senden.
 - Die E-Mail wird als **Antwort auf die jüngste E-Mail des Tickets** gesendet, damit sie beim Empfänger im selben Verlauf erscheint; die erste E-Mail eines Tickets ist eine neue Nachricht.
@@ -331,6 +331,8 @@ Dazu kommen die Grenzen von Exchange Online für das Postfach selbst. Microsoft 
 - **Was gespeichert wird:** Zu jeder verarbeiteten E-Mail – auch zu aussortierten und nicht zugeordneten – speichert die Anwendung in ihrer Datenbank Absender, Empfänger, Betreff, Zeitpunkt, den bereinigten Text und eine Auswahl technischer Kopfzeilen; Anhänge übernommener E-Mails liegen in der Dateiablage. Die ursprüngliche E-Mail im Rohformat wird nicht gespeichert; sie bleibt im Postfach.
 - **Wo die Daten liegen:** in der Datenbank und Dateiablage der Anwendung (bei den Azure-Skripten standardmäßig in Frankfurt) und im Postfach bei Exchange Online, am Datenstandort Ihres Microsoft-365-Mandanten. Die Anwendung überträgt E-Mail-Inhalte an niemanden außer an Microsoft Graph.
 - **Aufbewahrung:** E-Mails gehören zu den Daten ihres Tickets und werden wie diese aufbewahrt. Eine automatische Löschung gibt es nicht – auch nicht für aussortierte und nicht zugeordnete E-Mails. Das in [OPERATIONS.md](OPERATIONS.md), Abschnitt 8, geforderte Löschkonzept muss E-Mails einschließen. Für das Postfach selbst gelten die Aufbewahrungsregeln Ihres Mandanten.
+- **Zustellberichte lassen sich nicht auf Echtheit prüfen.** Wer die Kennung (Message-ID) einer gesendeten E-Mail kennt – in der Regel nur deren Empfänger –, kann sie mit einem nachgemachten Bericht als „nicht zugestellt“ kennzeichnen lassen. Die Folge sind eine interne Notiz und eine Benachrichtigung; sonst ändert sich am Ticket nichts.
+- **Viele unbekannte Absender:** Jede nicht zugeordnete E-Mail erzeugt eine Benachrichtigung für alle Benutzer, die alle Kunden sehen dürfen. Eine Obergrenze gibt es nicht; Werbung und Spam sollte deshalb schon der Schutz von Exchange Online abfangen.
 - **Nachvollziehbarkeit:** Im Audit-Log stehen die Übernahme jeder E-Mail, Zuordnen, Aussortieren, erneutes Verarbeiten und erneutes Senden, fehlgeschlagene Zustellungen, Änderungen an den Einstellungen des Postfachs, jeder Verbindungstest und bei jeder versendeten Antwort ihre Empfänger.
 
 ## 9. Überwachung und Fehlerbehebung
@@ -339,7 +341,7 @@ Dazu kommen die Grenzen von Exchange Online für das Postfach selbst. Microsoft 
 
 | Ort | Was dort steht |
 |---|---|
-| Zustand des Postfachs im Administrationsbereich | eingeschaltet oder pausiert, letzter vollständiger Abruf, letzter Fehler des Abrufs im Wortlaut, Zahl der nicht zugeordneten, nicht verarbeiteten, wartenden und fehlgeschlagenen E-Mails |
+| Zustand des Postfachs unter „Verwaltung“ → „E-Mail“ | „Aktiv“ oder „Pausiert“, letzter vollständiger Abruf, letzter Fehler des Abrufs im Wortlaut, Zahl der nicht zugeordneten, nicht verarbeiteten, wartenden und fehlgeschlagenen E-Mails |
 | Benachrichtigungen | „E-Mail ohne Kundenzuordnung“, „E-Mail konnte nicht verarbeitet werden“, „E-Mail konnte nicht gesendet werden“, „E-Mail konnte nicht zugestellt werden“ |
 | `sudo servicedesk-status` (Host) | Zeile „E-Mail“: Postfach, verwendete App-Registrierung, Abstand des Abrufs. Zeile „E-Mail-Abruf“: letzter vollständiger Abruf oder der letzte Fehler. Microsoft Graph wird dabei nicht aufgerufen |
 | Protokoll des Workers | Host: `sudo journalctl -u servicedesk-worker`. Azure: `infra/azure/servicedesk-vm.sh logs worker` bzw. `infra/azure/servicedesk-azure.sh logs worker`. Docker Compose: `docker compose logs worker` |
@@ -376,7 +378,7 @@ Die Health-Abfrage `/api/health` hängt nicht von der E-Mail-Anbindung ab: Eine 
 
 ## 10. Pausieren, Ausschalten, Wiederherstellen
 
-**Pausieren** (vorübergehend, in der Anwendung): Administratoren können die Anbindung anhalten. Dann wird nichts abgerufen und nichts gesendet; bereits vorgemerkte E-Mails bleiben liegen, und der Versand neuer Antworten per E-Mail wird mit einem Hinweis abgelehnt. Nach dem Fortsetzen holt der Worker nach, was inzwischen im Posteingang eingegangen ist, und sendet die wartenden E-Mails.
+**Pausieren** (vorübergehend, in der Anwendung): Administratoren können die Anbindung unter „Verwaltung“ → „E-Mail“ mit „Anbindung pausieren“ anhalten und mit „Anbindung fortsetzen“ wieder aufnehmen. Dann wird nichts abgerufen und nichts gesendet; bereits vorgemerkte E-Mails bleiben liegen, und der Versand neuer Antworten per E-Mail wird mit einem Hinweis abgelehnt. Nach dem Fortsetzen holt der Worker nach, was inzwischen im Posteingang eingegangen ist, und sendet die wartenden E-Mails.
 
 **Ausschalten** (über die Einstellungen): die Angabe des Postfachs entfernen und die Einstellungen anwenden.
 
@@ -408,6 +410,70 @@ Bei Weg B zusätzlich die Anwendungsberechtigungen in Entra ID und die Anwendung
 
 ## 11. Kurzanleitung für Mitarbeiter
 
-<!-- TODO-UI: Dieser Abschnitt wird zusammen mit der Oberfläche ergänzt und ersetzt diesen Kommentar. Zu beschreiben sind – jeweils mit den tatsächlichen Bezeichnungen der Oberfläche: (1) öffentliche Antwort per E-Mail senden: Empfänger und CC prüfen, Vorschau von Betreff und Signatur, Anhänge und ihre Größengrenze; (2) Stand des Versands an der Antwort ablesen und eine fehlgeschlagene E-Mail erneut senden; (3) „Original anzeigen“ bei einer eingegangenen E-Mail; (4) Liste „E-Mail-Eingang“: nicht zugeordnete E-Mails einem Ticket oder Kunden zuordnen (neuer Ansprechpartner, Domain hinterlegen), aussortieren, erneut verarbeiten; (5) Antwortvorlagen verwenden; (6) für Administratoren: Zustand des Postfachs, „Verbindung testen“, Anbindung pausieren, Signatur mit den Platzhaltern {{agent.name}} und {{agent.email}}, Antwortvorlagen pflegen. Das Verhalten dahinter beschreiben die Abschnitte 5 bis 7 und 10. -->
+Dieser Abschnitt beschreibt die Bedienung. Die Bezeichnungen in Anführungszeichen stehen so in der Oberfläche; das Verhalten dahinter beschreiben die Abschnitte 5 bis 7 und 10.
 
-Die Bedienung wird hier beschrieben, sobald die Oberfläche für E-Mails fertiggestellt ist. Bis dahin gelten die Abschnitte 5 bis 7 für das Verhalten; die Funktionen stehen über die Schnittstelle bereit ([API.md](API.md)).
+### 11.1 Eine Antwort per E-Mail senden
+
+1. Im Ticket den Reiter **„Öffentliche Antwort“** wählen. Über dem Textfeld steht das Kästchen **„Per E-Mail senden“** mit der Absenderadresse (dem Support-Postfach). Es ist von selbst eingeschaltet, wenn ein Empfänger bekannt ist – der Ansprechpartner des Tickets, sonst der Absender der jüngsten Kunden-E-Mail. Ohne bekannten Empfänger ist es aus und sagt, warum.
+2. **„An“** prüfen. Jede Adresse lässt sich mit × entfernen. Weitere Empfänger wählen Sie aus den Vorschlägen (Ansprechpartner des Kunden und Adressen aus dem bisherigen E-Mail-Verlauf) oder tippen sie ein; Enter, Komma oder Semikolon übernimmt die Adresse, eine eingefügte Liste wird zerlegt. Eine ungültige Adresse bleibt mit einer Meldung im Feld stehen.
+3. Über **„CC hinzufügen“** erscheint die Zeile **„CC“**. Sie ist mit den CC-Empfängern des Tickets vorbelegt (**„E-Mail-CC“** in den Eigenschaften links; dort lassen sie sich auch ohne Antwort pflegen). Die beim Senden verwendete CC-Liste gilt als Vorgabe für die nächste Antwort.
+4. Die Zeile **„Betreff“** zeigt, welchen Betreff die E-Mail trägt – mit der Ticketkennung, über die Antworten des Kunden zurück ins Ticket finden. Daneben steht **„Signatur wird angehängt“**; ein Klick zeigt die Signatur mit Ihrem Namen. Ist keine hinterlegt, steht dort „ohne Signatur“.
+5. Text schreiben. Das Menü **„Vorlage“** in der Werkzeugleiste fügt eine Antwortvorlage an der Schreibmarke ein. Dateien hängen Sie über die Büroklammer an; unter dem Editor steht dann, wie viel von der Obergrenze für E-Mail-Anhänge belegt ist. Sind die Anhänge zusammen zu groß, nennt eine Meldung die Grenze, und das Senden ist gesperrt, bis Sie Anhänge entfernen oder „Per E-Mail senden“ ausschalten.
+6. **„Antwort senden“** speichert die Antwort im Ticket und sendet die E-Mail an genau die angezeigten Empfänger (Tastenkürzel Strg+Enter; der Pfeil daneben setzt zugleich den Status). Heißt die Schaltfläche **„Antwort dokumentieren“**, geht keine E-Mail hinaus: Die Antwort steht dann nur im Ticket – weil das Kästchen aus ist, kein Empfänger eingetragen ist oder die Anbindung nicht eingerichtet bzw. pausiert ist (ein Hinweis unter dem Editor nennt den Grund).
+
+Für **interne Notizen** und von Hand erfasste **Kundennachrichten** gibt es keinen Versand; der Bereich erscheint dort nicht.
+
+### 11.2 Was aus der E-Mail geworden ist
+
+Im Verlauf steht an jeder öffentlichen Antwort, ob und wie sie den Kunden erreicht hat:
+
+| Anzeige an der Antwort | Bedeutung |
+|---|---|
+| „Öffentliche Antwort · nur dokumentiert“ | Es wurde keine E-Mail gesendet; die Antwort steht nur im Ticket |
+| „E-Mail an … wird gesendet …“ | Die E-Mail ist vorgemerkt bzw. wird gerade gesendet. Die Anzeige aktualisiert sich von selbst |
+| „Gesendet an … · Zeitpunkt“ | An Exchange übergeben. **„Empfänger“** zeigt An und CC vollständig, **„E-Mail anzeigen“** genau den gesendeten Inhalt samt Signatur |
+| „Versand verzögert – nächster Versuch …“ | Ein Versuch ist gescheitert; der ServiceDesk wiederholt ihn von selbst (Abschnitt 6.4). Der Grund steht darunter |
+| Roter Kasten „E-Mail an … wurde nicht gesendet“ bzw. „… wurde nicht zugestellt“ | Endgültig fehlgeschlagen oder als unzustellbar gemeldet – mit dem Grund im Wortlaut |
+
+Im roten Kasten sendet **„Erneut senden“** dieselbe E-Mail noch einmal, mit unveränderten Empfängern und unverändertem Inhalt. War eine Adresse falsch, schreiben Sie stattdessen eine neue Antwort mit berichtigtem Empfänger. Über einen Fehlschlag informiert außerdem eine Benachrichtigung („E-Mail konnte nicht gesendet werden“ bzw. „E-Mail konnte nicht zugestellt werden“); alle fehlgeschlagenen und wartenden E-Mails stehen im E-Mail-Eingang unter **„Ausgang“** (Abschnitt 11.4).
+
+### 11.3 Eingegangene E-Mails im Ticket
+
+Eine per E-Mail eingegangene Nachricht trägt den Vermerk **„Kunde · per E-Mail“**, darunter die Absenderadresse. **„Empfänger“** zeigt, an wen die E-Mail außerdem ging. **„Original anzeigen“** öffnet die vollständige E-Mail mit zitiertem Verlauf, Absender, Empfängern, Eingangszeit und – unter **„Kopfzeilen“** – den technischen Angaben; in der Unterhaltung selbst steht bei Antworten nur der neue Teil. Bilder aus dem Internet werden nie geladen; an ihrer Stelle steht „[Bild: …]“.
+
+Tickets aus E-Mails haben den Kanal „E-Mail“. Über neue Tickets und Antworten informieren die Benachrichtigungen „Neues Ticket per E-Mail“ und „Neue Kundenantwort per E-Mail“; ein Klick führt zum Ticket. Zu einem Unzustellbarkeitsbericht steht im Verlauf eine Systemzeile mit **„Bericht anzeigen“**.
+
+### 11.4 Der E-Mail-Eingang
+
+Der Bereich **„E-Mail-Eingang“** (Briefsymbol in der Navigation links, Tastenkürzel G dann E) zeigt, was nicht von selbst zu einem Ticket wurde. Die Zahl am Symbol nennt, wie viele E-Mails zu bearbeiten sind. Administratoren und Agenten ohne Kundenbeschränkung sehen alle Bereiche; andere Benutzer sehen den Eintrag nur, wenn eine ihrer E-Mails nicht gesendet werden konnte, und dort nur den „Ausgang“.
+
+Links steht die Liste, rechts die ausgewählte E-Mail (auf schmalen Bildschirmen nacheinander; J und K wechseln zur nächsten bzw. vorherigen E-Mail).
+
+| Bereich | Inhalt | Was Sie tun können |
+|---|---|---|
+| **„Nicht zugeordnet“** | E-Mails, deren Absender keinem Kunden zugeordnet werden konnte. Es gibt noch kein Ticket | „Kunde zuordnen“, „Bestehendem Ticket zuordnen“ oder „Aussortieren“ |
+| **„Aussortiert“** | Automatische Nachrichten und von Hand aussortierte E-Mails, jeweils mit Grund | „Erneut verarbeiten“ – die E-Mail wird dann wie eine gewöhnliche behandelt |
+| **„Fehlgeschlagen“** | E-Mails, die sich nicht verarbeiten ließen, mit Grund und dem nächsten automatischen Versuch | „Erneut verarbeiten“ |
+| **„Ausgang“** | Ausgehende E-Mails, umschaltbar zwischen „Fehlgeschlagen“, „Wartet auf Versand“, „Wird gesendet“ und „Gesendet“ | „Erneut senden“ bei fehlgeschlagenen; „Ticket #… öffnen“ |
+
+**„Kunde zuordnen“** legt aus der E-Mail ein neues Ticket an:
+
+1. Kunde wählen. Passt der Absender zu einem Kunden (Adresse eines Ansprechpartners oder hinterlegte Domain), steht dieser Kunde oben in der Auswahl.
+2. Ansprechpartner bestimmen: **„Absender als neuen Ansprechpartner anlegen“** (Vor- und Nachname sind aus der E-Mail vorbelegt und änderbar), **„Vorhandenen Ansprechpartner verwenden“** oder **„Ohne Ansprechpartner“**.
+3. Auf Wunsch **„Domain … beim Kunden hinterlegen“** ankreuzen. Künftige E-Mails von Absendern dieser Domain werden dann von selbst diesem Kunden zugeordnet: Es entsteht sofort ein Ticket, und noch unbekannte Absender werden als Ansprechpartner angelegt. Die Möglichkeit fehlt bei Domains öffentlicher E-Mail-Anbieter und wenn die Domain schon bei einem anderen Kunden steht – der Dialog sagt, welcher Fall vorliegt.
+4. **„Zuordnen und Ticket anlegen“**. Danach bietet der Dialog **„Ticket #… öffnen“** an. Die Anhänge der E-Mail werden in diesem Moment aus dem Postfach geholt.
+
+**„Bestehendem Ticket zuordnen“** sucht ein Ticket nach Nummer, Betreff oder Stichwort und übernimmt die E-Mail als Kundennachricht; geschlossene Tickets nehmen nichts mehr an. **„Aussortieren“** fragt nach einem Grund (freiwillig); die E-Mail bleibt im Postfach unverändert und steht danach unter „Aussortiert“.
+
+Die Benachrichtigung „E-Mail ohne Kundenzuordnung“ öffnet den E-Mail-Eingang mit genau dieser E-Mail.
+
+### 11.5 Für Administratoren: „Verwaltung“ → „E-Mail“
+
+- **„Postfach“** zeigt die Adresse mit dem Zustand „Aktiv“ oder „Pausiert“, den letzten Abruf, den letzten Fehler des Abrufs im Wortlaut, den Stichtag („Übernahme ab“) und unter „Zu bearbeiten“ die Zahl der nicht zugeordneten, nicht verarbeiteten, nicht gesendeten und wartenden E-Mails – jeweils mit Sprung in den E-Mail-Eingang.
+- **„Verbindung testen“** führt die Schritte aus Abschnitt 5 aus und zeigt je Schritt „in Ordnung“, „fehlgeschlagen“ oder „nicht prüfbar“ mit der Meldung im Wortlaut. Es wird nichts gesendet.
+- **„Anbindung pausieren“** hält Abruf und Versand nach einer Rückfrage an; **„Anbindung fortsetzen“** nimmt beides wieder auf (Abschnitt 10). Solange pausiert ist, lassen sich Antworten nur dokumentieren.
+- **„Anzeigename“** ist die Bezeichnung des Postfachs im ServiceDesk.
+- **„Signatur“**: Text mit den Platzhaltern `{{agent.name}}` und `{{agent.email}}` (Schaltflächen „+ Name“ und „+ E-Mail-Adresse“). Rechts daneben steht die Vorschau mit Ihren eigenen Angaben; **„Signatur speichern“** übernimmt sie. Eine leere Signatur wird entfernt.
+- **„Antwortvorlagen“**: „Vorlage anlegen“, mit den Pfeilen die Reihenfolge im Menü „Vorlage“ festlegen, „Deaktivieren“ bzw. „Aktivieren“, bearbeiten und – nach Rückfrage – löschen. Antwortvorlagen stehen auch ohne E-Mail-Anbindung zur Verfügung.
+
+Ist kein Postfach eingestellt, steht unter „Verwaltung“ → „E-Mail“ statt dieser Angaben ein Hinweis auf die Einrichtung (Abschnitte 2 bis 5).

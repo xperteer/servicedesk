@@ -12,15 +12,22 @@ import { Input } from "@/components/ui/input";
 import { Avatar } from "@/components/ui/misc";
 import type { TicketChannel, TicketPriority, TicketStatus } from "@/generated/prisma/enums";
 import { apiFetch } from "@/lib/client/api";
+import { useMailStatus, useTicketMail } from "@/lib/client/mail";
 import { invalidateTicket, showError, useMeta, useOrganizationOptions, useUpdateTicket, type TicketDto } from "@/lib/client/queries";
 import { formatDateTime, fromLocalInputValue, toLocalInputValue } from "@/lib/format";
 import { CHANNEL_LABEL, LINK_LABEL, LINK_LABEL_INVERSE, PRIORITY_LABEL, PRIORITY_ORDER, STATUS_LABEL, STATUS_ORDER } from "@/lib/labels";
+import { parseRecipientInput } from "@/lib/mail-ui";
 import { toast } from "sonner";
 
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
+/** Höchstzahl der CC-Empfänger eines Tickets (wie auf dem Server). */
+const MAX_CC = 20;
+
+function Row({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-center gap-1.5">
-      <span className="text-[12px] text-ink-3">{label}</span>
+      <span className="text-[12px] text-ink-3" title={hint}>
+        {label}
+      </span>
       <div className="min-w-0">{children}</div>
     </div>
   );
@@ -75,6 +82,24 @@ export function TicketProperties({ ticket, onLink }: { ticket: TicketDto; onLink
     onSuccess: () => invalidateTicket(qc, ticket.number),
     onError: showError,
   });
+
+  // CC-Empfänger für E-Mail-Antworten: nur mit eingerichteter Anbindung von Belang (oder wenn bereits welche hinterlegt sind).
+  const mailStatus = useMailStatus();
+  const showCc = Boolean(mailStatus.data?.enabled) || ticket.ccEmails.length > 0;
+  const mailInfo = useTicketMail(ticket.number, showCc);
+  const ownMailbox = mailInfo.data?.mailbox ?? mailStatus.data?.mailbox?.address ?? null;
+  const ccOptions = [
+    ...(mailInfo.data?.suggestions ?? []).filter((s) => !mailInfo.data?.defaultTo.some((t) => t.address === s.address)).map((s) => ({ value: s.address, label: s.name ?? s.address, hint: s.name ? s.address : undefined })),
+    ...ticket.ccEmails.filter((a) => !mailInfo.data?.suggestions.some((s) => s.address === a)).map((a) => ({ value: a, label: a })),
+  ];
+  const addCc = (text: string) => {
+    const { valid, invalid } = parseRecipientInput(text);
+    if (invalid.length > 0) return toast.error(`„${invalid[0]}“ ist keine gültige E-Mail-Adresse.`);
+    if (ownMailbox && valid.some((v) => v.address === ownMailbox)) return toast.error("Das Support-Postfach selbst kann nicht Empfänger sein.");
+    const next = [...new Set([...ticket.ccEmails, ...valid.map((v) => v.address)])];
+    if (next.length > MAX_CC) return toast.error(`Höchstens ${MAX_CC} CC-Empfänger je Ticket.`);
+    if (next.length !== ticket.ccEmails.length) patch({ ccEmails: next });
+  };
 
   const users = meta.data?.users ?? [];
   const me = meta.data?.me;
@@ -194,6 +219,36 @@ export function TicketProperties({ ticket, onLink }: { ticket: TicketDto; onLink
             onChange={(v) => v && v !== ticket.channel && patch({ channel: v as TicketChannel })}
           />
         </Row>
+        {showCc ? (
+          <Row label="E-Mail-CC" hint="Diese Adressen sind bei Antworten per E-Mail als CC vorbelegt. Weitere Empfänger eingehender E-Mails des Kunden kommen von selbst hinzu.">
+            <Picker
+              multiple
+              variant="inline"
+              label="E-Mail-CC"
+              disabled={closed}
+              searchPlaceholder="Adresse suchen oder eingeben …"
+              createLabel={(text) => `„${text}“ hinzufügen`}
+              options={ccOptions}
+              value={ticket.ccEmails}
+              onChange={(ccEmails) => (ccEmails.length > MAX_CC ? toast.error(`Höchstens ${MAX_CC} CC-Empfänger je Ticket.`) : patch({ ccEmails }))}
+              onCreate={addCc}
+              className="h-auto min-h-7 max-w-full py-1"
+              renderValue={() =>
+                ticket.ccEmails.length ? (
+                  <span className="flex flex-wrap gap-1">
+                    {ticket.ccEmails.map((address) => (
+                      <span key={address} className="inline-flex h-5 max-w-full items-center rounded border border-line bg-surface-2 px-1.5 text-[11px] text-ink-2" title={address}>
+                        <span className="truncate">{address}</span>
+                      </span>
+                    ))}
+                  </span>
+                ) : (
+                  <span className="text-ink-3">Keine CC-Empfänger</span>
+                )
+              }
+            />
+          </Row>
+        ) : null}
         <Row label="Tags">
           <Picker
             multiple

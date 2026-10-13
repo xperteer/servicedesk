@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { Command } from "cmdk";
-import { Building2, Clock, Inbox, Plus, Search, Settings2, UserRound } from "lucide-react";
+import { Building2, Clock, Inbox, Mail, Plus, Search, Settings2, UserRound } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import * as React from "react";
@@ -36,7 +36,7 @@ function Snippet({ text }: { text: string }) {
 }
 
 /** Globale Suche und Befehle (Strg+K): Tickets per Nummer, Betreff und Volltext, Kunden, Ansprechpartner. */
-export function CommandPalette({ open, onOpenChange, isAdmin }: { open: boolean; onOpenChange: (open: boolean) => void; isAdmin: boolean }) {
+export function CommandPalette({ open, onOpenChange, isAdmin, showMail }: { open: boolean; onOpenChange: (open: boolean) => void; isAdmin: boolean; showMail: boolean }) {
   const router = useRouter();
   const tabs = useWorkspace((s) => s.tabs);
   const [query, setQuery] = React.useState("");
@@ -61,6 +61,7 @@ export function CommandPalette({ open, onOpenChange, isAdmin }: { open: boolean;
   const actions = [
     { label: "Neues Ticket anlegen", href: "/tickets/new", icon: Plus },
     { label: "Tickets", href: "/tickets", icon: Inbox },
+    ...(showMail ? [{ label: "E-Mail-Eingang", href: "/mail", icon: Mail }] : []),
     { label: "Kunden", href: "/customers", icon: Building2 },
     { label: "Zeiterfassung", href: "/time", icon: Clock },
     ...(isAdmin ? [{ label: "Verwaltung", href: "/admin", icon: Settings2 }] : []),

@@ -20,6 +20,8 @@ type Base = {
   renderValue?: (selected: PickerOption[]) => React.ReactNode;
   /** Erlaubt das Anlegen neuer Werte aus dem Suchtext (z. B. Tags). */
   onCreate?: (text: string) => void;
+  /** Beschriftung des Eintrags zum Anlegen (Standard: „… anlegen“). */
+  createLabel?: (text: string) => string;
   variant?: "field" | "inline";
   align?: "start" | "end";
 };
@@ -121,7 +123,7 @@ export function Picker(props: Single | Multi) {
             })}
             {canCreate ? (
               <Command.Item value={`__create__ ${createText}`} forceMount onSelect={() => { props.onCreate?.(createText); setSearch(""); }} className="flex h-8 items-center gap-2 rounded-md px-2 data-[selected=true]:bg-surface-2">
-                <Plus className="size-3.5 text-ink-3" /> „{createText}“ anlegen
+                <Plus className="size-3.5 shrink-0 text-ink-3" /> <span className="truncate">{props.createLabel ? props.createLabel(createText) : `„${createText}“ anlegen`}</span>
               </Command.Item>
             ) : null}
           </Command.List>

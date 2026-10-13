@@ -338,7 +338,7 @@ Die Schritte erscheinen in dieser Reihenfolge; nach einem Fehlschlag von „Konf
 |---|---|---|
 | `TICKET_CREATED_BY_EMAIL` | Neues Ticket aus einer E-Mail – alle aktiven Benutzer mit Zugriff auf den Kunden | Ticket (`ticketNumber`) |
 | `CUSTOMER_REPLY` | Kundenantwort per E-Mail – Bearbeiter des Tickets; ohne Bearbeiter alle aktiven Benutzer mit Zugriff auf den Kunden | Ticket (`ticketNumber`) |
-| `MAIL_UNASSIGNED` | E-Mail ohne Kundenzuordnung (`title` „E-Mail ohne Kundenzuordnung“) oder endgültig nicht verarbeitbare E-Mail (`title` „E-Mail konnte nicht verarbeitet werden“) – alle aktiven Benutzer mit Zuordnungsrecht | E-Mail in der Zuordnungsliste (`mailMessageId`, `ticketNumber` ist `null`) |
+| `MAIL_UNASSIGNED` | E-Mail ohne Kundenzuordnung (`title` „E-Mail ohne Kundenzuordnung“) oder endgültig nicht verarbeitbare E-Mail (`title` „E-Mail konnte nicht verarbeitet werden“) – alle aktiven Benutzer mit Zuordnungsrecht | E-Mail in der Zuordnungsliste (`mailMessageId`, `ticketNumber` ist `null`); in der Oberfläche `/mail?message=<mailMessageId>` |
 | `MAIL_DELIVERY_FAILED` | Versand endgültig fehlgeschlagen (Verfasser der Antwort) oder Unzustellbarkeitsbericht (Verfasser und Bearbeiter) | Ticket (`ticketNumber`) |
 
 Wer eine E-Mail selbst zuordnet, erhält dafür keine Benachrichtigung; mit der Zuordnung oder dem Aussortieren gelten die offenen `MAIL_UNASSIGNED`-Meldungen zu dieser E-Mail als gelesen. Deutsche Bezeichnungen und die Zielermittlung stehen in `src/lib/labels.ts` (`NOTIFICATION_TYPE_LABEL`, `MAIL_STATUS_LABEL`, `MAIL_DIRECTION_LABEL`, `notificationTarget`).

@@ -67,7 +67,7 @@ Ohne `MAIL_MAILBOX` tun beide Jobs nichts und rufen Microsoft Graph nicht auf. B
 
 Was regelmäßig zu prüfen ist:
 
-- **Zustand des Postfachs** im Administrationsbereich: letzter vollständiger Abruf und letzter Fehler. `GET /api/health` bleibt auch bei gestörter E-Mail-Anbindung auf 200 – eine Überwachung der Health-Abfrage allein bemerkt einen Ausfall des Abrufs nicht.
+- **Zustand des Postfachs** unter „Verwaltung“ → „E-Mail“: letzter vollständiger Abruf und letzter Fehler. `GET /api/health` bleibt auch bei gestörter E-Mail-Anbindung auf 200 – eine Überwachung der Health-Abfrage allein bemerkt einen Ausfall des Abrufs nicht.
 - **Nicht zugeordnete E-Mails** (täglich): Dort warten Anfragen von Absendern, die keinem Kunden zugeordnet werden konnten.
 - **Fehlgeschlagene E-Mails:** Die Verfasser werden benachrichtigt; nach dem Beheben der Ursache lassen sie sich erneut senden.
 - **Ablauf des Clientschlüssels:** Die E-Mail-Anbindung verwendet ohne eigene App-Registrierung den Clientschlüssel der Anmeldung. Läuft er ab, scheitern Anmeldung, Abruf und Versand gleichzeitig (im Log: „Anmeldung der App-Registrierung bei Microsoft ist fehlgeschlagen (invalid_client)“). Den Ablauf deshalb im Kalender vormerken und den Schlüssel vorher erneuern; bei eigener App-Registrierung für das Postfach gilt das für deren Schlüssel (`MAIL_GRAPH_CLIENT_SECRET`) ebenso.

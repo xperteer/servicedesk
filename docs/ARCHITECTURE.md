@@ -200,7 +200,7 @@ Die E-Mail-Anbindung ist als Modul `mail` umgesetzt und in Abschnitt 9 beschrieb
 
 - **Abruf statt Benachrichtigung:** Der Posteingang wird per Delta-Abfrage im Minutentakt abgeglichen. Change Notifications von Microsoft Graph werden nicht verwendet – sie setzen einen Eingang voraus, den Microsoft aus dem Internet erreichen kann, und kämen ohne ergänzenden Abgleich nicht aus.
 - **Vormerken in der Transaktion der Antwort statt reiner Outbox-Handler:** Die ausgehende E-Mail wird zusammen mit der öffentlichen Antwort gespeichert (Empfänger, Betreff und Inhalt so, wie der Mitarbeiter sie bestätigt hat). Das Outbox-Ereignis `comment.created` stößt nur noch den sofortigen Versand an. Dass interne Notizen nicht versendet werden können, sichert zusätzlich ein Trigger in der Datenbank.
-- **Oberfläche:** CC-Empfänger, Signatur und Antwortvorlagen sind in Datenmodell und API vorhanden.
+- **Oberfläche:** Der Antwort-Editor zeigt vor dem Senden Empfänger, CC, Betreff und Signatur und benennt die Schaltfläche nach dem, was geschieht („Antwort senden“ bzw. „Antwort dokumentieren“); Antwortvorlagen fügt das Menü „Vorlage“ ein. Im Verlauf stehen der Stand des Versands (mit „Erneut senden“) und „Original anzeigen“. Der Arbeitsbereich „E-Mail-Eingang“ (`/mail`) bündelt nicht zugeordnete, aussortierte und fehlgeschlagene E-Mails sowie den Ausgang; „Verwaltung“ → „E-Mail“ zeigt den Zustand des Postfachs mit Verbindungstest und Pause und pflegt Signatur und Antwortvorlagen. Die Oberfläche (`src/components/mail`, `src/lib/client/mail.ts`) nutzt ausschließlich die REST-API; E-Mail-Inhalte stellt sie nur in der vom Server bereinigten Form dar.
 
 ### Phase 3 – KI-Kern
 

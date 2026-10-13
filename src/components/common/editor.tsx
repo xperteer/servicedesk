@@ -7,7 +7,13 @@ import { Bold, Code, Italic, List, ListOrdered, Quote, SquareCode } from "lucide
 import * as React from "react";
 import { cn } from "@/lib/utils";
 
-export type RichTextEditorHandle = { focus: () => void; clear: () => void; isEmpty: () => boolean };
+export type RichTextEditorHandle = {
+  focus: () => void;
+  clear: () => void;
+  isEmpty: () => boolean;
+  /** Fügt HTML an der Schreibmarke ein (z. B. eine Antwortvorlage). Der Editor übernimmt nur, was sein Schema kennt. */
+  insertHtml: (html: string) => void;
+};
 
 type Props = {
   initialHtml?: string;
@@ -19,6 +25,8 @@ type Props = {
   minHeight?: number;
   className?: string;
   footer?: React.ReactNode;
+  /** Weitere Bedienelemente der Werkzeugleiste, hinter den Formatierungen (z. B. das Menü „Vorlage“). */
+  toolbarExtra?: React.ReactNode;
 };
 
 function ToolbarButton({ editor, name, label, run, children }: { editor: Editor; name: string; label: string; run: (e: Editor) => void; children: React.ReactNode }) {
@@ -38,9 +46,31 @@ function ToolbarButton({ editor, name, label, run, children }: { editor: Editor;
   );
 }
 
+/** Formatierungen, die Editor und Vorschau kennen – alles andere verwirft das Schema beim Einlesen von HTML. */
+const baseExtensions = () => StarterKit.configure({ heading: false, horizontalRule: false, link: { openOnClick: false, autolink: true, defaultProtocol: "https" } });
+
+/**
+ * Nur lesbare Darstellung von Editor-HTML (z. B. die Vorschau der Signatur während der Eingabe).
+ * Das HTML wird nicht in die Seite geschrieben, sondern wie im Editor über dessen Schema eingelesen:
+ * Unbekannte Elemente, Skripte und Attribute entfallen dabei.
+ */
+export function RichTextPreview({ html, ariaLabel, className }: { html: string; ariaLabel: string; className?: string }) {
+  const editor = useEditor({
+    immediatelyRender: false,
+    editable: false,
+    extensions: [baseExtensions()],
+    content: html,
+    editorProps: { attributes: { class: "rich-text", "aria-label": ariaLabel, role: "document" } },
+  });
+  React.useEffect(() => {
+    if (editor && editor.getHTML() !== html) editor.commands.setContent(html, { emitUpdate: false });
+  }, [editor, html]);
+  return <EditorContent editor={editor} className={className} />;
+}
+
 /** Editor für Antworten, Notizen und Ticketbeschreibungen (Tiptap). Liefert bereinigbares HTML. */
 export const RichTextEditor = React.forwardRef<RichTextEditorHandle, Props>(function RichTextEditor(
-  { initialHtml = "", onChange, onSubmit, placeholder, ariaLabel, minHeight = 96, className, footer },
+  { initialHtml = "", onChange, onSubmit, placeholder, ariaLabel, minHeight = 96, className, footer, toolbarExtra },
   ref,
 ) {
   const submitRef = React.useRef(onSubmit);
@@ -52,10 +82,7 @@ export const RichTextEditor = React.forwardRef<RichTextEditorHandle, Props>(func
 
   const editor = useEditor({
     immediatelyRender: false,
-    extensions: [
-      StarterKit.configure({ heading: false, horizontalRule: false, link: { openOnClick: false, autolink: true, defaultProtocol: "https" } }),
-      Placeholder.configure({ placeholder: placeholder ?? "" }),
-    ],
+    extensions: [baseExtensions(), Placeholder.configure({ placeholder: placeholder ?? "" })],
     content: initialHtml,
     editorProps: {
       attributes: { class: "rich-text px-3 py-2.5", role: "textbox", "aria-multiline": "true", "aria-label": ariaLabel },
@@ -86,6 +113,7 @@ export const RichTextEditor = React.forwardRef<RichTextEditorHandle, Props>(func
       focus: () => editor?.commands.focus("end"),
       clear: () => editor?.commands.clearContent(true),
       isEmpty: () => editor?.isEmpty ?? true,
+      insertHtml: (html) => editor?.chain().focus().insertContent(html).run(),
     }),
     [editor],
   );
@@ -95,7 +123,8 @@ export const RichTextEditor = React.forwardRef<RichTextEditorHandle, Props>(func
       <div className="scroll-thin cursor-text overflow-y-auto" style={{ minHeight, maxHeight: "40vh" }} onClick={() => editor?.commands.focus()}>
         <EditorContent editor={editor} style={{ minHeight }} />
       </div>
-      <div className="flex items-center gap-0.5 px-1.5 pb-1.5">
+      {/* Auf schmalen Bildschirmen umbrechen: erst die Formatierungen, darunter Anhängen und Senden. */}
+      <div className="flex flex-wrap items-center gap-x-0.5 gap-y-1 px-1.5 pb-1.5">
         {editor ? (
           <>
             <ToolbarButton editor={editor} name="bold" label="Fett (Strg+B)" run={(e) => e.chain().focus().toggleBold().run()}><Bold /></ToolbarButton>
@@ -105,6 +134,7 @@ export const RichTextEditor = React.forwardRef<RichTextEditorHandle, Props>(func
             <ToolbarButton editor={editor} name="blockquote" label="Zitat" run={(e) => e.chain().focus().toggleBlockquote().run()}><Quote /></ToolbarButton>
             <ToolbarButton editor={editor} name="code" label="Code im Text" run={(e) => e.chain().focus().toggleCode().run()}><Code /></ToolbarButton>
             <ToolbarButton editor={editor} name="codeBlock" label="Codeblock (SQL, Logs)" run={(e) => e.chain().focus().toggleCodeBlock().run()}><SquareCode /></ToolbarButton>
+            {toolbarExtra}
           </>
         ) : null}
         <div className="ml-auto flex items-center gap-2">{footer}</div>

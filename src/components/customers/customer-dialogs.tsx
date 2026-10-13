@@ -105,7 +105,7 @@ function OrganizationForm({ onOpenChange, organization, onCreated }: { open: boo
         <Field label="Anschrift" className="sm:col-span-2">
           <Textarea value={form.address} onChange={(e) => set("address", e.target.value)} rows={2} maxLength={500} />
         </Field>
-        <Field label="E-Mail-Domains" hint={canEditIdentity ? "Kommagetrennt. Dient ab Phase 2 der automatischen Zuordnung eingehender E-Mails." : "Nur mit Zugriff auf alle Kunden änderbar."} className="sm:col-span-2">
+        <Field label="E-Mail-Domains" hint={canEditIdentity ? "Kommagetrennt. E-Mails von Absendern dieser Domains werden dem Kunden automatisch zugeordnet; unbekannte Absender werden dabei als Ansprechpartner angelegt." : "Nur mit Zugriff auf alle Kunden änderbar."} className="sm:col-span-2">
           <Input value={form.domains} onChange={(e) => set("domains", e.target.value)} placeholder="beispiel.de, beispiel.com" disabled={!canEditIdentity} />
         </Field>
         <Field label="Systemlandschaft" hint="SAP-Version, Datenbank, Schnittstellen, Zugangswege. Wird im Ticket neben der Unterhaltung angezeigt." className="sm:col-span-2">

@@ -9,7 +9,7 @@ Service-Management-Plattform für die xperteer GmbH. Dieses Repository enthält 
 | Tickets | Nummer, Betreff, Verlauf, Status, Priorität, Kategorie, Tags, Bearbeiter, Ansprechpartner, Vertrag, Fälligkeit, SLA, Abrechnungsstatus |
 | Arbeitsabläufe | Zuweisen, Zusammenführen, Verknüpfen, Folgetickets, Wiedervorlagen, gespeicherte Ansichten, Filter, Massenaktionen |
 | Kommunikation | Öffentliche Antworten, interne Notizen und erfasste Kundennachrichten – strikt getrennt; Anhänge; „Senden als …“ |
-| E-Mail (Phase 2) | Support-Postfach in Exchange Online über Microsoft Graph: eingehende E-Mails werden zu Tickets oder Kundennachrichten (Zuordnung über Ansprechpartner und Kundendomains, Antworten über Nachrichtenbezug und Ticketkennung im Betreff), unbekannte Absender landen in einer Liste zur Zuordnung, automatische Nachrichten werden aussortiert; öffentliche Antworten gehen auf Wunsch per E-Mail hinaus – mit CC-Empfängern, Signatur, Antwortvorlagen und Anhängen. Interne Notizen können technisch nicht versendet werden |
+| E-Mail (Phase 2) | Support-Postfach in Exchange Online über Microsoft Graph: eingehende E-Mails werden zu Tickets oder Kundennachrichten (Zuordnung über Ansprechpartner und Kundendomains, Antworten über Nachrichtenbezug und Ticketkennung im Betreff), unbekannte Absender landen im Arbeitsbereich „E-Mail-Eingang“ unter „Nicht zugeordnet“ (zuordnen, aussortieren, erneut verarbeiten), automatische Nachrichten werden aussortiert; öffentliche Antworten gehen auf Wunsch per E-Mail hinaus – mit Empfängern und CC, Betreff- und Signaturvorschau vor dem Senden, Antwortvorlagen, Anhängen und dem Stand des Versands an jeder Antwort („Gesendet“, fehlgeschlagen mit „Erneut senden“). Postfach, Verbindungstest, Signatur und Antwortvorlagen pflegen Administratoren unter „Verwaltung“ → „E-Mail“. Interne Notizen können technisch nicht versendet werden |
 | Kunden | Kunden, Ansprechpartner, Systemlandschaft, Supportverträge mit Sätzen, Kontingenten und Rundungsregeln |
 | SLA | Richtlinien mit Geschäftszeiten, Reaktions- und Lösungsfristen je Priorität, Pause bei „Wartet auf Kunde“ und „Zurückgestellt“ |
 | Zeiterfassung | Start/Stopp-Timer, manuelle Buchungen, Leistungsarten, individuelle Sätze, Kontingentverbrauch, Freigabe, CSV-Export mit Prüfsumme |
@@ -60,7 +60,7 @@ Es wird ausschließlich der konfigurierte Mandant akzeptiert. Es gibt keine offe
 1. Ein freigegebenes Postfach in Exchange Online bereitstellen, z. B. `support@firma.de`.
 2. Der App-Registrierung in Exchange Online den Zugriff auf **genau dieses Postfach** erteilen (Rollen `Application Mail.ReadWrite` und `Application Mail.Send`, beschränkt über einen Bereich). In Entra ID wird dafür keine Graph-Berechtigung erteilt – sie gälte für alle Postfächer.
 3. `MAIL_MAILBOX` setzen (in den Azure-Skripten `SD_MAIL_MAILBOX`) und die Einstellungen anwenden.
-4. Im Administrationsbereich die Verbindung testen und mit einem Testkunden eine E-Mail hin- und zurückschicken.
+4. Unter „Verwaltung“ → „E-Mail“ die Verbindung testen und mit einem Testkunden eine E-Mail hin- und zurückschicken.
 
 Übernommen werden nur E-Mails, die nach dem Einschalten eingehen; im Postfach wird nichts gelöscht oder verschoben. Die vollständige Anleitung mit den PowerShell-Befehlen, dem Verhalten im Einzelnen, Grenzen, Datenschutz und Fehlerbehebung steht in [docs/MAIL.md](docs/MAIL.md). Die Anbindung ist gegen eine Nachbildung von Microsoft Graph getestet, aber noch nicht gegen einen echten Mandanten (siehe „Stand der Prüfung“).
 
@@ -96,12 +96,12 @@ Dasselbe Installationsskript, das die Azure-Variante auf ihrem Host ausführt, r
 ```bash
 npm run test:unit            # reine Logik: SLA, Rundung, Berechtigungen, Schemata, Formate, E-Mail-Erkennung und -Bereinigung
 npm run test:integration     # Services, API-Routen, Worker gegen echte PostgreSQL- und Redis-Instanz; E-Mail gegen eine Nachbildung von Microsoft Graph
-npm run build && npm run test:e2e    # Playwright gegen den Produktions-Build
+npm run build && npm run test:e2e    # Playwright gegen den Produktions-Build, mit dem echten Worker und einer Nachbildung von Microsoft Graph
 npm run check                # Typprüfung + Lint + Unit- und Integrationstests
 npm run test:infra           # Trockenlauf der Azure-Skripte gegen eine nachgebildete Azure CLI
 ```
 
-Die Integrations- und E2E-Tests verwenden eigene Datenbanken (`servicedesk_test`, `servicedesk_e2e`), die `docker-compose.dev.yml` automatisch anlegt. Sie leeren diese Datenbanken und verweigern den Lauf, wenn der Datenbankname nicht auf `_test` bzw. `_e2e` endet. Für E2E einmalig `npx playwright install chromium` ausführen.
+Die Integrations- und E2E-Tests verwenden eigene Datenbanken (`servicedesk_test`, `servicedesk_e2e`), die `docker-compose.dev.yml` automatisch anlegt. Sie leeren diese Datenbanken und verweigern den Lauf, wenn der Datenbankname nicht auf `_test` bzw. `_e2e` endet. Für E2E einmalig `npx playwright install chromium` ausführen. Die E2E-Tests starten neben der Anwendung den Worker und brauchen dafür Redis (`E2E_REDIS_URL`, Standard `redis://localhost:6379/15` – eine eigene Redis-Datenbank, damit ein laufender Entwicklungs-Worker nicht mitarbeitet); belegt werden die Ports 3200, 3201, 3210 und 3211 (`E2E_PORT` verschiebt sie gemeinsam).
 
 ## Projektstruktur
 
@@ -112,7 +112,7 @@ prisma/
   seed.ts / seed-demo.ts     Basis-Stammdaten / Demo-Daten
 src/
   app/                       Next.js: Seiten und REST-API (/api/v1, /api/auth)
-  components/                Oberfläche (workspace, tickets, customers, time, admin, ui)
+  components/                Oberfläche (workspace, tickets, mail, customers, time, admin, ui)
   lib/                       Querschnitt: Konfiguration, DB, API-Wrapper, Fehler, Formate
   modules/                   Fachlogik je Modul (Services, Schemata)
     auth/ audit/ events/ tickets/ organizations/ contracts/ catalog/
@@ -122,7 +122,7 @@ src/
 tests/
   integration/               Vitest gegen echte Datenbank
   support/                   Nachbildung von Microsoft Graph für die Tests
-  e2e/                       Playwright
+  e2e/                       Playwright (support/: Hilfsprozess mit Graph-Nachbildung und Worker)
 infra/host/                  Installation auf einem Host ohne Docker (Ubuntu 24.04): Skript, Dienste, Sicherung
 infra/azure/                 Bereitstellung in Azure (Azure CLI) mit Trockenlauf-Tests
 docs/                        Architektur, Betrieb (Docker, Host, Azure), E-Mail-Anbindung, API
