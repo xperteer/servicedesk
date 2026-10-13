@@ -1,0 +1,10 @@
+[Unit]
+Description=xperteer ServiceDesk – Sicherung von Datenbank und Anhängen
+After=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/servicedesk-backup
+# Sicherungen dürfen die Anwendung nicht ausbremsen.
+Nice=10
+IOSchedulingClass=idle

@@ -1,6 +1,20 @@
 # Betrieb in Azure
 
-Das Skript `infra/azure/servicedesk-azure.sh` setzt den ServiceDesk mit der Azure CLI vollständig auf: Datenbank, Container, Dateiablage und die App-Registrierung für die Anmeldung über Microsoft Entra ID.
+Für Azure gibt es zwei Varianten, jeweils mit einem Skript, das alles mit der Azure CLI aufsetzt:
+
+| | Kleiner Host (ohne Docker) | Container Apps |
+|---|---|---|
+| Skript | `infra/azure/servicedesk-vm.sh` | `infra/azure/servicedesk-azure.sh` |
+| Anleitung | [AZURE-VM.md](AZURE-VM.md) | dieses Dokument |
+| Aufbau | eine virtuelle Maschine mit Anwendung, PostgreSQL, Redis und Webserver | Container Apps, PostgreSQL Flexible Server im privaten Netz, Azure Files, Container Registry |
+| Kosten (Größenordnung) | 35–45 € im Monat | 60–90 € im Monat |
+| Sicherung | nächtlich in ein Speicherkonto (Datenbank und Anhänge), 30 Tage | Datenbank durch Azure (14 Tage, auf einen Zeitpunkt genau); Anhänge von Hand einzurichten |
+| Ausfall des Rechners | Wiederherstellung von Hand aus der Sicherung | Datenbank und Container werden von Azure betrieben und neu gestartet |
+| Pflege des Betriebssystems | automatische Sicherheitsupdates auf dem Host | entfällt |
+
+Für zwei Mitarbeiter genügt der kleine Host; er ist günstiger und einfacher zu durchschauen. Die Variante mit Container Apps lohnt sich, wenn die Datenbank von Azure betrieben werden soll. Beide Varianten lassen sich nicht in derselben Ressourcengruppe mischen. Die Kostenangaben sind Schätzungen; maßgeblich ist der Azure-Preisrechner.
+
+Der Rest dieses Dokuments beschreibt die Variante mit **Container Apps**: Das Skript `infra/azure/servicedesk-azure.sh` setzt Datenbank, Container, Dateiablage und die App-Registrierung für die Anmeldung über Microsoft Entra ID auf.
 
 > **Stand der Prüfung:** Das Skript wurde noch nicht gegen ein echtes Azure-Abonnement ausgeführt – in der Umgebung, in der es entstand, war Azure nicht erreichbar. Geprüft sind: die Befehle und Parameter gegen die Dokumentation und den Quelltext der Azure CLI, der gesamte Ablauf in einem Trockenlauf mit nachgebildeter CLI (`npm run test:infra`, 47 Prüfungen) und die Schritte des Dockerfiles auf Dateiebene. Der erste echte Lauf ist deshalb auch der erste Test des Container-Builds. Abschnitt 9 nennt, worauf dabei zu achten ist. Schlägt ein Schritt fehl, lässt sich das Skript nach der Korrektur einfach erneut starten.
 
@@ -70,7 +84,7 @@ infra/azure/servicedesk-azure.sh destroy              # alles entfernen (mit Rü
 - `update` baut ein neues Image und rollt es erst für die Web-App (inklusive Migrationen), dann für den Worker aus. Maßgeblich ist, dass die **neue Revision** bereit wird – bis dahin bedient die alte Revision weiter. Wird die neue nicht bereit, bricht das Skript ab und der Worker bleibt auf dem alten Stand. Konfiguration und Zugangsdaten bleiben unverändert.
 - `deploy` lässt sich jederzeit wiederholen: Vorhandenes wird erkannt, nichts doppelt angelegt, Zugangsdaten bleiben erhalten. Die Einstellungen der Anwendung werden dabei neu gesetzt – siehe Abschnitt 5.
 - `SD_ROTATE_SECRETS=1 infra/azure/servicedesk-azure.sh deploy` erneuert Datenbankkennwort, Redis-Kennwort und den geheimen Clientschlüssel und startet alle drei Apps damit neu. Die bisherigen Clientschlüssel der eigenen App-Registrierung werden nach dem erfolgreichen Ausrollen entfernt. **Der Clientschlüssel läuft nach einem Jahr ab** – vorher einmal auf diese Weise erneuern, sonst schlägt die Anmeldung fehl. Bricht ein solcher Lauf ab, nennt das Skript den Befehl zum Wiederholen.
-- `destroy` löscht die Ressourcengruppe mit allen Daten und Sicherungen sowie die zugehörige App-Registrierung. Eine Ressourcengruppe, die schon vor dem ersten `deploy` bestand, wird nur mit `SD_FORCE_DESTROY=1` gelöscht, weil sie Fremdes enthalten kann.
+- `destroy` löscht die Ressourcengruppe mit allen Daten und Sicherungen sowie die zugehörige App-Registrierung. Eine Ressourcengruppe, die schon vor dem ersten `deploy` bestand oder die Host-Variante enthält, wird nur mit `SD_FORCE_DESTROY=1` gelöscht.
 
 ## 5. Einstellungen
 
@@ -168,4 +182,4 @@ Diese Punkte ließen sich ohne Azure nicht abschließend klären. Bei allen gilt
 npm run test:infra
 ```
 
-führt das Skript gegen eine Attrappe der Azure CLI aus (`infra/azure/test/mock/az`) und prüft Ablauf, Reihenfolge, Wiederholbarkeit, das Verhalten nach Abbrüchen, den Umgang mit Sonderzeichen in Geheimnissen und die erzeugten Definitionen der Container Apps. Die Attrappe bildet auch nach, dass geänderte Geheimnisse laufende Container erst mit einer neuen Revision erreichen. Benötigt `bash` und `python3` mit PyYAML. Nach Änderungen am Skript bitte ausführen.
+führt beide Azure-Skripte gegen eine Attrappe der Azure CLI aus (`infra/azure/test/mock/az`) und prüft für diese Variante Ablauf, Reihenfolge, Wiederholbarkeit, das Verhalten nach Abbrüchen, den Umgang mit Sonderzeichen in Geheimnissen und die erzeugten Definitionen der Container Apps. Die Attrappe bildet auch nach, dass geänderte Geheimnisse laufende Container erst mit einer neuen Revision erreichen. Benötigt `bash` und `python3` mit PyYAML. Nach Änderungen am Skript bitte ausführen.

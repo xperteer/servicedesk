@@ -1,0 +1,407 @@
+#!/usr/bin/env bash
+#
+# Trockenlauf von servicedesk-vm.sh gegen eine Attrappe der Azure CLI (test/mock/az).
+#
+# Geprüft werden Ablauf, Reihenfolge, Wiederholbarkeit, der Umgang mit Geheimnissen und das Zusammenspiel
+# mit dem Host (Einstellungen, erzeugte Skripte, Rückmeldungen) – nicht Azure selbst. Den Host bildet die
+# Attrappe nach; wie infra/host/install.sh auf einem echten Ubuntu arbeitet, steht in docs/HOST.md.
+# Voraussetzungen: bash, python3 mit PyYAML, git, tar.
+#
+#   infra/azure/test/dry-run-vm.sh        (oder: npm run test:infra)
+#
+# Typografische Anführungszeichen in Meldungen sind Absicht.
+# shellcheck disable=SC1111
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "$HERE/../../.." && pwd)"
+export MOCK_AZ_STATE
+MOCK_AZ_STATE="$(mktemp -d)"
+SCRATCH="$(mktemp -d)"
+trap 'rm -rf "$MOCK_AZ_STATE" "$SCRATCH"' EXIT
+export PATH="$HERE/mock:$PATH"
+export SD_ASSUME_YES=1 SD_RETRY_INTERVAL=0 SD_STATE_ATTEMPTS=3 SD_STATE_INTERVAL=0 SD_HEALTH_INTERVAL=0 SD_HEALTH_ATTEMPTS=2
+export MOCK_PLAIN_SECRET=1
+# Der Trockenlauf darf weder eine lokale Einstellungsdatei noch Variablen der aufrufenden Shell übernehmen.
+: >"$SCRATCH/leer.env"
+export SD_SETTINGS_FILE="$SCRATCH/leer.env"
+unset SD_APP_HOSTNAME SD_ADMIN_EMAILS SD_ENTRA_CLIENT_ID SD_ENTRA_CLIENT_SECRET SD_ROTATE_SECRETS SD_RESOURCE_GROUP SD_PREFIX SD_LOCATION \
+  SD_DNS_LABEL SD_SSH_SOURCE SD_VM_SIZE SD_VM_DISK_GB SD_TLS_MODE SD_ACME_EMAIL SD_BACKUP_RETENTION_DAYS SD_MAX_UPLOAD_MB SD_LOG_LEVEL
+
+# Das Skript packt den eingecheckten Stand. Damit der Trockenlauf auch mit nicht eingecheckten Änderungen
+# den aktuellen Stand prüft, arbeitet er auf einer Kopie des Arbeitsverzeichnisses (ohne Git).
+COPY="$SCRATCH/repo"
+mkdir -p "$COPY"
+if git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  (cd "$REPO" && git ls-files -z --cached --others --exclude-standard | tar --null -T - -cf - 2>/dev/null) | tar -xf - -C "$COPY"
+else
+  tar -C "$REPO" --exclude=./node_modules --exclude=./.next --exclude=./.git -cf - . | tar -xf - -C "$COPY"
+fi
+SCRIPT="$COPY/infra/azure/servicedesk-vm.sh"
+OTHER="$COPY/infra/azure/servicedesk-azure.sh"
+
+PASSED=0
+ok() {
+  PASSED=$((PASSED + 1))
+  printf '  ✓ %s\n' "$1"
+}
+fail() {
+  printf '\n  ✗ %s\n' "$1" >&2
+  [[ -f "$MOCK_AZ_STATE/last.out" ]] && tail -15 "$MOCK_AZ_STATE/last.out" >&2
+  exit 1
+}
+run() { "$SCRIPT" "$@" >"$MOCK_AZ_STATE/last.out" 2>&1; }
+calls() { grep -c -- "$1" "$MOCK_AZ_STATE/calls.log" || true; }
+line_of() { grep -n -- "$1" "$MOCK_AZ_STATE/calls.log" | head -1 | cut -d: -f1; }
+reset_log() { : >"$MOCK_AZ_STATE/calls.log"; }
+fresh() {
+  rm -rf "$MOCK_AZ_STATE"
+  mkdir -p "$MOCK_AZ_STATE"
+}
+said() { grep -q -- "$1" "$MOCK_AZ_STATE/last.out"; }
+# Wert aus den Einstellungen, die der (nachgebildete) Host zuletzt erhalten hat.
+conf() { sed -n "s/^$1=//p" "$MOCK_AZ_STATE/host/install.conf"; }
+# Zuletzt bzw. als n-tes auf dem Host ausgeführtes Skript.
+last_script() { cat "$MOCK_AZ_STATE/runcmd/$(cat "$MOCK_AZ_STATE/host/runs").sh"; }
+host_runs() { cat "$MOCK_AZ_STATE/host/runs" 2>/dev/null || echo 0; }
+entra() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(eval(sys.argv[2], {"d": d}))' "$MOCK_AZ_STATE/entra/app-$1" "$2"; }
+blobs_left() { find "$MOCK_AZ_STATE/blob/deploy" -type f 2>/dev/null | wc -l | tr -d ' '; }
+FQDN_PATTERN='^servicedesk-[0-9a-f]{8}\.germanywestcentral\.cloudapp\.azure\.com$'
+APP_1="99999999-8888-7777-6666-000000000001"
+SECRET_1="abc8Q~Echt.Wirkender_Schluessel-1"
+
+echo "Erstbereitstellung"
+run deploy || fail "deploy schlägt fehl"
+ok "deploy läuft vollständig durch"
+[[ "$(line_of '"signed-in-user"')" -lt "$(line_of '"group", "create"')" ]] || fail "Administrator muss vor dem ersten Anlegen feststehen"
+[[ "$(calls '"provider", "show", "--namespace", "Microsoft.Compute"')" == "1" && "$(calls '"provider", "register"')" == "0" ]] || fail "Ressourcenanbieter werden nicht geprüft"
+ok "klärt den Administrator und prüft die Ressourcenanbieter, bevor etwas angelegt wird"
+
+python3 - "$MOCK_AZ_STATE/nsg/sd-vm-nsg" <<'PY' || fail "Firewall-Regeln falsch"
+import json, sys
+rules = json.load(open(sys.argv[1]))
+assert set(rules) == {"web-http", "web-https"}, rules
+assert rules["web-http"]["port"] == "80" and rules["web-https"]["port"] == "443", rules
+PY
+grep -q '"vm", "create".*"--nsg-rule", "NONE"' "$MOCK_AZ_STATE/calls.log" || fail "vm create ohne --nsg-rule NONE"
+grep -q '"vm", "create".*"--authentication-type", "ssh"' "$MOCK_AZ_STATE/calls.log" || fail "vm create ohne SSH-Schlüssel"
+grep -q '"vm", "create".*password' "$MOCK_AZ_STATE/calls.log" && fail "vm create mit Kennwort"
+ok "von außen sind nur 80 und 443 offen; SSH bleibt gesperrt, Anmeldung nur mit Schlüssel"
+
+FQDN="$(conf APP_HOSTNAME)"
+[[ "$FQDN" =~ $FQDN_PATTERN ]] || fail "Adresse unerwartet: $FQDN"
+grep -q "\"--web-redirect-uris\", \"https://${FQDN}/api/auth/callback\"" "$MOCK_AZ_STATE/calls.log" || fail "Umleitungs-URI passt nicht zur Adresse"
+grep -q '"public-ip", "create".*"--sku", "Standard", "--allocation-method", "Static"' "$MOCK_AZ_STATE/calls.log" || fail "öffentliche Adresse nicht statisch"
+ok "feste öffentliche Adresse mit DNS-Namen; Adresse des Hosts und Umleitungs-URI stimmen überein"
+
+[[ "$(conf TLS_MODE)" == "auto" && "$(conf ENTRA_TENANT_ID)" == "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" && "$(conf ENTRA_CLIENT_ID)" == "$APP_1" ]] || fail "Einstellungen des Hosts falsch"
+[[ "$(conf INITIAL_ADMIN_EMAILS)" == "stefan.test@xperteer.example" && "$(conf ACME_EMAIL)" == "stefan.test@xperteer.example" ]] || fail "Administrator nicht übernommen/kleingeschrieben"
+[[ "$(conf ENTRA_AUTO_PROVISION)" == "false" && "$(conf ROTATE_DB_PASSWORD)" == "0" ]] || fail "Vorgaben falsch"
+grep -q "\"servicedeskEntraAppId=${APP_1}\"" "$MOCK_AZ_STATE/calls.log" || fail "App-Registrierung wird nicht an der Ressourcengruppe vermerkt"
+ok "Host erhält Adresse, Mandant, Client-ID und den ersten Administrator (kleingeschrieben)"
+[[ "$(conf ENTRA_CLIENT_SECRET)" == "$SECRET_1" && "$(entra "$APP_1" 'len(d["secrets"])')" == "1" ]] || fail "Clientschlüssel fehlt beim ersten Einrichten"
+ok "ein neuer Host bekommt genau einen neuen Clientschlüssel"
+
+[[ "$(conf BACKUP_URL)" =~ ^https://sdvm[0-9a-f]{8}\.blob\.core\.windows\.net/backup$ && "$(conf BACKUP_PREFIX)" == "sd-vm" ]] || fail "Sicherungsziel falsch: $(conf BACKUP_URL)"
+[[ "$(conf BACKUP_SAS)" == *"si=servicedesk-host"* && "$(conf BACKUP_SAS)" != *"sp="* ]] || fail "Die Sicherung muss die Zugriffsrichtlinie verwenden"
+python3 - "$MOCK_AZ_STATE" <<'PY' || fail "Zugriffsrichtlinie oder Aufbewahrung falsch"
+import json, os, sys
+state = sys.argv[1]
+policy = json.load(open(os.path.join(state, "sas-policy", "backup-servicedesk-host")))
+assert policy["permissions"] == "c", policy  # nur anlegen: nicht lesen, überschreiben oder löschen
+lifecycle = json.load(open(os.path.join(state, "lifecycle", os.listdir(os.path.join(state, "lifecycle"))[0])))
+rules = {r["definition"]["filters"]["prefixMatch"][0]: r["definition"]["actions"]["baseBlob"]["delete"]["daysAfterModificationGreaterThan"] for r in lifecycle["rules"]}
+assert rules == {"backup/": 30, "deploy/": 1}, rules
+PY
+ok "Sicherung: Der Host darf nur neue Sicherungen anlegen; Aufbewahrung 30 Tage"
+
+SCRIPT_1="$(last_script)"
+# shellcheck disable=SC2016  # $D soll hier wörtlich stehen: Es wird erst auf dem Host aufgelöst.
+[[ "$SCRIPT_1" == *"MODE=config"* && "$SCRIPT_1" == *"sp=r"* && "$SCRIPT_1" == *'--config "$D/install.conf"'* ]] || fail "Skript für den Host unerwartet"
+[[ "$SCRIPT_1" == *"trap 'rm -rf \"\$D\"' EXIT"* ]] || fail "Der Host räumt die geladenen Dateien nicht auf"
+[[ "$(host_runs)" == "1" ]] || fail "Die Installation wurde nicht genau einmal gestartet"
+ok "Host lädt Anwendung und Einstellungen mit einer Signatur, die nur lesen darf, und räumt danach auf"
+tar -tzf "$MOCK_AZ_STATE/uploaded/source.tar.gz" >"$SCRATCH/inhalt.txt"
+{ grep -q '^\./infra/host/install\.sh$' "$SCRATCH/inhalt.txt" && grep -q '^\./\.release$' "$SCRATCH/inhalt.txt" && grep -q '^\./package-lock\.json$' "$SCRATCH/inhalt.txt"; } || fail "Archiv unvollständig"
+grep -qE '(^|/)(node_modules|\.next|\.git)(/|$)|settings\.env$|/\.env$' "$SCRATCH/inhalt.txt" && fail "Archiv enthält lokale Dateien"
+ok "das Archiv enthält die Anwendung samt Installationsskript, aber keine lokalen Dateien"
+[[ "$(blobs_left)" == "0" ]] || fail "hochgeladene Dateien wurden nicht gelöscht"
+[[ -z "$(find "${TMPDIR:-/tmp}" -maxdepth 2 -name install.conf -newer "$SCRATCH/leer.env" 2>/dev/null)" ]] || fail "temporäre Datei mit Einstellungen wurde nicht gelöscht"
+ok "hochgeladene Dateien und temporäre Dateien mit Geheimnissen sind gelöscht"
+grep -q "U3RvcmFnZUtleQ==" "$MOCK_AZ_STATE/calls.log" && fail "Schlüssel des Speicherkontos steht auf einer Befehlszeile"
+grep -q "Echt.Wirkender" "$MOCK_AZ_STATE/calls.log" && fail "Clientschlüssel steht auf einer Befehlszeile"
+grep -qE "Echt.Wirkender|U3RvcmFnZUtleQ|Signatur" "$MOCK_AZ_STATE/last.out" && fail "Geheimnis erscheint in der Ausgabe"
+ok "keine Geheimnisse auf Befehlszeilen oder in der Ausgabe"
+{ said "SERVICEDESK_INSTALL_OK" && said "antwortet (Zertifikat gültig"; } || fail "Rückmeldung des Hosts oder Erreichbarkeit fehlt in der Ausgabe"
+ok "zeigt die Rückmeldung des Hosts und prüft die Erreichbarkeit von außen"
+
+echo "Wiederholter Lauf"
+reset_log
+run deploy || fail "zweiter deploy schlägt fehl"
+for created in '"vm", "create"' '"storage", "account", "create"' '"group", "create"' '"public-ip", "create"' '"nsg", "create"' '"ad", "app", "create"' '"credential", "reset"'; do
+  [[ "$(calls "$created")" == "0" ]] || fail "wiederholter Lauf legt erneut an: $created"
+done
+[[ -z "$(conf ENTRA_CLIENT_SECRET)" && "$(entra "$APP_1" 'len(d["secrets"])')" == "1" ]] || fail "wiederholter Lauf erzeugt einen neuen Clientschlüssel"
+ok "wiederholter Lauf legt nichts doppelt an; der Clientschlüssel bleibt auf dem Host"
+[[ "$(calls '"policy", "create", "--container-name", "backup"')" == "1" && "$(calls '"policy", "update"')" == "0" && "$(calls '"policy", "show"')" == "0" ]] || fail "Zugriffsrichtlinie wird nicht mit „policy create“ verlängert"
+ok "die Zugriffsrichtlinie der Sicherung wird bei jedem Lauf verlängert („policy create“ legt an oder ersetzt)"
+
+echo "Clientschlüssel und Kennwörter"
+reset_log
+rm -f "$MOCK_AZ_STATE/host/env"
+RUNS_BEFORE="$(host_runs)"
+run deploy || fail "deploy auf einem Host ohne Clientschlüssel schlägt fehl"
+[[ "$(($(host_runs) - RUNS_BEFORE))" == "2" && "$(calls '"credential", "reset"')" == "1" ]] || fail "fehlender Clientschlüssel wird nicht in einem zweiten Anlauf nachgeliefert"
+[[ "$(conf ENTRA_CLIENT_SECRET)" == "abc8Q~Echt.Wirkender_Schluessel-2" && "$(entra "$APP_1" '[s["keyId"] for s in d["secrets"]]')" == "['key-2']" ]] || fail "alter Clientschlüssel wurde nicht entfernt"
+ok "kennt der Host keinen Clientschlüssel, wird einer erzeugt und nachgeliefert; der frühere wird entfernt"
+reset_log
+SD_ROTATE_SECRETS=1 run deploy || fail "deploy mit SD_ROTATE_SECRETS schlägt fehl"
+[[ "$(conf ROTATE_DB_PASSWORD)" == "1" && "$(conf ENTRA_CLIENT_SECRET)" == "abc8Q~Echt.Wirkender_Schluessel-3" ]] || fail "Erneuerung kommt nicht beim Host an"
+[[ "$(entra "$APP_1" '[s["keyId"] for s in d["secrets"]]')" == "['key-3']" ]] || fail "nach der Erneuerung sind alte Clientschlüssel noch gültig"
+[[ "$(line_of '"credential", "delete"')" -gt "$(line_of '"run-command", "invoke"')" ]] || fail "alter Schlüssel wurde vor der Installation entfernt"
+ok "SD_ROTATE_SECRETS=1: neues Datenbankkennwort und neuer Clientschlüssel; alte Schlüssel erst nach Erfolg entfernt"
+reset_log
+MOCK_INSTALL_FAILS=1 SD_ROTATE_SECRETS=1 run deploy && fail "fehlgeschlagene Installation muss zum Abbruch führen"
+{ said "next build" && said "arbeitet unverändert weiter"; } || fail "Fehlermeldung des Hosts wird nicht gezeigt"
+[[ "$(calls '"credential", "delete"')" == "0" && "$(entra "$APP_1" 'len(d["secrets"])')" == "2" ]] || fail "nach einem Fehlschlag wurde der bisherige Clientschlüssel entfernt"
+[[ "$(blobs_left)" == "0" ]] || fail "nach einem Fehlschlag bleiben hochgeladene Dateien liegen"
+ok "scheitert die Installation: Meldung des Hosts sichtbar, bisheriger Clientschlüssel bleibt gültig, Ablage geleert"
+run deploy || fail "deploy nach einem Fehlschlag schlägt fehl"
+MOCK_INSTALL_FAILS=conflict run update && fail "fehlgeschlagene Installation muss zum Abbruch führen"
+{ said "Conflicting peer dependency" && said "Die Installation auf dem Host ist fehlgeschlagen"; } || fail "Fehlschlag mit dem Wort „Conflict“ in der Ausgabe wird falsch gedeutet"
+said "läuft noch ein anderer Befehl" && fail "Fehlschlag der Installation wird als belegter Host gemeldet"
+ok "ein Fehlschlag wird nicht mit einem belegten Host verwechselt, auch wenn die Ausgabe „Conflict“ enthält"
+reset_log
+RUNS_BEFORE="$(host_runs)"
+MOCK_TRANSIENT_ERROR="storage blob upload" run update && fail "fehlgeschlagenes Hochladen muss zum Abbruch führen"
+{ said "konnte nicht in das Speicherkonto" && [[ "$(host_runs)" == "$RUNS_BEFORE" ]]; } || fail "nach fehlgeschlagenem Hochladen wurde der Host trotzdem angestoßen"
+ok "scheitert das Hochladen, wird abgebrochen, bevor der Host angestoßen wird"
+SD_ROTATE_SECRETS=true run deploy && fail "ungültiges SD_ROTATE_SECRETS muss abgelehnt werden"
+[[ "$(host_runs)" == "$RUNS_BEFORE" ]] || fail "ungültige Einstellung erreicht den Host"
+SD_ENTRA_AUTO_PROVISION=1 run deploy || fail "SD_ENTRA_AUTO_PROVISION=1 wird nicht angenommen"
+[[ "$(conf ENTRA_AUTO_PROVISION)" == "true" ]] || fail "SD_ENTRA_AUTO_PROVISION=1 kommt nicht als true beim Host an"
+run deploy || fail "deploy schlägt fehl"
+ok "Einstellungen werden vorab geprüft und einheitlich an den Host gegeben"
+SD_ENTRA_CLIENT_ID=12345678-aaaa-bbbb-cccc-1234567890ab SD_ENTRA_CLIENT_SECRET="mit'Hochkomma" run deploy && fail "Clientschlüssel mit nicht unterstützten Zeichen muss abgelehnt werden"
+said "ENTRA_CLIENT_SECRET enthält Zeichen" || fail "Hinweis auf nicht unterstützte Zeichen fehlt"
+reset_log
+SD_ENTRA_CLIENT_ID=12345678-aaaa-bbbb-cccc-1234567890ab SD_ENTRA_CLIENT_SECRET="vorgegeben8Q~Schluessel" run deploy || fail "deploy mit vorgegebener App-Registrierung schlägt fehl"
+[[ "$(conf ENTRA_CLIENT_ID)" == "12345678-aaaa-bbbb-cccc-1234567890ab" && "$(conf ENTRA_CLIENT_SECRET)" == "vorgegeben8Q~Schluessel" && "$(calls '"ad", "app"')" == "0" ]] || fail "vorgegebene App-Registrierung nicht übernommen"
+said "/api/auth/callback" || fail "Umleitungs-URI wird nicht genannt"
+ok "vorgegebene App-Registrierung: übernommen, nichts in Entra ID verändert, Umleitungs-URI genannt"
+run deploy || fail "Rückkehr zur eigenen App-Registrierung schlägt fehl"
+
+echo "Robustheit"
+MOCK_RUN_BUSY=1 run deploy && fail "belegter Host muss zum Abbruch führen"
+said "läuft noch ein anderer Befehl" || fail "Hinweis auf den belegten Host fehlt"
+ok "läuft auf dem Host noch ein Befehl: verständlicher Abbruch"
+python3 - "$MOCK_AZ_STATE/vm/sd-vm" <<'PY'
+import json, sys
+machine = json.load(open(sys.argv[1])); machine["power"] = "VM deallocated"; json.dump(machine, open(sys.argv[1], "w"))
+PY
+reset_log
+run status || fail "status einer angehaltenen Maschine schlägt fehl"
+{ said "VM deallocated" && said "az vm start"; } || fail "status nennt den Zustand der angehaltenen Maschine nicht"
+for command in "logs web" "backup" "run uptime" "restore"; do
+  # shellcheck disable=SC2086  # mehrere Wörter sind hier gewollt
+  run $command && fail "„$command“ auf einer angehaltenen Maschine muss abbrechen"
+  said "ist angehalten" || fail "„$command“ erklärt die angehaltene Maschine nicht"
+done
+[[ "$(calls '"run-command", "invoke"')" == "0" && "$(calls '"vm", "start"')" == "0" ]] || fail "Abfragen starten eine angehaltene Maschine oder stoßen den Host an"
+ok "angehaltene Maschine: status nennt den Zustand; logs, backup, run und restore brechen mit Hinweis ab"
+run deploy || fail "deploy mit angehaltener Maschine schlägt fehl"
+{ [[ "$(calls '"vm", "start"')" == "1" ]] && said "wird gestartet"; } || fail "angehaltene Maschine wird nicht gestartet"
+ok "eine angehaltene Maschine wird gestartet"
+MOCK_VM_STATE=Failed run deploy && fail "fehlgeschlagene Maschine muss zum Abbruch führen"
+said "Zustand „Failed“" || fail "Zustand der Maschine wird nicht gemeldet"
+ok "Maschine im Zustand „Failed“: Abbruch mit Hinweis"
+MOCK_HEALTH=000 run deploy || fail "nicht erreichbare Adresse darf deploy nicht scheitern lassen"
+{ said "antwortet von hier aus noch nicht" && said "Zertifikat wird beim ersten Start angefordert"; } || fail "Hinweis zur Erreichbarkeit fehlt"
+ok "Adresse noch nicht erreichbar: Hinweis auf das Zertifikat statt Abbruch"
+reset_log
+SD_SSH_SOURCE=203.0.113.7 run deploy || fail "deploy mit SD_SSH_SOURCE schlägt fehl"
+python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["ssh"] == {"priority": 200, "port": "22", "source": ["203.0.113.7"]}, r' "$MOCK_AZ_STATE/nsg/sd-vm-nsg" || fail "SSH-Regel falsch"
+run deploy || fail "deploy ohne SD_SSH_SOURCE schlägt fehl"
+python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert "ssh" not in r, r' "$MOCK_AZ_STATE/nsg/sd-vm-nsg" || fail "SSH-Regel bleibt bestehen"
+ok "SD_SSH_SOURCE öffnet SSH nur für die genannte Adresse; ohne die Angabe wird wieder gesperrt"
+reset_log
+SD_ALLOWED_SOURCES=203.0.113.7,198.51.100.0/24 MOCK_HEALTH=000 run deploy || fail "deploy mit SD_ALLOWED_SOURCES schlägt fehl"
+python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["web-https"]["source"] == ["203.0.113.7", "198.51.100.0/24"] and r["web-http"]["source"] == ["Internet"], r' "$MOCK_AZ_STATE/nsg/sd-vm-nsg" || fail "Zugriffsbeschränkung falsch"
+said "auf bestimmte Adressen beschränkt" || fail "Hinweis zur Zugriffsbeschränkung fehlt"
+run deploy || fail "deploy ohne SD_ALLOWED_SOURCES schlägt fehl"
+python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["web-https"]["source"] == ["Internet"], r' "$MOCK_AZ_STATE/nsg/sd-vm-nsg" || fail "Zugriffsbeschränkung bleibt bestehen"
+ok "SD_ALLOWED_SOURCES beschränkt die Anwendung (443) auf die genannten Adressen; Port 80 bleibt für das Zertifikat offen"
+SD_ALLOWED_SOURCES="büro" run deploy && fail "ungültige Zugriffsbeschränkung muss abgelehnt werden"
+SD_ALLOWED_SOURCES="203.0.113.7,2001:db8::/32" run deploy && fail "IPv6-Angaben müssen abgelehnt werden (der Host hat nur IPv4)"
+RUNS_BEFORE="$(host_runs)"
+SD_MAX_UPLOAD_MB=999 run deploy && fail "Upload-Grenze außerhalb des zulässigen Bereichs muss abgelehnt werden"
+SD_LOG_LEVEL=laut run deploy && fail "unbekannte Protokollstufe muss abgelehnt werden"
+[[ "$(host_runs)" == "$RUNS_BEFORE" ]] || fail "ungültige Einstellungen der Anwendung erreichen den Host"
+SD_SSH_SOURCE="überall" run deploy && fail "ungültige SSH-Quelle muss abgelehnt werden"
+SD_VM_DISK_GB=8 run deploy && fail "zu kleiner Datenträger muss abgelehnt werden"
+SD_DNS_LABEL="Groß_Schreibung" run deploy && fail "ungültiger DNS-Name muss abgelehnt werden"
+ok "ungültige Einstellungen werden abgelehnt, bevor etwas geschieht"
+SD_MAX_UPLOAD_MB=50 SD_LOG_LEVEL=debug SD_BACKUP_RETENTION_DAYS=90 SD_ENTRA_AUTO_PROVISION=true run deploy || fail "deploy mit geänderten Einstellungen schlägt fehl"
+[[ "$(conf MAX_UPLOAD_MB)" == "50" && "$(conf LOG_LEVEL)" == "debug" && "$(conf ENTRA_AUTO_PROVISION)" == "true" ]] || fail "geänderte Einstellungen kommen nicht beim Host an"
+grep -q '"daysAfterModificationGreaterThan": 90' "$MOCK_AZ_STATE"/lifecycle/* || fail "Aufbewahrung nicht übernommen"
+ok "geänderte Einstellungen (Upload-Grenze, Protokollstufe, Aufbewahrung) werden angewendet"
+
+echo "Eigene Domain"
+reset_log
+SD_APP_HOSTNAME=servicedesk.xperteer.example MOCK_HEALTH=000 run deploy || fail "deploy mit eigener Domain schlägt fehl"
+[[ "$(conf APP_HOSTNAME)" == "servicedesk.xperteer.example" ]] || fail "eigene Domain kommt nicht beim Host an"
+grep -q '"--web-redirect-uris", "https://servicedesk.xperteer.example/api/auth/callback"' "$MOCK_AZ_STATE/calls.log" || fail "Umleitungs-URI folgt der eigenen Domain nicht"
+said "servicedesk.xperteer.example CNAME servicedesk-" || fail "nötiger DNS-Eintrag wird nicht genannt"
+ok "eigene Domain: Host und Umleitungs-URI folgen ihr; der nötige DNS-Eintrag wird genannt"
+run deploy || fail "Rückkehr zur Azure-Adresse schlägt fehl"
+
+echo "Aktualisieren"
+reset_log
+RUNS_BEFORE="$(host_runs)"
+rm -f "$MOCK_AZ_STATE/uploaded/install.conf"
+run update || fail "update schlägt fehl"
+[[ "$(last_script)" == *"MODE=keep"* && "$(cat "$MOCK_AZ_STATE/host/mode")" == "keep" && "$(($(host_runs) - RUNS_BEFORE))" == "1" ]] || fail "update startet keine reine Aktualisierung"
+[[ ! -e "$MOCK_AZ_STATE/uploaded/install.conf" && "$(calls '"ad", ')" == "0" && "$(calls '"generate-sas", "--name", "backup"')" == "0" ]] || fail "update überträgt Einstellungen oder fasst Entra ID an"
+for created in '"vm", "create"' '"nsg"' '"public-ip", "create"' '"storage", "account", "create"' '"group", "create"'; do
+  [[ "$(calls "$created")" == "0" ]] || fail "update verändert die Umgebung: $created"
+done
+[[ "$(blobs_left)" == "0" ]] || fail "update lässt hochgeladene Dateien liegen"
+ok "update spielt nur die neue Version ein: keine Einstellungen, keine Geheimnisse, keine Änderung an Azure oder Entra ID"
+MOCK_INSTALL_FAILS=1 run update && fail "fehlgeschlagenes update muss zum Abbruch führen"
+said "arbeitet unverändert weiter" || fail "Hinweis nach fehlgeschlagenem update fehlt"
+ok "scheitert das update, wird das gemeldet – die bisherige Version läuft weiter"
+
+# Eingecheckter Stand: Aus einem Git-Verzeichnis wird nur ausgerollt, was eingecheckt ist.
+git -C "$COPY" init -q
+git -C "$COPY" -c user.name=Test -c user.email=test@example.invalid add -A >/dev/null
+git -C "$COPY" -c user.name=Test -c user.email=test@example.invalid commit -q -m "Stand für den Trockenlauf"
+echo "nicht eingecheckt" >"$COPY/NICHT-EINGECHECKT.txt"
+echo "SD_ENTRA_CLIENT_SECRET=darf-nie-ins-archiv" >"$COPY/infra/azure/settings.env"
+SD_SETTINGS_FILE="$SCRATCH/leer.env" run update || fail "update aus einem Git-Verzeichnis schlägt fehl"
+tar -tzf "$MOCK_AZ_STATE/uploaded/source.tar.gz" >"$SCRATCH/inhalt.txt"
+grep -qE 'NICHT-EINGECHECKT|settings\.env' "$SCRATCH/inhalt.txt" && fail "Archiv enthält nicht eingecheckte Dateien oder die Einstellungsdatei"
+[[ "$(tar -xzOf "$MOCK_AZ_STATE/uploaded/source.tar.gz" ./.release)" == "$(git -C "$COPY" rev-parse --short HEAD)" ]] || fail "Stand (Commit) fehlt im Archiv"
+said "nicht eingecheckt" || fail "Hinweis auf nicht eingecheckte Änderungen fehlt"
+ok "aus einem Git-Verzeichnis: nur der eingecheckte Stand, mit Commit-Kennung und Hinweis auf offene Änderungen"
+rm -f "$COPY/NICHT-EINGECHECKT.txt" "$COPY/infra/azure/settings.env"
+
+echo "Betrieb"
+reset_log
+run status || fail "status schlägt fehl"
+{ [[ "$(last_script)" == *"servicedesk-status"* ]] && said "VM running"; } || fail "status zeigt den Zustand nicht"
+ok "status: Adresse, Zustand der Maschine, Erreichbarkeit und Zustand auf dem Host"
+run logs worker || fail "logs schlägt fehl"
+[[ "$(last_script)" == *"journalctl -u servicedesk-worker -n 40"*"tail -c 3800"* ]] || fail "logs fragt das falsche Protokoll ab"
+run logs datenbank && fail "unbekanntes Protokoll muss abgelehnt werden"
+ok "logs: Protokolle von Web, Worker, Webserver, Sicherung und Installation"
+run run 'systemctl restart caddy' || fail "run schlägt fehl"
+[[ "$(last_script)" == *"systemctl restart caddy"* ]] || fail "run führt den Befehl nicht aus"
+STATUS=0
+MOCK_HOST_EXIT=3 run run 'false' || STATUS=$?
+[[ "$STATUS" == "3" ]] || fail "run gibt den Status des Befehls nicht weiter (erhalten: $STATUS)"
+ok "run: Wartungsbefehle ohne SSH; der Status des Befehls wird weitergegeben"
+MOCK_NO_EXIT_MARKER=1 run run 'uptime' && fail "ein auf dem Host vorzeitig beendetes Skript muss als Fehlschlag gelten"
+said "nicht bis zum Ende" || fail "vorzeitig beendetes Skript wird nicht erklärt"
+MOCK_NO_EXIT_MARKER=1 run update && fail "eine Installation ohne Abschlussmeldung des Hosts muss als Fehlschlag gelten"
+run update || fail "update schlägt fehl"
+ok "meldet der Host kein Ende des Skripts, gilt der Lauf als fehlgeschlagen – auch wenn die Ausgabe Erfolg zeigt"
+run backup || fail "backup schlägt fehl"
+MOCK_BACKUP_FAILS=1 run backup && fail "fehlgeschlagene Sicherung muss gemeldet werden"
+ok "backup: Sicherung sofort ausführen; ein Fehlschlag wird gemeldet"
+
+echo "Sicherungen zurückspielen"
+run backups || fail "backups schlägt fehl"
+said "noch keine" || fail "leere Liste wird nicht gemeldet"
+run restore && fail "restore ohne Sicherung muss abbrechen"
+for stamp in 20261010-021700 20261011-022100 20261012-021900; do
+  mkdir -p "$MOCK_AZ_STATE/blob/backup/sd-vm/$stamp"
+  echo "teil" >"$MOCK_AZ_STATE/blob/backup/sd-vm/$stamp/db.dump.teil-000"
+done
+echo "x  5  db.dump.teil-000" >"$MOCK_AZ_STATE/blob/backup/sd-vm/20261010-021700/MANIFEST"
+echo "x  5  db.dump.teil-000" >"$MOCK_AZ_STATE/blob/backup/sd-vm/20261011-022100/MANIFEST"
+mkdir -p "$MOCK_AZ_STATE/blob/backup/anderer-host/20261013-020000" && echo "x" >"$MOCK_AZ_STATE/blob/backup/anderer-host/20261013-020000/MANIFEST"
+run backups || fail "backups schlägt fehl"
+{ said "20261010-021700" && said "20261011-022100"; } || fail "vollständige Sicherungen fehlen in der Liste"
+said "20261012-021900" && fail "unvollständige Sicherung (ohne MANIFEST) wird angeboten"
+said "20261013-020000" && fail "Sicherung eines anderen Hosts wird angeboten"
+ok "backups: listet nur vollständige Sicherungen dieses Hosts"
+SD_ASSUME_YES=0 run restore </dev/null && fail "restore ohne Bestätigung darf nichts verändern"
+[[ ! -e "$MOCK_AZ_STATE/host/restored" ]] || fail "restore hat ohne Bestätigung zurückgespielt"
+run restore || fail "restore schlägt fehl"
+[[ "$(cat "$MOCK_AZ_STATE/host/restored")" == "20261011-022100" ]] || fail "restore nimmt nicht die jüngste vollständige Sicherung"
+[[ "$(last_script)" == *"sp=r"*"servicedesk-restore"* && "$(last_script)" != *"si=servicedesk-host"* ]] || fail "restore verwendet keine eigene Lesesignatur"
+run restore 20261010-021700 || fail "restore mit Zeitangabe schlägt fehl"
+[[ "$(cat "$MOCK_AZ_STATE/host/restored")" == "20261010-021700" ]] || fail "restore spielt nicht die gewählte Sicherung zurück"
+run restore 20261012-021900 && fail "unvollständige Sicherung darf nicht zurückgespielt werden"
+run restore '../anderer-host/20261013-020000' && fail "Sicherung außerhalb des eigenen Hosts darf nicht zurückgespielt werden"
+ok "restore: mit Bestätigung, jüngste vollständige oder gewählte Sicherung, über eine kurzlebige Lesesignatur"
+
+echo "Abgrenzung der Varianten"
+reset_log
+"$OTHER" destroy >"$MOCK_AZ_STATE/last.out" 2>&1 && fail "das Container-Apps-Skript darf die Bereitstellung des Hosts nicht entfernen"
+[[ "$(calls '"group", "delete"')" == "0" ]] || fail "fremde Variante wurde gelöscht"
+ok "destroy des Container-Apps-Skripts entfernt die Bereitstellung des Hosts nicht"
+SD_ROLLOUT_ATTEMPTS=3 SD_ROLLOUT_INTERVAL=0 "$OTHER" deploy >"$MOCK_AZ_STATE/last.out" 2>&1 && fail "Container-Apps-Variante darf nicht in die Gruppe des Hosts ausrollen"
+said "Variante „vm“" || fail "Hinweis auf die vorhandene Variante fehlt"
+ok "die Container-Apps-Variante rollt nicht in die Ressourcengruppe des Hosts aus"
+run update >/dev/null 2>&1 || fail "update nach abgewiesenem Fremdlauf schlägt fehl"
+# Die Attrappe unterscheidet Ressourcen nur am Namen – ein anderes Präfix steht für eine andere Umgebung.
+SD_RESOURCE_GROUP=rg-andere SD_PREFIX=zz run status && fail "status ohne Host muss abbrechen"
+said "noch keinen Host" || fail "Hinweis auf fehlenden Host fehlt"
+SD_RESOURCE_GROUP=rg-andere SD_PREFIX=zz run update && fail "update ohne Host muss abbrechen"
+ok "status und update ohne Host: verständlicher Abbruch"
+
+echo "Abbrüche vor dem Anlegen"
+fresh
+MOCK_DNS_TAKEN=1 run deploy && fail "vergebener DNS-Name muss zum Abbruch führen"
+said "SD_DNS_LABEL" || fail "Ausweg bei vergebenem DNS-Namen wird nicht genannt"
+[[ "$(calls '"vm", "create"')" == "0" ]] || fail "Maschine wurde trotz fehlender Adresse angelegt"
+ok "vergebener DNS-Name: Abbruch mit Ausweg, bevor die Maschine entsteht"
+fresh
+MOCK_VM_SIZE_UNAVAILABLE=1 run deploy && fail "nicht verfügbare Größe muss zum Abbruch führen"
+said "SD_VM_SIZE" || fail "Ausweg bei nicht verfügbarer Größe wird nicht genannt"
+[[ "$(calls '"ad", "app", "create"')" == "0" ]] || fail "App-Registrierung wurde vor der Maschine angelegt"
+ok "Größe nicht verfügbar: Abbruch mit Ausweg, noch keine App-Registrierung"
+run deploy || fail "deploy nach behobenem Abbruch schlägt fehl"
+ok "nach einem Abbruch setzt ein erneuter Lauf fort"
+fresh
+MOCK_SIGNED_IN_UPN="gast_firma.de#EXT#@xperteer.onmicrosoft.com" run deploy && fail "Gastkonto muss zum Abbruch führen"
+[[ "$(calls '"group", "create"')" == "0" ]] || fail "trotz Gastkonto wurde etwas angelegt"
+MOCK_NOT_LOGGED_IN=1 run deploy && fail "ohne Anmeldung muss abgebrochen werden"
+said "az login" || fail "Hinweis auf az login fehlt"
+ok "Gastkonto oder fehlende Anmeldung: Abbruch vor dem ersten Anlegen"
+mkdir -p "$SCRATCH/ohne-host" && cp -R "$COPY/infra" "$COPY/package.json" "$SCRATCH/ohne-host/" && rm -rf "$SCRATCH/ohne-host/infra/host"
+"$SCRATCH/ohne-host/infra/azure/servicedesk-vm.sh" deploy >"$MOCK_AZ_STATE/last.out" 2>&1 && fail "unvollständiges Repository muss zum Abbruch führen"
+[[ "$(calls '"group", "create"')" == "0" ]] || fail "trotz unvollständigem Repository wurde etwas angelegt"
+ok "unvollständiges Repository: Abbruch, bevor in Azure etwas entsteht"
+
+# Frühere Fassungen des Container-Apps-Skripts vermerkten die Variante noch nicht – wohl aber die App-Registrierung.
+fresh
+mkdir -p "$MOCK_AZ_STATE/group"
+printf '{"location": "germanywestcentral", "tags": {"servicedeskManaged": "true", "servicedeskEntraAppId": "99999999-8888-7777-6666-000000000009"}}' >"$MOCK_AZ_STATE/group/rg-servicedesk"
+run deploy && fail "eine Gruppe mit einer älteren Container-Apps-Bereitstellung darf nicht übernommen werden"
+said "Variante „container-apps“" || fail "ältere Container-Apps-Bereitstellung wird nicht erkannt"
+[[ "$(calls '"ad", "app"')" == "0" && "$(calls '"vm", "create"')" == "0" ]] || fail "trotz fremder Bereitstellung wurde etwas angelegt"
+fresh
+mkdir -p "$MOCK_AZ_STATE/group"
+printf '{"location": "germanywestcentral", "tags": {"servicedeskManaged": "true"}}' >"$MOCK_AZ_STATE/group/rg-servicedesk"
+run deploy && fail "eine von der älteren Fassung angelegte Gruppe (ohne App-Registrierung) darf nicht übernommen werden"
+run destroy && fail "die Bereitstellung der anderen Variante darf nicht entfernt werden"
+[[ "$(calls '"group", "delete"')" == "0" && "$(calls '"vm", "create"')" == "0" ]] || fail "fremde Gruppe wurde verändert"
+ok "eine ältere Container-Apps-Bereitstellung ohne Variantenvermerk wird erkannt und nicht übernommen"
+
+echo "Entfernen"
+fresh
+run deploy || fail "deploy schlägt fehl"
+reset_log
+SD_ASSUME_YES=0 run destroy </dev/null && fail "destroy ohne Bestätigung darf nichts löschen"
+[[ "$(calls '"group", "delete"')" == "0" ]] || fail "destroy hat ohne Bestätigung gelöscht"
+run destroy || fail "destroy schlägt fehl"
+[[ "$(calls '"group", "delete"')" == "1" && "$(calls "\"ad\", \"app\", \"delete\", \"--id\", \"$APP_1\"")" == "1" && ! -e "$MOCK_AZ_STATE/vm" ]] || fail "destroy entfernt nicht alles"
+ok "destroy: nur mit Bestätigung; entfernt Ressourcengruppe und App-Registrierung"
+SD_ROLLOUT_ATTEMPTS=3 SD_ROLLOUT_INTERVAL=0 "$OTHER" deploy >"$MOCK_AZ_STATE/last.out" 2>&1 || fail "Container-Apps-Variante schlägt in einer frischen Gruppe fehl"
+run deploy && fail "Host-Variante darf nicht in die Gruppe der Container-Apps-Variante ausrollen"
+said "Variante „container-apps“" || fail "Hinweis auf die vorhandene Variante fehlt"
+ok "die Host-Variante rollt nicht in die Ressourcengruppe der Container-Apps-Variante aus"
+
+printf '\n%s Prüfungen bestanden.\n' "$PASSED"

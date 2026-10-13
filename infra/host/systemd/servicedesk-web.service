@@ -1,0 +1,38 @@
+[Unit]
+Description=xperteer ServiceDesk – Web-Anwendung
+Documentation=file:///opt/servicedesk/current/docs/HOST.md
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=servicedesk
+Group=servicedesk
+WorkingDirectory=/opt/servicedesk/current
+EnvironmentFile=/etc/servicedesk/servicedesk.env
+# Nur lokal erreichbar: Nach außen spricht ausschließlich der Webserver (Caddy) mit TLS.
+ExecStart=/usr/bin/node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000
+Restart=always
+RestartSec=3
+TimeoutStopSec=20
+# Node.js beendet sich nach SIGTERM mit Status 143 – das ist ein geordnetes Ende, kein Fehler.
+SuccessExitStatus=143
+
+# Abschottung: Der Dienst darf nur seine Dateiablage und seinen Cache beschreiben.
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/servicedesk /var/cache/servicedesk
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+CapabilityBoundingSet=
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

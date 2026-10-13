@@ -6,7 +6,7 @@
 - Ein Reverse Proxy mit TLS vor der Anwendung (z. B. Caddy, Traefik, nginx) – die Anwendung selbst spricht HTTP und lauscht standardmäßig nur auf `127.0.0.1:3000`
 - Eine App-Registrierung in Microsoft Entra ID (siehe README, Abschnitt „Anmeldung über Microsoft Entra ID“)
 
-Für den Betrieb in Azure statt auf einem eigenen Host gibt es ein eigenes Skript und eine eigene Anleitung: [AZURE.md](AZURE.md). Dieses Dokument beschreibt den Betrieb mit Docker Compose.
+Dieses Dokument beschreibt den Betrieb mit Docker Compose. Es gibt zwei weitere Wege mit eigenen Anleitungen: ohne Docker auf einem Ubuntu-Host ([HOST.md](HOST.md) – mit Installationsskript, TLS, Sicherung und Wiederherstellung) und in Azure ([AZURE-VM.md](AZURE-VM.md) für einen kleinen Host, [AZURE.md](AZURE.md) für Container Apps).
 
 ## 2. Erstinstallation
 

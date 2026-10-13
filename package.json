@@ -23,7 +23,7 @@
     "test:unit": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
     "test:e2e": "playwright test",
-    "test:infra": "bash infra/azure/test/dry-run.sh",
+    "test:infra": "bash infra/azure/test/dry-run.sh && bash infra/azure/test/dry-run-vm.sh",
     "postinstall": "prisma generate || echo \"prisma generate übersprungen\"",
     "check": "npm run typecheck && npm run lint && npm run test"
   },

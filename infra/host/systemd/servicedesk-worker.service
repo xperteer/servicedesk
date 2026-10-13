@@ -1,0 +1,38 @@
+[Unit]
+Description=xperteer ServiceDesk – Hintergrundjobs
+Documentation=file:///opt/servicedesk/current/docs/HOST.md
+After=network-online.target postgresql.service redis-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=servicedesk
+Group=servicedesk
+WorkingDirectory=/opt/servicedesk/current
+EnvironmentFile=/etc/servicedesk/servicedesk.env
+Environment=SD_SERVICE_NAME=worker
+ExecStart=/usr/bin/node --import tsx src/worker/main.ts
+# Erreicht der Worker Redis nicht, beendet er sich mit klarer Meldung – dann nach kurzer Pause neu versuchen.
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+# Node.js beendet sich nach SIGTERM mit Status 143 – das ist ein geordnetes Ende, kein Fehler.
+SuccessExitStatus=143
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/servicedesk /var/cache/servicedesk
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+CapabilityBoundingSet=
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target
