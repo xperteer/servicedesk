@@ -251,6 +251,10 @@ elif cmd == "vm create":
         fail(f"Unbekannte Größe oder Datenträgerart: {opt('--size')} / {opt('--storage-sku')}")
     if "24_04" not in opt("--image", default=""):
         fail(f"Unerwartetes Image: {opt('--image')}")
+    # Wie in Azure: Prozessorarchitektur von Größe und Abbild müssen zusammenpassen.
+    arm_size = re.fullmatch(r"Standard_[A-Z]+\d+[a-z]*p[a-z]*(_v\d+)?", opt("--size", default="")) is not None
+    if arm_size != ("arm64" in opt("--image", default="")):
+        fail(f"(BadRequest) Cannot create a VM of size '{opt('--size')}' because this VM size only supports a CPU Architecture different from the one of the image '{opt('--image')}'.")
     if opt("--authentication-type") != "ssh" or "--generate-ssh-keys" not in options or "--admin-password" in options:
         fail("Die Maschine darf nur eine Anmeldung per SSH-Schlüssel erlauben")
     if opt("--nsg-rule") != "NONE":

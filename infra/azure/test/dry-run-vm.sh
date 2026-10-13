@@ -364,6 +364,11 @@ said "SD_VM_SIZE" || fail "Ausweg bei nicht verfügbarer Größe wird nicht gena
 ok "Größe nicht verfügbar: Abbruch mit Ausweg, noch keine App-Registrierung"
 run deploy || fail "deploy nach behobenem Abbruch schlägt fehl"
 ok "nach einem Abbruch setzt ein erneuter Lauf fort"
+[[ "$(calls 'ubuntu-24_04-lts:server:latest')" != "0" && "$(calls 'server-arm64')" == "0" ]] || fail "Standardgröße muss das x64-Abbild verwenden"
+fresh
+SD_VM_SIZE=Standard_D2pls_v6 run deploy || fail "deploy mit ARM-Größe schlägt fehl"
+[[ "$(calls 'ubuntu-24_04-lts:server-arm64:latest')" == "1" ]] || fail "ARM-Größe muss das ARM-Abbild verwenden"
+ok "ARM-Größe (Standard_D2pls_v6): das passende Abbild wird von selbst gewählt"
 fresh
 MOCK_SIGNED_IN_UPN="gast_firma.de#EXT#@xperteer.onmicrosoft.com" run deploy && fail "Gastkonto muss zum Abbruch führen"
 [[ "$(calls '"group", "create"')" == "0" ]] || fail "trotz Gastkonto wurde etwas angelegt"

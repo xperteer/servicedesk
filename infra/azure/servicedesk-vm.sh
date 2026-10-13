@@ -41,7 +41,13 @@ init_settings() {
   VM_SIZE="${SD_VM_SIZE:-Standard_B2ls_v2}" # 2 vCPU, 4 GB RAM
   VM_DISK_GB="${SD_VM_DISK_GB:-64}"
   VM_DISK_SKU="${SD_VM_DISK_SKU:-StandardSSD_LRS}"
-  VM_IMAGE="${SD_VM_IMAGE:-Canonical:ubuntu-24_04-lts:server:latest}"
+  # Größen mit ARM-Prozessor erkennt man in Azure am „p“ hinter der Kernzahl (Standard_D2pls_v6);
+  # sie starten nur mit dem ARM-Abbild von Ubuntu.
+  local default_image="Canonical:ubuntu-24_04-lts:server:latest"
+  if [[ "$VM_SIZE" =~ ^Standard_[A-Z]+[0-9]+[a-z]*p[a-z]*(_v[0-9]+)?$ ]]; then
+    default_image="Canonical:ubuntu-24_04-lts:server-arm64:latest"
+  fi
+  VM_IMAGE="${SD_VM_IMAGE:-$default_image}"
   VM_ADMIN_USER="azureuser"
   SSH_SOURCE="${SD_SSH_SOURCE:-}"           # leer: SSH ist von außen gesperrt
   ALLOWED_SOURCES="${SD_ALLOWED_SOURCES:-}" # leer: die Anwendung ist aus dem ganzen Internet erreichbar (mit Anmeldung)
@@ -277,7 +283,7 @@ ensure_vm() {
       --os-disk-size-gb "$VM_DISK_GB" --storage-sku "$VM_DISK_SKU" --os-disk-delete-option Delete --nic-delete-option Delete \
       --public-ip-address "$IP_NAME" --nsg "$NSG_NAME" --nsg-rule NONE --vnet-name "$VNET_NAME" --subnet default \
       --only-show-errors -o none ||
-      die "Die virtuelle Maschine konnte nicht angelegt werden. Ist die Größe $VM_SIZE in $LOCATION für dieses Abonnement verfügbar (Kontingent)? Alternative: SD_VM_SIZE=Standard_B2als_v2 oder eine andere Region (SD_LOCATION) setzen."
+      die "Die virtuelle Maschine konnte nicht angelegt werden. Ist die Größe $VM_SIZE in $LOCATION für dieses Abonnement verfügbar (Kontingent)? Alternativen: SD_VM_SIZE=Standard_D2pls_v6 (ARM), SD_VM_SIZE=Standard_D2ls_v7 oder eine andere Region (SD_LOCATION). Verfügbare Größen zeigt: az vm list-skus -l $LOCATION --resource-type virtualMachines -o table"
     VM_CREATED=1
   fi
   wait_for_state "Der Agent der virtuellen Maschine" Ready \

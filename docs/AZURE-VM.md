@@ -97,7 +97,7 @@ Alle Angaben sind optional. Sie werden als Umgebungsvariablen vor dem Aufruf ges
 | `SD_DNS_LABEL` | `servicedesk-<kennung>` | vorderer Teil der Azure-Adresse; muss in der Region frei sein (nur beim Anlegen wirksam) |
 | `SD_ALLOWED_SOURCES` | – | Anwendung nur von diesen IPv4-Adressen oder -Netzen erreichbar (kommagetrennt, z. B. Büro und VPN) |
 | `SD_SSH_SOURCE` | – | SSH (Port 22) für diese IPv4-Adresse oder dieses IPv4-Netz öffnen. Ohne die Angabe wird SSH beim nächsten `deploy` wieder gesperrt |
-| `SD_VM_SIZE` | `Standard_B2ls_v2` | Größe der Maschine (nur beim Anlegen wirksam). Etwas günstiger bei gleicher Ausstattung: `Standard_B2als_v2` |
+| `SD_VM_SIZE` | `Standard_B2ls_v2` | Größe der Maschine (nur beim Anlegen wirksam). Etwas günstiger bei gleicher Ausstattung: `Standard_B2als_v2`. Manche Abonnements (Sponsoring, Start-up-Guthaben) bieten die B-Serie in einer Region nicht an – dann zum Beispiel `Standard_D2pls_v6` (ARM, 2 vCPU, 4 GB) oder `Standard_D2ls_v7` (x64). Für Größen mit ARM-Prozessor wählt das Skript das passende Ubuntu-Abbild selbst |
 | `SD_VM_DISK_GB`, `SD_VM_DISK_SKU` | `64`, `StandardSSD_LRS` | Datenträger (nur beim Anlegen wirksam) |
 | `SD_BACKUP_RETENTION_DAYS` | `30` | so lange bleiben Sicherungen im Speicherkonto |
 | `SD_BACKUP_REDUNDANCY` | `Standard_LRS` | Redundanz des Speicherkontos; `Standard_GRS` hält zusätzlich eine Kopie in der Partnerregion (nur beim Anlegen wirksam) |
@@ -152,7 +152,7 @@ infra/azure/servicedesk-vm.sh restore 20261013-021900  # eine bestimmte
 
 | Symptom | Ursache und Abhilfe |
 |---|---|
-| „Die virtuelle Maschine konnte nicht angelegt werden“ | Die Größe ist in der Region nicht verfügbar oder das Kontingent an vCPUs erschöpft. `SD_VM_SIZE=Standard_B2als_v2` oder eine andere EU-Region (`SD_LOCATION=westeurope`, neue Ressourcengruppe) versuchen |
+| „Die virtuelle Maschine konnte nicht angelegt werden“ | Die Größe ist in der Region nicht verfügbar oder das Kontingent an vCPUs erschöpft. Was das Abonnement in der Region anbietet, zeigt `az vm list-skus -l germanywestcentral --resource-type virtualMachines -o table` (dauert ein bis zwei Minuten). Dann `SD_VM_SIZE` passend setzen – etwa `Standard_D2pls_v6` (ARM) oder `Standard_D2ls_v7` – oder eine andere EU-Region (`SD_LOCATION=westeurope`, neue Ressourcengruppe) versuchen |
 | „Ist der DNS-Name … schon vergeben?“ | `SD_DNS_LABEL` anders wählen |
 | „Die Installation auf dem Host ist fehlgeschlagen“ | Die Ausgabe zeigt die Meldung des Hosts; mehr mit `logs install`. Eine bereits laufende Version arbeitet weiter. Nach der Korrektur `deploy` bzw. `update` erneut starten |
 | „Auf dem Host läuft noch ein anderer Befehl“ | Eine frühere Installation ist noch nicht fertig (z. B. nach einer beendeten Cloud-Shell-Sitzung). Einige Minuten warten |
