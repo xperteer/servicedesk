@@ -79,6 +79,14 @@ Alternativ im Entra Admin Center unter *Unternehmensanwendungen* → Anwendung a
 
 ### 3.2 Weg A (empfohlen): RBAC for Applications in Exchange Online
 
+**Kurzweg:** Das Skript `infra/m365/grant-mailbox-access.ps1` führt die folgenden Schritte aus – es erkennt Vorhandenes, fragt vor der ersten Änderung nach und prüft am Ende wie in Abschnitt 3.3. In der Azure Cloud Shell ist alles Nötige vorhanden:
+
+```bash
+pwsh infra/m365/grant-mailbox-access.ps1 -Mailbox support@firma.de -AppId <Anwendungs-ID>
+```
+
+Mit `-CheckOnly` zeigt es nur den Stand. Die einzelnen Schritte von Hand:
+
 In PowerShell (Windows, macOS oder Linux; Modul `ExchangeOnlineManagement`):
 
 ```powershell
