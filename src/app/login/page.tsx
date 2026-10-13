@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import { BrandLogo } from "@/components/common/brand";
 import { env } from "@/lib/env";
 import { getCurrentCtx } from "@/modules/auth/current";
 import { safeReturnTo } from "@/modules/auth/entra";
@@ -33,10 +34,8 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
     <main className="flex min-h-dvh items-center justify-center px-4 py-10">
       <div className="w-full max-w-sm">
         <div className="mb-7">
-          <div className="mb-5 flex size-10 items-center justify-center rounded-lg bg-accent text-[17px] font-semibold text-accent-ink" aria-hidden>
-            x
-          </div>
-          <h1 className="text-[22px] leading-tight font-semibold tracking-tight">xperteer ServiceDesk</h1>
+          <BrandLogo width={220} className="mb-7 block" />
+          <h1 className="text-[22px] leading-tight font-semibold tracking-tight">ServiceDesk</h1>
           <p className="mt-1.5 text-ink-2">Anmeldung für Mitarbeiter der xperteer GmbH.</p>
         </div>
 

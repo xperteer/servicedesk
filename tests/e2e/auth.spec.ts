@@ -5,7 +5,7 @@ test.describe("Anmeldung", () => {
   test("leitet ohne Sitzung zur Anmeldung und nach dem Login zurück zum Ziel", async ({ page }) => {
     await page.goto("/customers");
     await expect(page).toHaveURL(/\/login\?returnTo=%2Fcustomers/);
-    await expect(page.getByRole("heading", { name: "xperteer ServiceDesk" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "ServiceDesk" })).toBeVisible();
     // Der Entwicklungsadapter ist klar gekennzeichnet.
     await expect(page.getByRole("heading", { name: "Entwicklungs-Anmeldung" })).toBeVisible();
 

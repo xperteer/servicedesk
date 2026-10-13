@@ -15,3 +15,6 @@ next-env.d.ts
 
 # Azure-Bereitstellung: lokale Einstellungen (können einen Clientschlüssel enthalten)
 infra/azure/settings.env
+
+# von „next dev“ erzeugt
+AGENTS.md

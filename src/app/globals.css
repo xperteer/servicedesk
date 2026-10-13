@@ -4,7 +4,8 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
- * Farbsystem: kühle Neutraltöne mit einem ruhigen Kobaltblau als einzigem Akzent.
+ * Farbsystem: kühle Neutraltöne mit dem Blau der xperteer-Marke als einzigem Akzent
+ * (Website-Blau #1470A8; das Dunkelblau des Schriftzugs steht als --brand-navy bereit).
  * Alle Textfarben erreichen auf ihren Hintergründen mindestens 4,5:1 Kontrast (WCAG AA),
  * auch die zurückgenommene Stufe --ink-3 für kleine Nebeninformationen.
  * Bernstein ist ausschließlich internen Notizen vorbehalten – so ist auf einen Blick
@@ -19,10 +20,12 @@
   --ink-3: #626c7c;
   --line: #e0e4ea;
   --line-strong: #c9d0da;
-  --accent: #2a5bd7;
-  --accent-hover: #2350c2;
+  --brand-navy: #313a83;
+  --brand-blue: #1b8bcd;
+  --accent: #1470a8;
+  --accent-hover: #105f8f;
   --accent-ink: #ffffff;
-  --accent-soft: #e8eefc;
+  --accent-soft: #e4f0f8;
   --note: #fff7de;
   --note-line: #ecd89a;
   --note-ink: #7a5c00;
@@ -46,10 +49,10 @@
   --ink-3: #8c96a6;
   --line: #2a323e;
   --line-strong: #3a4452;
-  --accent: #6f97f2;
-  --accent-hover: #86a8f5;
-  --accent-ink: #0d1422;
-  --accent-soft: #1e2a45;
+  --accent: #5cb6ea;
+  --accent-hover: #7cc5ef;
+  --accent-ink: #0b1b29;
+  --accent-soft: #16303f;
   --note: #2e2813;
   --note-line: #5a4b17;
   --note-ink: #e6c766;
@@ -88,8 +91,8 @@
   --color-warn-soft: var(--warn-soft);
   --color-violet: var(--violet);
   --color-violet-soft: var(--violet-soft);
-  --font-sans: "IBM Plex Sans Variable", "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-sans: "Roboto Variable", "Roboto", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Roboto Mono Variable", "Roboto Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --shadow-pop: var(--shadow-pop);
 }
 

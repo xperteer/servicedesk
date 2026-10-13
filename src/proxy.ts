@@ -45,5 +45,5 @@ export function proxy(req: NextRequest) {
 
 export const config = {
   // Alles außer API, Next-internen Pfaden und statischen Dateien.
-  matcher: [{ source: "/((?!api/|_next/|favicon.ico|icon.svg|.*\\.(?:png|svg|ico|txt|woff2)$).*)", missing: [{ type: "header", key: "next-router-prefetch" }] }],
+  matcher: [{ source: "/((?!api/|_next/|favicon.ico|.*\\.(?:png|svg|ico|txt|woff2|webp)$).*)", missing: [{ type: "header", key: "next-router-prefetch" }] }],
 };
