@@ -6,6 +6,8 @@
 - Ein Reverse Proxy mit TLS vor der Anwendung (z. B. Caddy, Traefik, nginx) – die Anwendung selbst spricht HTTP und lauscht standardmäßig nur auf `127.0.0.1:3000`
 - Eine App-Registrierung in Microsoft Entra ID (siehe README, Abschnitt „Anmeldung über Microsoft Entra ID“)
 
+Dieses Dokument beschreibt den Betrieb mit Docker Compose. Es gibt zwei weitere Wege mit eigenen Anleitungen: ohne Docker auf einem Ubuntu-Host ([HOST.md](HOST.md) – mit Installationsskript, TLS, Sicherung und Wiederherstellung) und in Azure ([AZURE-VM.md](AZURE-VM.md) für einen kleinen Host, [AZURE.md](AZURE.md) für Container Apps).
+
 ## 2. Erstinstallation
 
 ```bash
@@ -47,7 +49,7 @@ Danach: mit einem Konto aus `INITIAL_ADMIN_EMAILS` anmelden, unter *Verwaltung* 
 | `redis` | Job-Planung des Workers | Volume `redis-data` (unkritisch, kann neu aufgebaut werden) |
 | `migrate` | Einmaliger Lauf je Start | muss mit Exit-Code 0 enden |
 
-Fällt der Worker aus, arbeitet die Anwendung weiter; Benachrichtigungen, Wiedervorlagen und Auto-Schließen holen nach dem Neustart auf.
+Fällt der Worker aus, arbeitet die Anwendung weiter; Benachrichtigungen, Wiedervorlagen und Auto-Schließen holen nach dem Neustart auf. Verliert Redis seine Daten, legt der Worker die Zeitpläne der Hintergrundjobs innerhalb einer Minute selbst neu an. Erreicht der Worker beim Start Redis nicht (falsche Adresse, abgelehntes Kennwort), beendet er sich nach 30 Sekunden mit einer klaren Meldung, statt scheinbar gesund weiterzulaufen.
 
 ## 4. Datensicherung
 

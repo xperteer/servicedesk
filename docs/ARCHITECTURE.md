@@ -167,7 +167,7 @@ Fachliche Ereignisse (`ticket.created`, `ticket.updated`, `ticket.assigned`, `ti
 | `tickets.auto-close` | 1 h | Gelöste Tickets nach Frist schließen |
 | `housekeeping` | 1 h | Verwaiste Uploads, abgelaufene Sitzungen, alte Outbox-Einträge und gelesene Benachrichtigungen entfernen |
 
-Alle Jobs sind idempotent und als einfache Funktionen testbar (`src/worker/jobs.ts`). Die Web-Anwendung benötigt Redis nicht; fällt der Worker aus, bleiben Ereignisse in der Outbox liegen und werden nachgeholt.
+Alle Jobs sind idempotent und als einfache Funktionen testbar (`src/worker/jobs.ts`). Die Web-Anwendung benötigt Redis nicht; fällt der Worker aus, bleiben Ereignisse in der Outbox liegen und werden nachgeholt. Redis enthält nur die Zeitpläne: Gehen sie verloren (Neustart ohne Persistenz), legt der Worker sie bei seiner minütlichen Prüfung neu an (`src/worker/schedulers.ts`).
 
 ## 6. Suche
 

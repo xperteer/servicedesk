@@ -11,3 +11,4 @@ src/generated
 docs
 tests
 *.md
+infra

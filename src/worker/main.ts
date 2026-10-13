@@ -9,15 +9,45 @@ import { env } from "@/lib/env";
 import { logger } from "@/lib/logger";
 import { JOBS, type JobName } from "./jobs";
 import { QUEUE_NAME, redisConnection } from "./queue";
+import { ensureSchedulers } from "./schedulers";
+
+/** Abstand, in dem geprüft wird, ob die Zeitpläne in Redis noch vorhanden sind. */
+const SCHEDULER_CHECK_MS = 60_000;
+
+/**
+ * Wartet beim Start begrenzt auf Redis. Ohne Verbindung (falsche Adresse, abgelehntes Kennwort)
+ * versucht die Bibliothek es endlos weiter – der Prozess liefe scheinbar gesund, ohne je einen Job
+ * auszuführen. Stattdessen beendet er sich mit klarer Meldung; der Container wird neu gestartet.
+ */
+async function waitForRedis(queue: Queue, timeoutMs: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`Redis ist nach ${Math.round(timeoutMs / 1000)} s nicht erreichbar oder lehnt die Anmeldung ab (REDIS_URL prüfen).`)), timeoutMs);
+  });
+  try {
+    await Promise.race([queue.waitUntilReady(), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 async function main() {
   const connection = redisConnection(env().REDIS_URL);
   const queue = new Queue(QUEUE_NAME, { connection });
+  // Verbindungsfehler während des Wartens protokollieren statt als unbehandeltes Ereignis abzustürzen.
+  queue.on("error", (err) => logger.error({ err: err.message }, "Redis-Verbindung der Queue gestört"));
+  await waitForRedis(queue, Number(process.env.WORKER_REDIS_TIMEOUT_MS ?? 30_000));
 
   // Wiederkehrende Jobs registrieren (idempotent – mehrere Worker-Instanzen sind unkritisch).
-  for (const [name, job] of Object.entries(JOBS)) {
-    await queue.upsertJobScheduler(name, { every: job.everyMs }, { name, opts: { removeOnComplete: 50, removeOnFail: 200 } });
-  }
+  await ensureSchedulers(queue);
+  // Selbstheilung: Nach einem Datenverlust in Redis fehlen die Zeitpläne – dann neu anlegen.
+  const schedulerCheck = setInterval(() => {
+    ensureSchedulers(queue)
+      .then((restored) => {
+        if (restored.length > 0) logger.warn({ jobs: restored }, "Zeitpläne fehlten in Redis und wurden neu angelegt");
+      })
+      .catch((err: unknown) => logger.error({ err }, "Zeitpläne konnten nicht geprüft werden"));
+  }, SCHEDULER_CHECK_MS);
 
   const worker = new Worker(
     QUEUE_NAME,
@@ -39,6 +69,7 @@ async function main() {
 
   const shutdown = async (signal: string) => {
     logger.info({ signal }, "Worker wird beendet");
+    clearInterval(schedulerCheck);
     await worker.close();
     await queue.close();
     await disconnectDb();

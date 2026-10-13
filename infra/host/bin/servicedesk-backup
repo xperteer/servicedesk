@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+#
+# xperteer ServiceDesk – Sicherung von Datenbank und Anhängen (läuft nächtlich als root über systemd).
+#
+#   servicedesk-backup            Sicherung jetzt ausführen
+#
+# Lokal:  /var/backups/servicedesk/<zeitstempel>/  (Datenbank; Anhänge nur ohne entferntes Ziel)
+# Entfernt (optional, /etc/servicedesk/backup.env): Azure-Blob-Container über eine Zugriffssignatur, die nur
+# das Anlegen neuer Blobs erlauben muss. Große Dateien werden in Teilen übertragen; MANIFEST kommt zuletzt
+# und kennzeichnet eine vollständige Sicherung.
+#
+# Wiederherstellen: servicedesk-restore <verzeichnis> (siehe docs/HOST.md).
+
+# Typografische Anführungszeichen in Meldungen sind Absicht.
+# shellcheck disable=SC1111
+set -euo pipefail
+umask 077
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+CONFIG="${SD_BACKUP_CONFIG:-/etc/servicedesk/backup.env}"
+BACKUP_ROOT="${SD_BACKUP_ROOT:-/var/backups/servicedesk}"
+STORAGE_PARENT="${SD_STORAGE_PARENT:-/var/lib/servicedesk}"
+STATE_FILE="$BACKUP_ROOT/letzte-sicherung"
+DATABASE="servicedesk"
+PART_SIZE="${SD_BACKUP_PART_SIZE:-512M}"
+
+log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*"; }
+die() {
+  printf 'FEHLER: %s\n' "$*" >&2
+  exit 1
+}
+
+# Liest einen Wert aus der Konfigurationsdatei (KEY=Wert je Zeile; die Datei wird nicht ausgeführt).
+config_value() {
+  [[ -f "$CONFIG" ]] || return 0
+  local line
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" == "$1="* ]]; then
+      printf '%s' "${line#*=}"
+      return 0
+    fi
+  done <"$CONFIG"
+}
+
+BACKUP_URL="$(config_value BACKUP_URL)"
+BACKUP_SAS="$(config_value BACKUP_SAS)"
+BACKUP_PREFIX="$(config_value BACKUP_PREFIX)"
+KEEP_LOCAL_DAYS="$(config_value BACKUP_KEEP_LOCAL_DAYS)"
+KEEP_LOCAL_DAYS="${KEEP_LOCAL_DAYS:-7}"
+[[ "$KEEP_LOCAL_DAYS" =~ ^[0-9]+$ ]] || die "BACKUP_KEEP_LOCAL_DAYS muss eine Zahl sein."
+
+# Überträgt eine Datei per PUT in den Blob-Container. Die Zugriffssignatur erscheint weder in Meldungen noch
+# in Prozesslisten (curl liest die Adresse aus einer Datei, die nur root lesen kann).
+# Hinweis: Die Signatur erlaubt nur das Anlegen. Wiederholt curl eine Übertragung, die beim ersten Versuch
+# doch angekommen war, lehnt das Ziel das Überschreiben ab – dann scheitert diese Sicherung, und die der
+# nächsten Nacht läuft unter neuem Namen wieder durch.
+put_blob() { # <lokale-datei> <blob-name>
+  local request="$WORK/request"
+  printf 'url = "%s/%s?%s"\n' "${BACKUP_URL%/}" "$2" "$BACKUP_SAS" >"$request"
+  curl --config "$request" --fail --silent --show-error --retry 3 --retry-delay 5 --max-time 3600 \
+    -X PUT -H "x-ms-blob-type: BlockBlob" -T "$1" -o /dev/null ||
+    die "Übertragung von $2 ist fehlgeschlagen."
+}
+
+# Wird von „split --filter“ je Teil aufgerufen: Teil von der Standardeingabe zwischenspeichern, übertragen, löschen.
+if [[ "${1:-}" == "--put-part" ]]; then
+  WORK="$3"
+  part="$WORK/teil"
+  cat >"$part"
+  put_blob "$part" "$2"
+  printf '%s  %s  %s\n' "$(sha256sum <"$part" | cut -d' ' -f1)" "$(stat -c %s "$part")" "${2##*/}" >>"$WORK/MANIFEST"
+  rm -f "$part"
+  exit 0
+fi
+
+[[ "$(id -u)" == "0" ]] || die "Die Sicherung muss als root laufen."
+
+REMOTE=0
+if [[ -n "$BACKUP_URL" || -n "$BACKUP_SAS" ]]; then
+  [[ "$BACKUP_URL" == https://* && -n "$BACKUP_SAS" ]] || die "BACKUP_URL (https://…) und BACKUP_SAS müssen gemeinsam gesetzt sein."
+  REMOTE=1
+fi
+
+mkdir -p "$BACKUP_ROOT"
+# Alte lokale Sicherungen zuerst entfernen: Auch wenn diese Sicherung scheitert, läuft der Datenträger so
+# nicht mit den Resten früherer Läufe voll. Unabhängig vom Alter bleiben der jüngste Datenbankabzug und das
+# jüngste Archiv der Anhänge – scheitern die Sicherungen länger, verschwindet so nie die letzte brauchbare.
+prune_local() {
+  local dir keep_db="" keep_storage=""
+  while IFS= read -r dir; do
+    [[ -e "$dir/db.dump" ]] && keep_db="$dir"
+    [[ -e "$dir/storage.tar.gz" ]] && keep_storage="$dir"
+  done < <(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name '20*' | sort)
+  while IFS= read -r dir; do
+    [[ "$dir" == "$keep_db" || "$dir" == "$keep_storage" ]] && continue
+    rm -rf "$dir"
+  done < <(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name '20*' -mtime +"$KEEP_LOCAL_DAYS")
+  # Arbeitsordner abgebrochener Läufe.
+  find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name '.arbeit.*' -mmin +720 -exec rm -rf {} +
+}
+prune_local
+
+STAMP="$(date -u +%Y%m%d-%H%M%S)"
+TARGET="$BACKUP_ROOT/$STAMP"
+WORK="$(mktemp -d "$BACKUP_ROOT/.arbeit.XXXXXX")"
+COMPLETE=0
+on_exit() {
+  local code=$?
+  trap - EXIT
+  trap '' HUP INT TERM PIPE
+  rm -rf "$WORK"
+  # Ein Ordner ohne vollständigen Datenbankabzug ist keine Sicherung und soll nicht wie eine aussehen.
+  [[ -e "$TARGET/db.dump" ]] || rm -rf "$TARGET"
+  rm -f "$TARGET"/*.unvollstaendig 2>/dev/null
+  [[ "$COMPLETE" == "1" || "$code" != "0" ]] || code=1
+  exit "$code"
+}
+trap on_exit EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 141' PIPE
+mkdir -p "$TARGET"
+REMOTE_DIR="${BACKUP_PREFIX:+${BACKUP_PREFIX%/}/}$STAMP"
+
+# Überträgt die Standardeingabe in Teilen: upload_stream <name>
+upload_stream() {
+  # Die Variablen wertet erst die Shell aus, die split je Teil startet ($FILE setzt split selbst).
+  # shellcheck disable=SC2016
+  SELF="$0" NAME="$REMOTE_DIR/$1" WORKDIR="$WORK" \
+    split -b "$PART_SIZE" -d -a 3 --filter='"$SELF" --put-part "$NAME.$FILE" "$WORKDIR"' - teil-
+}
+
+# Archiv der Anhänge auf die Standardausgabe. Wird während des Lesens eine Datei hochgeladen oder gelöscht,
+# meldet tar das mit Status 1 – das Archiv ist trotzdem brauchbar, und die Sicherung soll daran nicht scheitern.
+archive_storage() {
+  local status=0
+  tar -C "$STORAGE_PARENT" --warning=no-file-changed --warning=no-file-removed -czf - storage || status=$?
+  if [[ "$status" == "1" ]]; then
+    log "Hinweis: Während der Sicherung haben sich Anhänge geändert; sie sind spätestens in der nächsten Sicherung enthalten." >&2
+    return 0
+  fi
+  return "$status"
+}
+
+log "Sicherung $STAMP beginnt"
+
+# 1. Datenbank: konsistenter Abzug im Format von pg_restore; bleibt lokal für die schnelle Wiederherstellung.
+#    Erst nach vollständigem Schreiben erhält die Datei ihren endgültigen Namen. Der Abzug läuft über eine
+#    Pipe: pg_dump schreibt ihn dann in einem Durchgang. Direkt in eine Datei umgeleitet, hängt pg_dump das
+#    Inhaltsverzeichnis ein zweites Mal an – eine abgeschnittene Datei ließe sich dann schlechter erkennen.
+runuser -u postgres -- pg_dump --format=custom --no-owner "$DATABASE" | cat >"$TARGET/db.dump.unvollstaendig" ||
+  die "Der Abzug der Datenbank ist fehlgeschlagen."
+mv "$TARGET/db.dump.unvollstaendig" "$TARGET/db.dump"
+log "Datenbank gesichert ($(du -h "$TARGET/db.dump" | cut -f1))"
+
+if [[ "$REMOTE" == "1" ]]; then
+  : >"$WORK/MANIFEST"
+  upload_stream db.dump <"$TARGET/db.dump"
+  # 2. Anhänge: direkt in das entfernte Ziel, ohne zweite Kopie auf dem Host.
+  archive_storage | upload_stream storage.tar.gz
+  # 3. MANIFEST zuletzt: Nur eine Sicherung mit MANIFEST ist vollständig.
+  put_blob "$WORK/MANIFEST" "$REMOTE_DIR/MANIFEST"
+  # Zur Nachvollziehbarkeit: Liste der übertragenen Teile (lokal liegt nur der Datenbankabzug als ganze Datei).
+  cp "$WORK/MANIFEST" "$TARGET/uebertragen.txt"
+  log "Übertragen nach ${BACKUP_URL%/}/$REMOTE_DIR ($(wc -l <"$WORK/MANIFEST") Teile)"
+else
+  # Ohne entferntes Ziel liegen die Anhänge nur einmal lokal – keine Sicherung gegen den Verlust des Hosts.
+  archive_storage >"$TARGET/storage.tar.gz.unvollstaendig"
+  mv "$TARGET/storage.tar.gz.unvollstaendig" "$TARGET/storage.tar.gz"
+  find "$BACKUP_ROOT" -mindepth 2 -maxdepth 2 -name 'storage.tar.gz' ! -path "$TARGET/*" -delete
+  log "Anhänge lokal gesichert ($(du -h "$TARGET/storage.tar.gz" | cut -f1)) – kein entferntes Ziel eingerichtet"
+fi
+
+printf '%s remote=%s\n' "$STAMP" "$REMOTE" >"$STATE_FILE"
+COMPLETE=1
+log "Sicherung $STAMP abgeschlossen"

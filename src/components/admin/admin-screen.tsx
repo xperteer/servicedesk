@@ -12,10 +12,11 @@ import { Checkbox, Field, Input, NativeSelect, Textarea } from "@/components/ui/
 import { ErrorNote, Skeleton } from "@/components/ui/misc";
 import { Dialog, DialogContent, DialogFooter } from "@/components/ui/overlays";
 import type { TicketPriority, UserRole } from "@/generated/prisma/enums";
+import { auditActionLabel, describeAuditEntry } from "@/lib/audit-text";
 import { apiFetch } from "@/lib/client/api";
 import { showError, useMeta } from "@/lib/client/queries";
 import { formatDateTime, formatMoney, parseMoneyToCents } from "@/lib/format";
-import { AUDIT_FIELD_LABEL, PRIORITY_LABEL, PRIORITY_ORDER, ROLE_LABEL } from "@/lib/labels";
+import { PRIORITY_LABEL, PRIORITY_ORDER, ROLE_LABEL } from "@/lib/labels";
 import { cn, type Serialized } from "@/lib/utils";
 import { CATEGORY_COLORS } from "@/modules/catalog/schemas";
 import type { CategoryItem, ServiceTypeItem, SlaPolicyItem } from "@/modules/catalog/service";
@@ -479,19 +480,6 @@ function SlaTab() {
 
 type AuditDto = Serialized<AuditLogList>;
 
-function describeAudit(e: AuditDto["items"][number]): string {
-  const parts: string[] = [];
-  for (const [field, change] of Object.entries(e.changes ?? {})) {
-    const fmt = (v: unknown) => (v === null || v === undefined || v === "" ? "–" : Array.isArray(v) ? v.join(", ") : String(v));
-    parts.push(`${AUDIT_FIELD_LABEL[field] ?? field}: ${fmt(change.from)} → ${fmt(change.to)}`);
-  }
-  for (const [key, value] of Object.entries(e.metadata ?? {})) {
-    if (value === null || typeof value === "object") continue;
-    parts.push(`${key}: ${String(value)}`);
-  }
-  return parts.join("; ");
-}
-
 function AuditTab() {
   const [page, setPage] = React.useState(1);
   const [action, setAction] = React.useState("");
@@ -533,9 +521,10 @@ function AuditTab() {
             <tr key={e.id} className="border-b border-line align-top last:border-b-0">
               <td className="tnum py-1.5 pl-4 text-ink-2">{formatDateTime(e.at)}</td>
               <td className="py-1.5">{e.actorName}</td>
-              <td className="py-1.5 font-mono text-[12px] text-ink-2">{e.action}</td>
+              {/* Lesbare Bezeichnung; der technische Aktionscode bleibt als Tooltip nachvollziehbar. */}
+              <td className="py-1.5 text-ink-2" title={e.action}>{auditActionLabel(e.action)}</td>
               <td className="tnum py-1.5 text-ink-2">{e.ticketNumber ? `#${e.ticketNumber}` : "–"}</td>
-              <td className="py-1.5 pr-4 text-[12px] text-ink-2">{describeAudit(e) || "–"}</td>
+              <td className="py-1.5 pr-4 text-[12px] text-ink-2">{describeAuditEntry(e) || "–"}</td>
             </tr>
           ))}
         </tbody>

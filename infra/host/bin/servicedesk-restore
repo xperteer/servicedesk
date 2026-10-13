@@ -1,0 +1,228 @@
+#!/usr/bin/env bash
+#
+# xperteer ServiceDesk – Wiederherstellung aus einer Sicherung.
+#
+#   servicedesk-restore <verzeichnis> [--yes]
+#
+# <verzeichnis> enthält eine Sicherung von servicedesk-backup: lokal (db.dump, ggf. storage.tar.gz) oder aus
+# dem entfernten Ziel heruntergeladen (db.dump.teil-000 …, storage.tar.gz.teil-000 …, MANIFEST).
+#
+# Ablauf: Die Sicherung wird vollständig geprüft und neben dem laufenden Betrieb vorbereitet (Datenbank in
+# eine zweite Datenbank, Anhänge in einen zweiten Ordner). Erst wenn beides gelungen ist, halten die Dienste
+# kurz an und der vorbereitete Stand wird eingesetzt. Scheitert die Vorbereitung, bleibt alles unverändert.
+# Die bisherigen Anhänge werden nicht gelöscht, sondern beiseitegelegt.
+
+# Typografische Anführungszeichen in Meldungen sind Absicht.
+# shellcheck disable=SC1111
+set -euo pipefail
+umask 077
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+DATABASE="servicedesk"
+STAGING_DB="servicedesk_wiederherstellung"
+PREVIOUS_DB="servicedesk_vorher"
+DB_ROLE="servicedesk"
+APP_USER="servicedesk"
+APP_DIR="/opt/servicedesk/current"
+ENV_FILE="/etc/servicedesk/servicedesk.env"
+STORAGE_PARENT="${SD_STORAGE_PARENT:-/var/lib/servicedesk}"
+
+die() {
+  printf 'FEHLER: %s\n' "$*" >&2
+  exit 1
+}
+log() { printf '▸ %s\n' "$*"; }
+
+[[ "$(id -u)" == "0" ]] || die "Die Wiederherstellung muss als root laufen."
+SOURCE="${1:-}"
+[[ -n "$SOURCE" && -d "$SOURCE" ]] || die "Aufruf: servicedesk-restore <verzeichnis> [--yes]"
+SOURCE="$(cd "$SOURCE" && pwd)"
+# Nie gleichzeitig mit einer Installation oder einer zweiten Wiederherstellung (gemeinsame Sperre mit install.sh).
+exec 9>/run/servicedesk-install.lock
+flock -n 9 || die "Auf diesem Host läuft gerade eine Installation oder eine andere Wiederherstellung. Bitte deren Ende abwarten."
+
+# Hinweise des Servers (etwa „Datenbank existiert nicht, wird übersprungen“) gehören nicht in die Ausgabe.
+psql_admin() { PGOPTIONS="--client-min-messages=warning" runuser -u postgres -- psql -v ON_ERROR_STOP=1 -q -d postgres "$@"; }
+
+# Teile einer Datei in der Reihenfolge des MANIFEST: parts_of <name>
+parts_of() {
+  local name
+  while read -r _ _ name; do
+    [[ "$name" == "$1".teil-* ]] && printf '%s\n' "$name"
+  done <"$SOURCE/MANIFEST"
+  return 0
+}
+
+# Eingabe: ganze Datei oder ihre Teile laut MANIFEST.
+stream() { # <name>
+  if [[ -f "$SOURCE/$1" ]]; then
+    cat "$SOURCE/$1"
+  else
+    local part
+    while IFS= read -r part; do
+      cat "$SOURCE/$part"
+    done < <(parts_of "$1")
+  fi
+}
+present() {
+  [[ -f "$SOURCE/$1" ]] && return 0
+  [[ -f "$SOURCE/MANIFEST" && -n "$(parts_of "$1")" ]]
+}
+
+# Aus dem entfernten Ziel: Nur eine Sicherung mit MANIFEST ist vollständig; Größe und Prüfsumme jedes Teils vergleichen.
+if compgen -G "$SOURCE/*.teil-*" >/dev/null; then
+  [[ -f "$SOURCE/MANIFEST" ]] || die "MANIFEST fehlt – die Sicherung ist unvollständig oder nicht vollständig heruntergeladen."
+  log "Prüfsummen vergleichen"
+  while read -r sum size name; do
+    [[ -n "$name" ]] || continue
+    [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || die "Unerwarteter Eintrag im MANIFEST."
+    [[ -f "$SOURCE/$name" ]] || die "Teil $name fehlt."
+    [[ "$(stat -c %s "$SOURCE/$name")" == "$size" && "$(sha256sum <"$SOURCE/$name" | cut -d' ' -f1)" == "$sum" ]] || die "Teil $name ist beschädigt (Größe oder Prüfsumme stimmt nicht)."
+  done <"$SOURCE/MANIFEST"
+fi
+
+present db.dump || die "In $SOURCE fehlt die Datenbanksicherung (db.dump oder db.dump.teil-*)."
+HAS_STORAGE=0
+present storage.tar.gz && HAS_STORAGE=1
+
+WORK="$(mktemp -d /var/tmp/servicedesk-restore.XXXXXX)"
+STORAGE_NEW="$STORAGE_PARENT/storage.neu"
+STOPPED=0
+SWAPPING=0
+SWAPPED=0
+DONE=0
+on_exit() {
+  local code=$?
+  trap - EXIT
+  trap '' HUP INT TERM PIPE
+  rm -rf "$WORK"
+  if [[ "$DONE" != "1" ]]; then
+    [[ "$code" != "0" ]] || code=1
+    if [[ "$SWAPPED" == "1" ]]; then
+      printf 'ACHTUNG: Der Stand der Sicherung ist eingesetzt, aber die Datenbankmigrationen der installierten Version sind\n' >&2
+      printf 'gescheitert. Die Dienste bleiben angehalten. Ursache beheben, dann die aktuelle Version erneut einspielen\n' >&2
+      printf '(install.sh --keep-config bzw. in Azure „update“) – das wendet die Migrationen an und startet die Dienste.\n' >&2
+    elif [[ "$SWAPPING" == "1" ]]; then
+      printf 'ACHTUNG: Die Wiederherstellung wurde beim Einsetzen des neuen Stands unterbrochen. Die Dienste bleiben\n' >&2
+      printf 'angehalten; bitte die Ursache beheben und servicedesk-restore erneut ausführen.\n' >&2
+    else
+      # Bis hierher wurde am laufenden Stand nichts verändert: Vorbereitetes entfernen, Dienste weiterlaufen lassen.
+      runuser -u postgres -- psql -q -d postgres -c "DROP DATABASE IF EXISTS \"$STAGING_DB\" WITH (FORCE)" >/dev/null 2>&1 || true
+      rm -rf "$STORAGE_NEW"
+      if [[ "$STOPPED" == "1" ]]; then
+        systemctl start servicedesk-web.service servicedesk-worker.service || true
+      fi
+      printf 'Es wurde nichts verändert.\n' >&2
+    fi
+  fi
+  exit "$code"
+}
+trap on_exit EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 141' PIPE
+
+# Die Datenbanksicherung als eine Datei bereitstellen.
+if [[ -f "$SOURCE/db.dump" ]]; then
+  DUMP="$SOURCE/db.dump"
+else
+  DUMP="$WORK/db.dump"
+  stream db.dump >"$DUMP"
+fi
+# Vollständig lesen (nicht nur das Inhaltsverzeichnis): Ein abgeschnittener Abzug fällt hier auf.
+log "Datenbanksicherung prüfen"
+runuser -u postgres -- pg_restore -f /dev/null <"$DUMP" >/dev/null 2>&1 || die "Die Datenbanksicherung ist nicht lesbar oder unvollständig."
+if [[ "$HAS_STORAGE" == "1" ]]; then
+  stream storage.tar.gz | tar -tzf - >/dev/null 2>&1 || die "Das Archiv der Anhänge ist nicht lesbar oder unvollständig."
+fi
+
+if [[ "${2:-}" != "--yes" ]]; then
+  printf 'Die Datenbank „%s“ wird durch die Sicherung aus %s ERSETZT.\n' "$DATABASE" "$SOURCE"
+  if [[ "$HAS_STORAGE" == "1" ]]; then
+    printf 'Die Anhänge werden durch die der Sicherung ersetzt; die bisherigen bleiben in einem Nachbarordner liegen.\n'
+  else
+    printf 'Die Sicherung enthält keine Anhänge – die vorhandenen bleiben unverändert.\n'
+  fi
+  read -r -p 'Zum Bestätigen „wiederherstellen“ eingeben: ' answer
+  [[ "$answer" == "wiederherstellen" ]] || die "Abgebrochen."
+fi
+
+# ── Vorbereiten, während der Betrieb weiterläuft ──
+log "Datenbank in eine zweite Datenbank einspielen"
+psql_admin -c "DROP DATABASE IF EXISTS \"$STAGING_DB\" WITH (FORCE)" -c "CREATE DATABASE \"$STAGING_DB\" OWNER \"$DB_ROLE\""
+runuser -u postgres -- pg_restore --no-owner --role="$DB_ROLE" --exit-on-error -d "$STAGING_DB" <"$DUMP" ||
+  die "Die Datenbanksicherung ließ sich nicht einspielen."
+
+if [[ "$HAS_STORAGE" == "1" ]]; then
+  log "Anhänge in einen zweiten Ordner entpacken"
+  rm -rf "$STORAGE_NEW"
+  mkdir -p "$STORAGE_NEW"
+  stream storage.tar.gz | tar -xzf - -C "$STORAGE_NEW" || die "Die Anhänge ließen sich nicht entpacken (Datenträger voll?)."
+  [[ -d "$STORAGE_NEW/storage" ]] || die "Das Archiv der Anhänge hat nicht den erwarteten Inhalt."
+fi
+
+# ── Einsetzen: kurze Unterbrechung ──
+log "Dienste anhalten"
+STOPPED=1
+systemctl stop servicedesk-web.service servicedesk-worker.service
+
+log "Vorbereiteten Stand einsetzen"
+SWAPPING=1
+# Erst umbenennen, dann löschen: Zu keinem Zeitpunkt gibt es weder die alte noch die neue Datenbank.
+psql_admin -c "DROP DATABASE IF EXISTS \"$PREVIOUS_DB\" WITH (FORCE)"
+if [[ -n "$(psql_admin -At -c "select 1 from pg_database where datname = '$DATABASE'")" ]]; then
+  # Verbindungen der (angehaltenen) Anwendung sind beendet; übrige trennen, damit das Umbenennen gelingt.
+  psql_admin -c "select pg_terminate_backend(pid) from pg_stat_activity where datname = '$DATABASE' and pid <> pg_backend_pid()" >/dev/null
+  psql_admin -c "ALTER DATABASE \"$DATABASE\" RENAME TO \"$PREVIOUS_DB\""
+fi
+psql_admin -c "ALTER DATABASE \"$STAGING_DB\" RENAME TO \"$DATABASE\""
+psql_admin -c "DROP DATABASE IF EXISTS \"$PREVIOUS_DB\" WITH (FORCE)"
+if [[ "$HAS_STORAGE" == "1" ]]; then
+  if [[ -d "$STORAGE_PARENT/storage" ]]; then
+    ASIDE="$STORAGE_PARENT/storage.vor-wiederherstellung-$(date -u +%Y%m%d-%H%M%S)"
+    mv "$STORAGE_PARENT/storage" "$ASIDE"
+    log "Bisherige Anhänge liegen unter $ASIDE (nach Prüfung löschen)"
+  fi
+  mv "$STORAGE_NEW/storage" "$STORAGE_PARENT/storage"
+  rmdir "$STORAGE_NEW"
+  chown -R "$APP_USER":"$APP_USER" "$STORAGE_PARENT/storage"
+  chmod 0750 "$STORAGE_PARENT/storage"
+else
+  log "Keine Anhänge in der Sicherung – die vorhandenen bleiben unverändert"
+fi
+
+SWAPPED=1
+
+# Die Sicherung kann von einer älteren Version der Anwendung stammen: Datenbank auf den Stand der
+# installierten Version bringen. Der Befehl liest die Einstellungen selbst, und die Prisma-CLI erhält – wie bei
+# der Installation – eine Adresse ohne Kennwort (lokaler Socket): keine Geheimnisse in der Prozessliste.
+if [[ -d "$APP_DIR" && -f "$ENV_FILE" ]]; then
+  log "Datenbankmigrationen der installierten Version anwenden"
+  PORT="$(sed -nE 's#^DATABASE_URL=postgresql://[^@]+@[^:/]+:([0-9]+)/.*#\1#p' "$ENV_FILE" | head -n 1)"
+  PORT="${PORT:-5432}"
+  SOCKET_URL=""
+  if runuser -u "$APP_USER" -- psql "host=/var/run/postgresql port=$PORT dbname=$DATABASE user=$DB_ROLE" -qAt -c "select 1" >/dev/null 2>&1; then
+    SOCKET_URL="postgresql://${DB_ROLE}@localhost:${PORT}/${DATABASE}?host=/var/run/postgresql"
+  fi
+  # shellcheck disable=SC2016  # Der Text in einfachen Anführungszeichen ist das Programm der inneren Shell.
+  (cd "$APP_DIR" && runuser -u "$APP_USER" -- env -i HOME=/opt/servicedesk PATH="$PATH" NEXT_TELEMETRY_DISABLED=1 CHECKPOINT_DISABLE=1 bash -c '
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      [[ "$line" =~ ^[A-Z_][A-Z0-9_]*= ]] && export "$line"
+    done <"$0"
+    if [[ -n "$1" ]]; then
+      DATABASE_URL="$1" npx prisma migrate deploy || exit 1
+    else
+      npx prisma migrate deploy || exit 1
+    fi
+    node --import tsx prisma/seed.ts' "$ENV_FILE" "$SOCKET_URL") >"$WORK/migration.log" 2>&1 || {
+    tail -n 20 "$WORK/migration.log" >&2
+    die "Die Datenbankmigrationen sind fehlgeschlagen."
+  }
+fi
+
+log "Dienste starten"
+systemctl start servicedesk-web.service servicedesk-worker.service
+SWAPPING=0
+DONE=1
+log "Fertig. Zustand prüfen: servicedesk-status"

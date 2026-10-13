@@ -12,3 +12,6 @@ coverage
 *.tsbuildinfo
 next-env.d.ts
 .DS_Store
+
+# Azure-Bereitstellung: lokale Einstellungen (können einen Clientschlüssel enthalten)
+infra/azure/settings.env

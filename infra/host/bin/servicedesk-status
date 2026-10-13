@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+#
+# xperteer ServiceDesk – Zustand des Hosts auf einen Blick (als root ausführen).
+# Gibt keine Geheimnisse aus.
+
+set -uo pipefail
+
+ENV_FILE="/etc/servicedesk/servicedesk.env"
+value() { [[ -r "$ENV_FILE" ]] && grep -m1 "^$1=" "$ENV_FILE" | cut -d= -f2-; }
+row() { printf '%-20s %s\n' "$1" "$2"; }
+
+release="$(readlink /opt/servicedesk/current 2>/dev/null | xargs -r basename)"
+commit="$(cat /opt/servicedesk/current/.release 2>/dev/null || true)"
+row "Version:" "${release:-nicht installiert}${commit:+ (Stand $commit)}"
+row "Adresse:" "$(value APP_URL)"
+for unit in servicedesk-web servicedesk-worker postgresql redis-server caddy; do
+  row "$unit:" "$(systemctl is-active "$unit" 2>/dev/null || true)"
+done
+
+health="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:3000/api/health 2>/dev/null || true)"
+case "$health" in
+  200) row "Anwendung:" "antwortet (Datenbank erreichbar)" ;;
+  503) row "Anwendung:" "läuft, erreicht die Datenbank aber nicht" ;;
+  *) row "Anwendung:" "antwortet nicht" ;;
+esac
+
+last_backup="$(cat /var/backups/servicedesk/letzte-sicherung 2>/dev/null || true)"
+case "$last_backup" in
+  "") backup="noch keine" ;;
+  *"remote=1") backup="${last_backup%% *} UTC (auch außerhalb des Hosts)" ;;
+  *) backup="${last_backup%% *} UTC (NUR auf diesem Host)" ;;
+esac
+systemctl is-failed --quiet servicedesk-backup.service 2>/dev/null && backup="$backup – LETZTER LAUF FEHLGESCHLAGEN, siehe journalctl -u servicedesk-backup"
+row "Letzte Sicherung:" "$backup"
+row "Sicherungszeitplan:" "$(systemctl is-active servicedesk-backup.timer 2>/dev/null || true)"
+
+if [[ -n "$(value ENTRA_CLIENT_SECRET)" ]]; then secret="vorhanden"; else secret="FEHLT"; fi
+row "Anmeldung:" "App-Registrierung $(value ENTRA_CLIENT_ID), Clientschlüssel $secret"
+row "Speicherplatz:" "$(df -h --output=pcent / | tail -1 | tr -d ' ') belegt"
+if [[ -f /var/run/reboot-required ]]; then
+  row "Neustart offen:" "ja (wird nachts automatisch ausgeführt)"
+else
+  row "Neustart offen:" "nein"
+fi
