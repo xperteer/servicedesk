@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import type { Ctx } from "@/lib/context";
-import { inTransaction, prisma } from "@/lib/db";
+import { inTransaction, prisma, type Db } from "@/lib/db";
 import { ForbiddenError, NotFoundError } from "@/lib/errors";
 import { ACTIVE_STATUSES } from "@/lib/labels";
 import { audit, diffFields } from "@/modules/audit/audit";
@@ -161,11 +161,30 @@ export async function updateOrganization(ctx: Ctx, id: string, patch: OrgPatch) 
   });
 }
 
+/**
+ * Die E-Mail-Adresse eines Ansprechpartners bestimmt, welchem Kunden eingehende E-Mails dieses Absenders zugeordnet
+ * werden (Phase 2) – sie wirkt also über den einzelnen Kunden hinaus. Benutzer mit eingeschränktem Kundenumfang
+ * dürfen deshalb keine Adresse hinterlegen, die bereits zu einem anderen Kunden gehört (als dessen Ansprechpartner
+ * oder über dessen E-Mail-Domain): Sie könnten sonst künftige E-Mails dieses Absenders in den eigenen Kunden
+ * umlenken und dort lesen. Die Meldung nennt den anderen Kunden bewusst nicht.
+ */
+async function assertContactEmailRights(db: Db, ctx: Ctx, organizationId: string, email: string | null | undefined): Promise<void> {
+  if (!email || ctx.scope.kind === "all") return;
+  const domain = email.slice(email.lastIndexOf("@") + 1).toLowerCase();
+  // Nacheinander: `db` kann eine Transaktion sein, und eine Transaktion führt immer nur eine Abfrage zugleich aus.
+  const foreignContact = await db.contact.findFirst({ where: { organizationId: { not: organizationId }, email: { equals: email, mode: "insensitive" } }, select: { id: true } });
+  const foreignDomain = foreignContact ? null : await db.organization.findFirst({ where: { id: { not: organizationId }, domains: { has: domain } }, select: { id: true } });
+  if (foreignContact || foreignDomain) {
+    throw new ForbiddenError("Diese E-Mail-Adresse ist bereits einem anderen Kunden zugeordnet und kann mit eingeschränktem Kundenzugriff nicht hinterlegt werden. Bitte wenden Sie sich an einen Administrator.");
+  }
+}
+
 export async function createContact(ctx: Ctx, organizationId: string, input: ContactData) {
   assertCan(ctx, "customer.write");
   assertOrgAccess(ctx, organizationId, "Kunde");
   return inTransaction(prisma, async (tx) => {
     if (!(await tx.organization.findUnique({ where: { id: organizationId }, select: { id: true } }))) throw new NotFoundError("Kunde");
+    await assertContactEmailRights(tx, ctx, organizationId, input.email);
     if (input.isPrimary) await tx.contact.updateMany({ where: { organizationId, isPrimary: true }, data: { isPrimary: false } });
     const contact = await tx.contact.create({ data: { ...input, organizationId } });
     await audit(tx, ctx, { action: "contact.create", entityType: "contact", entityId: contact.id, organizationId, metadata: { name: [contact.firstName, contact.lastName].filter(Boolean).join(" ") } });
@@ -179,6 +198,7 @@ export async function updateContact(ctx: Ctx, contactId: string, patch: ContactP
     const before = await tx.contact.findUnique({ where: { id: contactId } });
     if (!before) throw new NotFoundError("Ansprechpartner");
     assertOrgAccess(ctx, before.organizationId, "Ansprechpartner");
+    if (patch.email !== undefined && patch.email?.toLowerCase() !== before.email?.toLowerCase()) await assertContactEmailRights(tx, ctx, before.organizationId, patch.email);
     if (patch.isPrimary) await tx.contact.updateMany({ where: { organizationId: before.organizationId, isPrimary: true, id: { not: contactId } }, data: { isPrimary: false } });
     await tx.contact.update({ where: { id: contactId }, data: patch });
     await audit(tx, ctx, { action: "contact.update", entityType: "contact", entityId: contactId, organizationId: before.organizationId, changes: diffFields(before, patch, CONTACT_FIELDS) });

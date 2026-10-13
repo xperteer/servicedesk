@@ -4,7 +4,7 @@ import type { Db } from "@/lib/db";
 /**
  * Fachliche Ereignisse. Sie werden transaktional in die Outbox geschrieben und vom Worker
  * an Handler verteilt. Spätere Phasen hängen hier an (z. B. KI-Intake bei `ticket.created`,
- * E-Mail-Versand bei `comment.created` mit Sichtbarkeit PUBLIC).
+ * E-Mail-Versand bei `comment.created` mit Sichtbarkeit PUBLIC – seit Phase 2 umgesetzt).
  */
 export type DomainEvent =
   | { type: "ticket.created"; ticketId: string; organizationId: string }
@@ -13,7 +13,9 @@ export type DomainEvent =
   | { type: "ticket.status_changed"; ticketId: string; organizationId: string; from: string; to: string }
   | { type: "ticket.merged"; ticketId: string; organizationId: string; intoTicketId: string }
   | { type: "comment.created"; ticketId: string; organizationId: string; commentId: string; visibility: "PUBLIC" | "INTERNAL"; authorType: "AGENT" | "CONTACT" | "SYSTEM" }
-  | { type: "time_entry.created"; ticketId: string; organizationId: string; timeEntryId: string };
+  | { type: "time_entry.created"; ticketId: string; organizationId: string; timeEntryId: string }
+  /** Eine fehlgeschlagene E-Mail wurde erneut in den Versand gestellt. */
+  | { type: "mail.queued"; ticketId: string; organizationId: string; mailMessageId: string };
 
 export type DomainEventType = DomainEvent["type"];
 

@@ -6,7 +6,7 @@
 - Ein Reverse Proxy mit TLS vor der Anwendung (z. B. Caddy, Traefik, nginx) – die Anwendung selbst spricht HTTP und lauscht standardmäßig nur auf `127.0.0.1:3000`
 - Eine App-Registrierung in Microsoft Entra ID (siehe README, Abschnitt „Anmeldung über Microsoft Entra ID“)
 
-Dieses Dokument beschreibt den Betrieb mit Docker Compose. Es gibt zwei weitere Wege mit eigenen Anleitungen: ohne Docker auf einem Ubuntu-Host ([HOST.md](HOST.md) – mit Installationsskript, TLS, Sicherung und Wiederherstellung) und in Azure ([AZURE-VM.md](AZURE-VM.md) für einen kleinen Host, [AZURE.md](AZURE.md) für Container Apps).
+Dieses Dokument beschreibt den Betrieb mit Docker Compose. Es gibt zwei weitere Wege mit eigenen Anleitungen: ohne Docker auf einem Ubuntu-Host ([HOST.md](HOST.md) – mit Installationsskript, TLS, Sicherung und Wiederherstellung) und in Azure ([AZURE-VM.md](AZURE-VM.md) für einen kleinen Host, [AZURE.md](AZURE.md) für Container Apps). Die Anbindung eines Support-Postfachs in Microsoft 365 beschreibt für alle Betriebsarten [MAIL.md](MAIL.md).
 
 ## 2. Erstinstallation
 
@@ -29,13 +29,16 @@ In `.env` setzen:
 | `APP_BIND`, `APP_PORT` | Adresse und Port auf dem Host (Standard `127.0.0.1` und `3000`). Nur ändern, wenn der Reverse Proxy auf einem anderen Rechner läuft – die Anwendung darf nie ohne TLS-Proxy erreichbar sein |
 | `MAX_UPLOAD_MB` | Maximale Dateigröße (Standard 25) – das Limit des Reverse Proxys muss mindestens so groß sein |
 | `AUTO_CLOSE_SOLVED_AFTER_DAYS` | Gelöste Tickets nach N Tagen schließen (0 = aus) |
+| `MAIL_MAILBOX` | Adresse des Support-Postfachs in Exchange Online. Leer (Standard): E-Mail-Anbindung ausgeschaltet. Einrichtung, Berechtigung für das Postfach und erster Test: [MAIL.md](MAIL.md) |
+| `MAIL_TICKET_TAG`, `MAIL_SYNC_INTERVAL_SECONDS`, `MAIL_MAX_ATTACHMENTS_MB` | Kürzel der Ticketkennung im Betreff (Standard `SD`), Abstand des Abrufs in Sekunden (Standard 60, mindestens 30), Obergrenze für die Anhänge einer ausgehenden E-Mail in MB (Standard 20) |
+| `MAIL_GRAPH_TENANT_ID`, `MAIL_GRAPH_CLIENT_ID`, `MAIL_GRAPH_CLIENT_SECRET` | Nur bei eigener App-Registrierung für das Postfach; leer gelten die `ENTRA_…`-Werte |
 
 ```bash
 docker compose up -d --build
 docker compose logs -f app worker
 ```
 
-Der Dienst `migrate` wendet vor jedem Start die Datenbankmigrationen an und stellt die Basis-Stammdaten sicher (SLA-Richtlinien, Kategorien, Leistungsarten, Standardansichten). `docker-compose.yml` setzt `APP_ENV=production` und schaltet die Entwicklungs-Anmeldung fest ab. Bei einer unzulässigen Konfiguration (fehlende Entra-ID-Angaben, Entwicklungs-Anmeldung in Produktion, `APP_URL` ohne `https://` – außer `localhost`) beendet sich der Dienst `app` sofort und nennt den Grund im Log – er nimmt dann keine Anfragen an.
+Der Dienst `migrate` wendet vor jedem Start die Datenbankmigrationen an und stellt die Basis-Stammdaten sicher (SLA-Richtlinien, Kategorien, Leistungsarten, Standardansichten). `docker-compose.yml` setzt `APP_ENV=production` und schaltet die Entwicklungs-Anmeldung fest ab. Bei einer unzulässigen Konfiguration (fehlende Entra-ID-Angaben, Entwicklungs-Anmeldung in Produktion, `APP_URL` ohne `https://` – außer `localhost` –, ungültige `MAIL_…`-Angaben) beendet sich der Dienst `app` sofort und nennt den Grund im Log – er nimmt dann keine Anfragen an.
 
 Danach: mit einem Konto aus `INITIAL_ADMIN_EMAILS` anmelden, unter *Verwaltung* Benutzer, Leistungsarten und SLA-Richtlinien prüfen, unter *Kunden* die ersten Kunden mit Verträgen anlegen.
 
@@ -44,16 +47,35 @@ Danach: mit einem Konto aus `INITIAL_ADMIN_EMAILS` anmelden, unter *Verwaltung* 
 | Dienst | Aufgabe | Zustand |
 |---|---|---|
 | `app` | Web-Oberfläche und API | `GET /api/health` liefert 200, wenn die Datenbank erreichbar ist |
-| `worker` | Wiedervorlagen, Fälligkeiten, SLA-Überwachung, Auto-Schließen, Aufräumen | Log-Einträge „Job ausgeführt“ |
+| `worker` | Wiedervorlagen, Fälligkeiten, SLA-Überwachung, Auto-Schließen, Aufräumen; mit eingerichtetem Postfach Abruf und Versand von E-Mails | Log-Einträge „Job ausgeführt“ |
 | `db` | PostgreSQL 16 (Image mit pgvector; die Erweiterung wird erst ab Phase 3 aktiviert) | Volume `db-data` |
 | `redis` | Job-Planung des Workers | Volume `redis-data` (unkritisch, kann neu aufgebaut werden) |
 | `migrate` | Einmaliger Lauf je Start | muss mit Exit-Code 0 enden |
 
-Fällt der Worker aus, arbeitet die Anwendung weiter; Benachrichtigungen, Wiedervorlagen und Auto-Schließen holen nach dem Neustart auf. Verliert Redis seine Daten, legt der Worker die Zeitpläne der Hintergrundjobs innerhalb einer Minute selbst neu an. Erreicht der Worker beim Start Redis nicht (falsche Adresse, abgelehntes Kennwort), beendet er sich nach 30 Sekunden mit einer klaren Meldung, statt scheinbar gesund weiterzulaufen.
+Fällt der Worker aus, arbeitet die Anwendung weiter; Benachrichtigungen, Wiedervorlagen und Auto-Schließen holen nach dem Neustart auf. Dasselbe gilt für E-Mails: Eingegangene bleiben im Postfach und werden nach dem Neustart übernommen, zum Versand vorgemerkte warten in der Datenbank. Verliert Redis seine Daten, legt der Worker die Zeitpläne der Hintergrundjobs innerhalb einer Minute selbst neu an. Erreicht der Worker beim Start Redis nicht (falsche Adresse, abgelehntes Kennwort), beendet er sich nach 30 Sekunden mit einer klaren Meldung, statt scheinbar gesund weiterzulaufen.
+
+### E-Mail-Anbindung im Betrieb
+
+Mit gesetztem `MAIL_MAILBOX` führt der Worker zwei weitere Jobs aus (Einzelheiten in [MAIL.md](MAIL.md)):
+
+| Job | Intervall | Wirkung | Im Log |
+|---|---|---|---|
+| `mail.sync` | `MAIL_SYNC_INTERVAL_SECONDS` (Standard 60 s) | Posteingang des Postfachs abgleichen: neue E-Mails zu Tickets oder Kundennachrichten machen, automatische Nachrichten aussortieren, fehlgeschlagene Übernahmen wiederholen | „Job ausgeführt“ mit Zählern (`tickets`, `replies`, `unassigned`, `ignored`, `bounces`, `failed`); bei Störungen „Synchronisation des Postfachs fehlgeschlagen“ mit dem Grund |
+| `mail.send` | 60 s, zusätzlich sofort nach dem Speichern einer Antwort | Vorgemerkte E-Mails senden, Fehlversuche nach Wartezeit wiederholen | „Job ausgeführt“ mit Zählern (`sent`, `failed`, `retrying`); „E-Mail-Versand fehlgeschlagen“ mit dem Grund |
+
+Ohne `MAIL_MAILBOX` tun beide Jobs nichts und rufen Microsoft Graph nicht auf. Beim Start meldet der Worker „E-Mail-Anbindung aktiv“ mit Postfach und Stichtag – oder „E-Mail-Anbindung ausgeschaltet“. Läufe ohne Arbeit erscheinen nur mit `LOG_LEVEL=debug`.
+
+Was regelmäßig zu prüfen ist:
+
+- **Zustand des Postfachs** im Administrationsbereich: letzter vollständiger Abruf und letzter Fehler. `GET /api/health` bleibt auch bei gestörter E-Mail-Anbindung auf 200 – eine Überwachung der Health-Abfrage allein bemerkt einen Ausfall des Abrufs nicht.
+- **Nicht zugeordnete E-Mails** (täglich): Dort warten Anfragen von Absendern, die keinem Kunden zugeordnet werden konnten.
+- **Fehlgeschlagene E-Mails:** Die Verfasser werden benachrichtigt; nach dem Beheben der Ursache lassen sie sich erneut senden.
+- **Ablauf des Clientschlüssels:** Die E-Mail-Anbindung verwendet ohne eigene App-Registrierung den Clientschlüssel der Anmeldung. Läuft er ab, scheitern Anmeldung, Abruf und Versand gleichzeitig (im Log: „Anmeldung der App-Registrierung bei Microsoft ist fehlgeschlagen (invalid_client)“). Den Ablauf deshalb im Kalender vormerken und den Schlüssel vorher erneuern; bei eigener App-Registrierung für das Postfach gilt das für deren Schlüssel (`MAIL_GRAPH_CLIENT_SECRET`) ebenso.
+- **Ausgehende Verbindungen:** Host bzw. Container müssen `login.microsoftonline.com` und `graph.microsoft.com` über HTTPS erreichen (weitere Angaben in [MAIL.md](MAIL.md), Abschnitt 2).
 
 ## 4. Datensicherung
 
-Zu sichern sind **die Datenbank** und **das Volume mit den Anhängen**. Redis enthält keine fachlichen Daten.
+Zu sichern sind **die Datenbank** und **das Volume mit den Anhängen**. Redis enthält keine fachlichen Daten. Übernommene E-Mails und ihre Anhänge liegen in Datenbank und Volume und sind damit in der Sicherung enthalten; das Postfach selbst sichert die Anwendung nicht. Was nach einer Wiederherstellung mit zwischenzeitlich eingegangenen und gesendeten E-Mails geschieht, steht in [MAIL.md](MAIL.md), Abschnitt 10.
 
 ```bash
 # Datenbank
@@ -100,6 +122,9 @@ Strukturierte JSON-Logs auf der Standardausgabe (`docker compose logs`). Jede AP
 | Login endet mit „Die Anmeldung bei Microsoft ist fehlgeschlagen“ | Umleitungs-URI in Entra ID stimmt nicht mit `APP_URL/api/auth/callback` überein, oder Clientschlüssel abgelaufen |
 | Uploads schlagen fehl (413) | Limit des Reverse Proxys kleiner als `MAX_UPLOAD_MB` |
 | Keine Benachrichtigungen, Wiedervorlagen bleiben liegen | Worker läuft nicht: `docker compose ps`, `docker compose logs worker` |
+| Anwendung startet nicht, Log nennt `MAIL_…` | `MAIL_MAILBOX` ist keine gültige Adresse, `MAIL_TICKET_TAG` oder `MAIL_SYNC_INTERVAL_SECONDS` liegen außerhalb der Grenzen, oder zum Postfach fehlen Zugangsdaten. Korrigieren oder `MAIL_MAILBOX` leeren |
+| E-Mails werden nicht abgerufen oder nicht gesendet | `docker compose logs worker` zeigt den Grund (Anmeldung, Berechtigung für das Postfach, Erreichbarkeit von Microsoft Graph). Ursachen und Abhilfe: [MAIL.md](MAIL.md), Abschnitt 9 |
+| Beim Antworten erscheint „Die E-Mail-Anbindung ist nicht eingerichtet“ | `MAIL_MAILBOX` ist leer; nach dem Eintragen `docker compose up -d` |
 | Schreibende Aktionen enden mit „Anfrage von fremdem Ursprung abgelehnt“ | `APP_URL` stimmt nicht mit der Adresse im Browser überein, oder der Proxy reicht den `Host`-Header nicht durch |
 
 ## 7. Reverse Proxy
@@ -117,11 +142,12 @@ Empfohlen: Zugriff zusätzlich auf das Firmennetz bzw. VPN beschränken – die 
 
 ## 8. Datenschutz
 
-- **Datenhaltung**: Sämtliche Daten liegen in der eigenen PostgreSQL-Datenbank und im Anhang-Volume. Phase 1 überträgt keine Daten an Dritte; die einzige externe Verbindung ist die Anmeldung bei Microsoft Entra ID. Für DSGVO-konforme Datenhaltung den Host in der EU betreiben und Datenträger verschlüsseln.
+- **Datenhaltung**: Sämtliche Daten liegen in der eigenen PostgreSQL-Datenbank und im Anhang-Volume. Externe Verbindungen gibt es nur zu Microsoft: die Anmeldung bei Microsoft Entra ID und – wenn ein Support-Postfach eingerichtet ist – Abruf und Versand von E-Mails über Microsoft Graph. An andere Dritte überträgt die Anwendung keine Daten. Für DSGVO-konforme Datenhaltung den Host in der EU betreiben und Datenträger verschlüsseln.
+- **E-Mails**: Inhalte eingehender E-Mails gelten als nicht vertrauenswürdig; entfernte Inhalte (auch Zählpixel) werden nie nachgeladen. Gespeichert wird der bereinigte Text jeder verarbeiteten E-Mail – auch aussortierter und nicht zugeordneter – samt Absender, Empfängern und Anhängen übernommener E-Mails; das Original bleibt im Postfach. Einzelheiten: [MAIL.md](MAIL.md), Abschnitt 8.
 - **Zugriff**: Rollen und Kundentrennung siehe [ARCHITECTURE.md](ARCHITECTURE.md), Abschnitt 4. Benutzer lassen sich auf einzelne Kunden beschränken.
 - **Nachvollziehbarkeit**: Audit-Log unter *Verwaltung → Audit-Log* – einschließlich abgelehnter Anmeldungen und jedes Abrufs eines Abrechnungsexports.
-- **Aufbewahrung**: Der Worker entfernt verwaiste Uploads nach 24 Stunden, verarbeitete Outbox-Einträge nach 30 Tagen, gelesene Benachrichtigungen nach 90 Tagen und abgelaufene Sitzungen. Frei konfigurierbare Aufbewahrungs- und Löschfristen für Tickets, Anhänge und Audit-Log gibt es in Phase 1 noch nicht; vor dem Produktivbetrieb mit personenbezogenen Kundendaten ist ein Löschkonzept festzulegen.
-- **KI-Verarbeitung**: In Phase 1 findet keine statt. Ab Phase 3 laufen alle Modellaufrufe über ein zentrales AI-Gateway mit Datenschutzregeln je Kunde.
+- **Aufbewahrung**: Der Worker entfernt verwaiste Uploads nach 24 Stunden, verarbeitete Outbox-Einträge nach 30 Tagen, gelesene Benachrichtigungen nach 90 Tagen und abgelaufene Sitzungen. Frei konfigurierbare Aufbewahrungs- und Löschfristen für Tickets, E-Mails, Anhänge und Audit-Log gibt es noch nicht; vor dem Produktivbetrieb mit personenbezogenen Kundendaten ist ein Löschkonzept festzulegen. E-Mails werden wie die übrigen Daten ihres Tickets aufbewahrt.
+- **KI-Verarbeitung**: Es findet keine statt. Ab Phase 3 laufen alle Modellaufrufe über ein zentrales AI-Gateway mit Datenschutzregeln je Kunde.
 
 ## 9. Abhängigkeiten
 

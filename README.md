@@ -1,26 +1,29 @@
 # xperteer AI ServiceDesk
 
-Service-Management-Plattform für die xperteer GmbH. Dieses Repository enthält **Phase 1: den vollständig nutzbaren Helpdesk-Kern** – Tickets, Kunden, Supportverträge, SLA, Zeiterfassung und Abrechnungsexport in einem Agent Workspace nach dem Vorbild von Zendesk. Die Architektur ist so angelegt, dass die KI-Funktionen der Phasen 2–5 andocken, ohne die Anwendung neu zu bauen (siehe [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
+Service-Management-Plattform für die xperteer GmbH. Dieses Repository enthält **Phase 1: den vollständig nutzbaren Helpdesk-Kern** – Tickets, Kunden, Supportverträge, SLA, Zeiterfassung und Abrechnungsexport in einem Agent Workspace nach dem Vorbild von Zendesk – und **Phase 2: die E-Mail-Anbindung über Microsoft Graph**, mit der ein gemeinsames Support-Postfach in Microsoft 365 Tickets erzeugt und öffentliche Antworten per E-Mail versendet werden. Die Architektur ist so angelegt, dass die KI-Funktionen der Phasen 3–5 andocken, ohne die Anwendung neu zu bauen (siehe [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
 
-## Funktionsumfang Phase 1
+## Funktionsumfang (Phasen 1 und 2)
 
 | Bereich | Enthalten |
 |---|---|
 | Tickets | Nummer, Betreff, Verlauf, Status, Priorität, Kategorie, Tags, Bearbeiter, Ansprechpartner, Vertrag, Fälligkeit, SLA, Abrechnungsstatus |
 | Arbeitsabläufe | Zuweisen, Zusammenführen, Verknüpfen, Folgetickets, Wiedervorlagen, gespeicherte Ansichten, Filter, Massenaktionen |
 | Kommunikation | Öffentliche Antworten, interne Notizen und erfasste Kundennachrichten – strikt getrennt; Anhänge; „Senden als …“ |
+| E-Mail (Phase 2) | Support-Postfach in Exchange Online über Microsoft Graph: eingehende E-Mails werden zu Tickets oder Kundennachrichten (Zuordnung über Ansprechpartner und Kundendomains, Antworten über Nachrichtenbezug und Ticketkennung im Betreff), unbekannte Absender landen in einer Liste zur Zuordnung, automatische Nachrichten werden aussortiert; öffentliche Antworten gehen auf Wunsch per E-Mail hinaus – mit CC-Empfängern, Signatur, Antwortvorlagen und Anhängen. Interne Notizen können technisch nicht versendet werden |
 | Kunden | Kunden, Ansprechpartner, Systemlandschaft, Supportverträge mit Sätzen, Kontingenten und Rundungsregeln |
 | SLA | Richtlinien mit Geschäftszeiten, Reaktions- und Lösungsfristen je Priorität, Pause bei „Wartet auf Kunde“ und „Zurückgestellt“ |
 | Zeiterfassung | Start/Stopp-Timer, manuelle Buchungen, Leistungsarten, individuelle Sätze, Kontingentverbrauch, Freigabe, CSV-Export mit Prüfsumme |
 | Workspace | Schmale Navigation, Ticket-Tabs, dreispaltige Ticketansicht, Editor, globale Suche (Strg+K), Tastaturkürzel, Kontextmenüs, Hell/Dunkel, responsiv |
 | Sicherheit | Entra-ID-Anmeldung, Rollen, Kundentrennung, Audit-Log, CSP, sichere Dateiverarbeitung |
-| Hintergrund | Worker für Wiedervorlagen, Fälligkeiten, SLA-Überwachung, automatisches Schließen, Aufräumen |
+| Hintergrund | Worker für E-Mail-Abruf und -Versand, Wiedervorlagen, Fälligkeiten, SLA-Überwachung, automatisches Schließen, Aufräumen |
 
-Noch **nicht** enthalten (spätere Phasen): E-Mail-Anbindung über Microsoft Graph (Phase 2), sämtliche KI-Funktionen (Phasen 3–4), Reporting und SAP-Business-One-Schnittstelle (Phase 5). Die Oberfläche enthält dafür bewusst keine Platzhalter-Schaltflächen. Eine öffentliche Antwort wird in Phase 1 im Ticket dokumentiert, aber nicht per E-Mail versendet – der Editor weist darauf hin.
+Noch **nicht** enthalten (spätere Phasen): sämtliche KI-Funktionen (Phasen 3–4), Reporting und SAP-Business-One-Schnittstelle (Phase 5). Die Oberfläche enthält dafür bewusst keine Platzhalter-Schaltflächen.
+
+Die E-Mail-Anbindung ist ausgeschaltet, solange kein Postfach eingestellt ist (`MAIL_MAILBOX`); die Anwendung verhält sich dann wie in Phase 1, und öffentliche Antworten werden nur im Ticket dokumentiert. Per E-Mail versendet wird ausschließlich, was ein Mitarbeiter als öffentliche Antwort schreibt und ausdrücklich zum Versand wählt – es gibt keine automatischen E-Mails an Kunden.
 
 ## Technik
 
-Next.js 16 (App Router) · React 19 · TypeScript (strict) · Tailwind CSS 4 · shadcn/ui-Muster auf Radix · PostgreSQL 16 (Image mit pgvector, aktiviert ab Phase 3) · Prisma 7 · Redis + BullMQ · Microsoft Entra ID (OpenID Connect) · Vitest · Playwright · Docker Compose
+Next.js 16 (App Router) · React 19 · TypeScript (strict) · Tailwind CSS 4 · shadcn/ui-Muster auf Radix · PostgreSQL 16 (Image mit pgvector, aktiviert ab Phase 3) · Prisma 7 · Redis + BullMQ · Microsoft Entra ID (OpenID Connect) · Microsoft Graph (E-Mail) · Vitest · Playwright · Docker Compose
 
 Modularer Monolith: `Oberfläche → REST-API (/api/v1) → Services je Modul → Prisma → PostgreSQL`. Hintergrundarbeit läuft über eine transaktionale Outbox und einen eigenen Worker-Prozess.
 
@@ -52,6 +55,15 @@ Ohne Demo-Daten genügt `npm run db:seed` (SLA-Richtlinien, Kategorien, Leistung
 
 Es wird ausschließlich der konfigurierte Mandant akzeptiert. Es gibt keine offene Registrierung. Die Entra-Anmeldung ist vollständig implementiert, konnte in der Entwicklungsumgebung ohne Mandanten-Zugangsdaten aber nicht gegen Microsoft getestet werden (siehe „Stand der Prüfung“).
 
+## E-Mail über Microsoft 365
+
+1. Ein freigegebenes Postfach in Exchange Online bereitstellen, z. B. `support@firma.de`.
+2. Der App-Registrierung in Exchange Online den Zugriff auf **genau dieses Postfach** erteilen (Rollen `Application Mail.ReadWrite` und `Application Mail.Send`, beschränkt über einen Bereich). In Entra ID wird dafür keine Graph-Berechtigung erteilt – sie gälte für alle Postfächer.
+3. `MAIL_MAILBOX` setzen (in den Azure-Skripten `SD_MAIL_MAILBOX`) und die Einstellungen anwenden.
+4. Im Administrationsbereich die Verbindung testen und mit einem Testkunden eine E-Mail hin- und zurückschicken.
+
+Übernommen werden nur E-Mails, die nach dem Einschalten eingehen; im Postfach wird nichts gelöscht oder verschoben. Die vollständige Anleitung mit den PowerShell-Befehlen, dem Verhalten im Einzelnen, Grenzen, Datenschutz und Fehlerbehebung steht in [docs/MAIL.md](docs/MAIL.md). Die Anbindung ist gegen eine Nachbildung von Microsoft Graph getestet, aber noch nicht gegen einen echten Mandanten (siehe „Stand der Prüfung“).
+
 ## Betrieb mit Docker Compose
 
 ```bash
@@ -82,8 +94,8 @@ Dasselbe Installationsskript, das die Azure-Variante auf ihrem Host ausführt, r
 ## Tests
 
 ```bash
-npm run test:unit            # reine Logik: SLA, Rundung, Berechtigungen, Schemata, Formate
-npm run test:integration     # Services, API-Routen, Worker gegen echte PostgreSQL- und Redis-Instanz
+npm run test:unit            # reine Logik: SLA, Rundung, Berechtigungen, Schemata, Formate, E-Mail-Erkennung und -Bereinigung
+npm run test:integration     # Services, API-Routen, Worker gegen echte PostgreSQL- und Redis-Instanz; E-Mail gegen eine Nachbildung von Microsoft Graph
 npm run build && npm run test:e2e    # Playwright gegen den Produktions-Build
 npm run check                # Typprüfung + Lint + Unit- und Integrationstests
 npm run test:infra           # Trockenlauf der Azure-Skripte gegen eine nachgebildete Azure CLI
@@ -104,15 +116,16 @@ src/
   lib/                       Querschnitt: Konfiguration, DB, API-Wrapper, Fehler, Formate
   modules/                   Fachlogik je Modul (Services, Schemata)
     auth/ audit/ events/ tickets/ organizations/ contracts/ catalog/
-    attachments/ time/ search/ notifications/ users/
+    attachments/ time/ search/ notifications/ users/ mail/
   worker/                    Hintergrundjobs (BullMQ)
   proxy.ts                   Content-Security-Policy und Login-Umleitung
 tests/
   integration/               Vitest gegen echte Datenbank
+  support/                   Nachbildung von Microsoft Graph für die Tests
   e2e/                       Playwright
 infra/host/                  Installation auf einem Host ohne Docker (Ubuntu 24.04): Skript, Dienste, Sicherung
 infra/azure/                 Bereitstellung in Azure (Azure CLI) mit Trockenlauf-Tests
-docs/                        Architektur, Betrieb (Docker, Host, Azure), API
+docs/                        Architektur, Betrieb (Docker, Host, Azure), E-Mail-Anbindung, API
 ```
 
 ## Tastaturkürzel
@@ -121,13 +134,14 @@ docs/                        Architektur, Betrieb (Docker, Host, Azure), API
 
 ## Stand der Prüfung
 
-Automatisiert geprüft – 49 Unit-, 98 Integrations- und 19 End-to-End-Tests gegen PostgreSQL 16, Redis 7 und Chromium: alle fachlichen Abläufe der Phase 1 einschließlich Kundentrennung, Trennung öffentlich/intern, Zeiterfassung, Export und Worker. Zusätzlich wurde der Code von zwei unabhängigen Prüfläufen (Sicherheit, Qualität) durchgesehen; die Befunde sind behoben und durch `tests/integration/hardening.test.ts` abgesichert.
+Automatisiert geprüft mit Unit-, Integrations- und End-to-End-Tests gegen PostgreSQL 16, Redis 7 und Chromium (`npm run check`, `npm run test:e2e`): alle fachlichen Abläufe der Phase 1 einschließlich Kundentrennung, Trennung öffentlich/intern, Zeiterfassung, Export und Worker – und für Phase 2 Abruf, Zuordnung, Versand, Wiederaufnahme nach Abbrüchen und die Sperre für interne Notizen gegen eine Nachbildung von Microsoft Graph. Zusätzlich wurde der Code der Phase 1 von zwei unabhängigen Prüfläufen (Sicherheit, Qualität) durchgesehen; die Befunde sind behoben und durch `tests/integration/hardening.test.ts` abgesichert.
 
 Nicht ausgeführt werden konnten in der Entwicklungsumgebung, in der dieses Repository entstand:
 
 - **`docker compose up` und der Image-Build** – Docker Hub war dort gesperrt, es ließen sich keine Basis-Images laden. Die Schritte des Dockerfiles sind auf Dateiebene nachgestellt (Installation nur aus den Paketdateien, Build ohne `.env`, Start von Web-App, Stammdaten und Worker allein aus den ins Image kopierten Dateien); der eigentliche Image-Build und die Compose-Dateien sind ungetestet.
 - **Bereitstellung in Azure** – Azure war dort nicht erreichbar. Beide Skripte sind gegen die Dokumentation der Azure CLI und in Trockenläufen geprüft, aber noch nie gegen ein Abonnement gelaufen. Bei der Host-Variante ist alles, was auf dem Host geschieht, auf einem echten Ubuntu 24.04 ausgeführt worden – Installation, Aktualisierung, Zurückrollen, Sicherung und Wiederherstellung (siehe [docs/AZURE-VM.md](docs/AZURE-VM.md) und [docs/HOST.md](docs/HOST.md)); ungeprüft sind dort unter anderem das Paketarchiv für Node.js und das öffentliche TLS-Zertifikat.
 - **Anmeldung gegen einen echten Entra-ID-Mandanten** – es lagen keine Zugangsdaten vor. Getestet sind Zuordnung und Berechtigung der Benutzer, Sitzungen und der Entwicklungsadapter.
+- **E-Mail gegen ein echtes Postfach** – Microsoft Graph und die Microsoft-Anmeldung waren dort nicht erreichbar. Die Anbindung ist gegen eine Nachbildung von Graph getestet; die Befehle zum Erteilen der Berechtigung in Exchange Online sind ausschließlich gegen die Dokumentation von Microsoft geprüft. Die Einstellungen in den Installations- und Bereitstellungsskripten sind auf einem echten Ubuntu 24.04 und in den Trockenläufen geprüft. Was beim ersten Einrichten zu beobachten ist, steht in [docs/MAIL.md](docs/MAIL.md).
 - **`prisma migrate deploy` über die Prisma-CLI** – der Download der Prisma-Engine war dort gesperrt. Die Migrationen wurden mit der offiziellen WebAssembly-Variante derselben Engine erzeugt, angewendet und auf Abweichungen zum Schema geprüft (keine).
 
 Diese Punkte sollten beim ersten Aufsetzen bewusst geprüft werden.

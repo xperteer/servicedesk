@@ -1,4 +1,4 @@
-// xperteer AI ServiceDesk – Datenmodell (Phase 1)
+// xperteer AI ServiceDesk – Datenmodell (Phase 1: Helpdesk-Kern, Phase 2: E-Mail über Microsoft Graph)
 //
 // Leitlinien:
 //  * Jede kundenbezogene Tabelle trägt `organizationId`. Zusammengesetzte Fremdschlüssel
@@ -7,6 +7,9 @@
 //  * Öffentliche Antworten und interne Notizen sind über `Comment.visibility` getrennt;
 //    ein Trigger (siehe Migration) verbietet nachträgliche Änderungen der Sichtbarkeit.
 //  * Geldbeträge in Cent (Int), Zeiten in Minuten (Int).
+//  * E-Mail (Phase 2): `MailMessage` hält ein- und ausgehende Nachrichten des Support-Postfachs.
+//    Ausgehende Nachrichten verweisen zwingend auf eine öffentliche Antwort desselben Tickets –
+//    ein Trigger (siehe Migration `…_mail`) verhindert den Versand interner Notizen.
 //  * Erweiterungen der Phasen 2–5 sind in docs/ARCHITECTURE.md beschrieben.
 
 generator client {
@@ -58,6 +61,7 @@ model User {
   notifications      Notification[]
   auditLogs          AuditLog[]
   ticketLinks        TicketLink[]
+  replyTemplates     ReplyTemplate[]
 }
 
 model Session {
@@ -109,13 +113,14 @@ model Organization {
   createdAt              DateTime @default(now())
   updatedAt              DateTime @updatedAt
 
-  contacts    Contact[]
-  contracts   SupportContract[]
-  tickets     Ticket[]
-  userAccess  UserOrganizationAccess[]
-  comments    Comment[]
-  attachments Attachment[]
-  timeEntries TimeEntry[]
+  contacts     Contact[]
+  contracts    SupportContract[]
+  tickets      Ticket[]
+  userAccess   UserOrganizationAccess[]
+  comments     Comment[]
+  attachments  Attachment[]
+  timeEntries  TimeEntry[]
+  mailMessages MailMessage[]
 
   @@index([name])
 }
@@ -365,6 +370,8 @@ model Ticket {
 
   billingStatus BillingStatus @default(NO_TIME)
   mergedIntoId  String?
+  /// Standard-CC-Empfänger für E-Mail-Antworten (aus eingehenden E-Mails übernommen, bearbeitbar).
+  ccEmails      String[]      @default([])
 
   lastCustomerMessageAt DateTime?
   lastAgentReplyAt      DateTime?
@@ -389,6 +396,7 @@ model Ticket {
   linksOut      TicketLink[]   @relation("LinkSource")
   linksIn       TicketLink[]   @relation("LinkTarget")
   notifications Notification[]
+  mailMessages  MailMessage[]
 
   @@unique([id, organizationId])
   @@index([status, updatedAt])
@@ -425,11 +433,13 @@ model Comment {
   createdAt       DateTime          @default(now())
   editedAt        DateTime?
 
-  ticket        Ticket       @relation(fields: [ticketId, organizationId], references: [id, organizationId], onDelete: Cascade)
-  organization  Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  authorUser    User?        @relation(fields: [authorUserId], references: [id], onDelete: SetNull)
-  authorContact Contact?     @relation(fields: [authorContactId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  ticket        Ticket        @relation(fields: [ticketId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  organization  Organization  @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  authorUser    User?         @relation(fields: [authorUserId], references: [id], onDelete: SetNull)
+  authorContact Contact?      @relation(fields: [authorContactId, organizationId], references: [id, organizationId], onDelete: Restrict)
   attachments   Attachment[]
+  /// Höchstens eine E-Mail je Nachricht (`MailMessage.commentId` ist eindeutig).
+  mailMessages  MailMessage[]
 
   @@unique([id, ticketId])
   @@index([ticketId, createdAt])
@@ -653,22 +663,33 @@ enum NotificationType {
   DUE_DATE_REACHED
   SLA_AT_RISK
   SLA_BREACHED
+  /// Neues Ticket aus einer eingegangenen E-Mail.
+  TICKET_CREATED_BY_EMAIL
+  /// Kunde hat per E-Mail auf ein bestehendes Ticket geantwortet.
+  CUSTOMER_REPLY
+  /// Eingegangene E-Mail konnte keinem Kunden zugeordnet werden.
+  MAIL_UNASSIGNED
+  /// Ausgehende E-Mail konnte nicht gesendet oder nicht zugestellt werden.
+  MAIL_DELIVERY_FAILED
 }
 
 model Notification {
-  id        String           @id @default(cuid())
-  userId    String
-  type      NotificationType
-  title     String
-  body      String?
-  ticketId  String?
+  id            String           @id @default(cuid())
+  userId        String
+  type          NotificationType
+  title         String
+  body          String?
+  ticketId      String?
+  /// Nur bei MAIL_UNASSIGNED: die nicht zugeordnete E-Mail (Ziel des Links in der Oberfläche).
+  mailMessageId String?
   /// Verhindert doppelte Benachrichtigungen für dasselbe Ereignis.
-  dedupeKey String?          @unique
-  readAt    DateTime?
-  createdAt DateTime         @default(now())
+  dedupeKey     String?          @unique
+  readAt        DateTime?
+  createdAt     DateTime         @default(now())
 
-  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  ticket Ticket? @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ticket      Ticket?      @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  mailMessage MailMessage? @relation(fields: [mailMessageId], references: [id], onDelete: Cascade)
 
   @@index([userId, readAt, createdAt])
 }
@@ -697,4 +718,135 @@ model SearchDocument {
   @@index([tsv], type: Gin)
   @@index([organizationId])
   @@index([ticketId])
+}
+
+// ───────────────────────────── E-Mail (Phase 2) ─────────────────────────────
+
+/// Angebundenes Support-Postfach (Shared Mailbox in Exchange Online). Die Zeile für `MAIL_MAILBOX`
+/// legt der Worker beim Start bzw. bei der ersten Synchronisation an.
+model Mailbox {
+  id              String    @id @default(cuid())
+  /// Adresse in Kleinbuchstaben.
+  address         String    @unique
+  displayName     String?
+  isActive        Boolean   @default(true)
+  /// Nachrichten, die vor diesem Zeitpunkt eingegangen sind, werden nie importiert
+  /// (verhindert den Import des historischen Posteingangs).
+  syncFromAt      DateTime
+  /// Bereinigtes HTML; Platzhalter {{agent.name}} und {{agent.email}}.
+  signatureHtml   String?
+  /// Letzte erfolgreiche Synchronisation.
+  lastSyncAt      DateTime?
+  lastSyncError   String?
+  lastSyncErrorAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  syncStates MailSyncState[]
+  messages   MailMessage[]
+}
+
+/// Fortschritt der Delta-Synchronisation je Ordner (z. B. `inbox`).
+model MailSyncState {
+  mailboxId String
+  folder    String
+  /// Zuletzt gelieferte Fortsetzungs-URL der Delta-Abfrage (@odata.nextLink bzw. @odata.deltaLink).
+  deltaLink String
+  updatedAt DateTime @updatedAt
+
+  mailbox Mailbox @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+
+  @@id([mailboxId, folder])
+}
+
+enum MailDirection {
+  INBOUND
+  OUTBOUND
+}
+
+enum MailStatus {
+  /// Eingang: einem Ticket bzw. einer Nachricht zugeordnet.
+  PROCESSED
+  /// Eingang: Absender keinem Kunden zuordenbar – wartet auf manuelle Zuordnung.
+  UNASSIGNED
+  /// Eingang: automatische Antwort, Unzustellbarkeitsbericht, eigene Nachricht oder als irrelevant markiert.
+  IGNORED
+  /// Eingang: Verarbeitung fehlgeschlagen · Ausgang: Versand oder Zustellung fehlgeschlagen.
+  FAILED
+  /// Ausgang: wartet auf den Versand.
+  QUEUED
+  /// Ausgang: Entwurf im Postfach angelegt, Versand läuft.
+  SENDING
+  /// Ausgang: an Exchange Online übergeben.
+  SENT
+}
+
+/// Ein- oder ausgehende E-Mail des Support-Postfachs.
+model MailMessage {
+  id                String        @id @default(cuid())
+  mailboxId         String
+  direction         MailDirection
+  status            MailStatus
+  statusReason      String?
+  /// Unveränderliche Graph-ID der Nachricht (Prefer: IdType="ImmutableId").
+  graphId           String?
+  /// RFC-5322-Message-ID – Schlüssel für Idempotenz und Thread-Zuordnung.
+  internetMessageId String?
+  conversationId    String?
+  inReplyTo         String?
+  references        String[]      @default([])
+  fromAddress       String
+  fromName          String?
+  /// JSON-Arrays aus { address, name? }.
+  toRecipients      Json          @default("[]")
+  ccRecipients      Json          @default("[]")
+  replyToAddress    String?
+  subject           String
+  /// Bereinigtes HTML: bei Eingang die vollständige Nachricht, bei Ausgang genau der versendete Inhalt.
+  bodyHtml          String
+  bodyText          String
+  /// Für Klassifikation und Anzeige relevante Kopfzeilen (Auswahl).
+  headers           Json?
+  receivedAt        DateTime?
+  sentAt            DateTime?
+  hasAttachments    Boolean       @default(false)
+  organizationId    String?
+  ticketId          String?
+  commentId         String?       @unique
+  attempts          Int           @default(0)
+  lastError         String?
+  nextAttemptAt     DateTime?
+  /// Ausgang: Zeitpunkt, zu dem der Versand des Entwurfs bei Graph angefordert wurde.
+  sendRequestedAt   DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  mailbox       Mailbox        @relation(fields: [mailboxId], references: [id], onDelete: Restrict)
+  organization  Organization?  @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  ticket        Ticket?        @relation(fields: [ticketId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  comment       Comment?       @relation(fields: [commentId, ticketId], references: [id, ticketId], onDelete: Restrict)
+  notifications Notification[]
+
+  @@unique([mailboxId, graphId])
+  @@unique([mailboxId, internetMessageId])
+  @@index([direction, status, nextAttemptAt])
+  @@index([ticketId])
+  @@index([conversationId])
+  @@index([internetMessageId])
+  @@index([receivedAt])
+}
+
+/// Antwortvorlage (Textbaustein) für öffentliche Antworten.
+model ReplyTemplate {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  /// Bereinigtes HTML.
+  bodyHtml    String
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  createdBy User? @relation(fields: [createdById], references: [id], onDelete: SetNull)
 }

@@ -17,6 +17,8 @@ export const PERMISSIONS = [
   "catalog.manage",
   "user.manage",
   "audit.read",
+  /** Postfach-Einstellungen (Signatur, Anzeigename) und Verbindungstest. */
+  "mail.manage",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -66,4 +68,12 @@ export function orgScopeWhere(ctx: Ctx): { organizationId?: { in: string[] } } {
 /** Prisma-Filter für die Tabelle `Organization` selbst. */
 export function orgIdWhere(ctx: Ctx): { id?: { in: string[] } } {
   return ctx.scope.kind === "all" ? {} : { id: { in: ctx.scope.organizationIds } };
+}
+
+/**
+ * Nicht zugeordnete E-Mails gehören (noch) zu keinem Kunden. Bearbeiten darf sie deshalb nur, wer alle Kunden
+ * sehen darf: Administratoren und Agenten ohne Kundenbeschränkung.
+ */
+export function canTriageMail(ctx: Ctx): boolean {
+  return ctx.scope.kind === "all" && can(ctx, "ticket.write");
 }

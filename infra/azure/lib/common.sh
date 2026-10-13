@@ -171,6 +171,79 @@ init_common_settings() {
     *) die "SD_ENTRA_AUTO_PROVISION muss „true“ oder „false“ sein." ;;
   esac
   [[ "$ROTATE_SECRETS" == "0" || "$ROTATE_SECRETS" == "1" ]] || die "SD_ROTATE_SECRETS muss 0 oder 1 sein."
+  init_mail_settings
+}
+
+# Prüft eine optionale Zahl: check_setting <name> <min> <max>
+check_setting() {
+  local value="${!1:-}"
+  [[ -z "$value" ]] && return 0
+  if ! [[ "$value" =~ ^[0-9]{1,6}$ ]] || ((10#$value < $2 || 10#$value > $3)); then
+    die "$1 muss eine ganze Zahl von $2 bis $3 sein."
+  fi
+}
+
+# E-Mail-Anbindung über Microsoft Graph (docs/MAIL.md): Einstellungen lesen und prüfen – mit denselben Grenzen wie
+# die Anwendung (src/lib/env.ts) und infra/host/install.sh. Ohne SD_MAIL_MAILBOX ist die Anbindung ausgeschaltet;
+# dann gelangt keine der übrigen Angaben in die Bereitstellung.
+init_mail_settings() {
+  MAIL_MAILBOX="$(printf '%s' "${SD_MAIL_MAILBOX:-}" | tr '[:upper:]' '[:lower:]')"
+  MAIL_TICKET_TAG="${SD_MAIL_TICKET_TAG:-}"
+  MAIL_SYNC_INTERVAL_SECONDS="${SD_MAIL_SYNC_INTERVAL_SECONDS:-}"
+  MAIL_MAX_ATTACHMENTS_MB="${SD_MAIL_MAX_ATTACHMENTS_MB:-}"
+  MAIL_GRAPH_TENANT_ID="${SD_MAIL_GRAPH_TENANT_ID:-}"
+  MAIL_GRAPH_CLIENT_ID="${SD_MAIL_GRAPH_CLIENT_ID:-}"
+  MAIL_GRAPH_CLIENT_SECRET="${SD_MAIL_GRAPH_CLIENT_SECRET:-}"
+
+  local guid='[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}'
+  if [[ -n "$MAIL_MAILBOX" ]] && ! [[ "$MAIL_MAILBOX" =~ ^[a-z0-9_+-]+(\.[a-z0-9_+-]+)*@([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]]; then
+    die "SD_MAIL_MAILBOX ist keine gültige E-Mail-Adresse (erwartet: die Adresse des Support-Postfachs, z. B. support@firma.de)."
+  fi
+  [[ -z "$MAIL_TICKET_TAG" || "$MAIL_TICKET_TAG" =~ ^[A-Z0-9]{2,8}$ ]] || die "SD_MAIL_TICKET_TAG muss aus 2 bis 8 Großbuchstaben oder Ziffern bestehen (A–Z, 0–9)."
+  check_setting SD_MAIL_SYNC_INTERVAL_SECONDS 30 3600
+  check_setting SD_MAIL_MAX_ATTACHMENTS_MB 1 100
+  [[ -z "$MAIL_GRAPH_CLIENT_ID" || "$MAIL_GRAPH_CLIENT_ID" =~ ^${guid}$ ]] || die "SD_MAIL_GRAPH_CLIENT_ID muss die Anwendungs-ID (Client-ID) der App-Registrierung sein – eine GUID wie 00000000-0000-0000-0000-000000000000."
+  [[ -z "$MAIL_GRAPH_TENANT_ID" || "$MAIL_GRAPH_TENANT_ID" =~ ^${guid}$ || "$MAIL_GRAPH_TENANT_ID" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] ||
+    die "SD_MAIL_GRAPH_TENANT_ID muss die Verzeichnis-ID (GUID) oder der Domainname des Mandanten sein."
+  # Ein Schlüssel ohne zugehörige Anwendungs-ID würde stillschweigend mit der App-Registrierung der Anmeldung kombiniert.
+  [[ -z "$MAIL_GRAPH_CLIENT_SECRET" || -n "$MAIL_GRAPH_CLIENT_ID" ]] ||
+    die "SD_MAIL_GRAPH_CLIENT_SECRET ist nur zusammen mit SD_MAIL_GRAPH_CLIENT_ID zulässig. Ohne beide Angaben verwendet die E-Mail-Anbindung die App-Registrierung der Anmeldung."
+
+  MAIL_SETTINGS_UNUSED=0
+  if [[ -z "$MAIL_MAILBOX" ]]; then
+    # Gemeldet wird das in der Übersicht von „deploy“ (mail_summary) – nicht bei jedem Befehl.
+    [[ -z "$MAIL_TICKET_TAG$MAIL_SYNC_INTERVAL_SECONDS$MAIL_MAX_ATTACHMENTS_MB$MAIL_GRAPH_TENANT_ID$MAIL_GRAPH_CLIENT_ID$MAIL_GRAPH_CLIENT_SECRET" ]] || MAIL_SETTINGS_UNUSED=1
+    MAIL_TICKET_TAG="" MAIL_SYNC_INTERVAL_SECONDS="" MAIL_MAX_ATTACHMENTS_MB=""
+    MAIL_GRAPH_TENANT_ID="" MAIL_GRAPH_CLIENT_ID="" MAIL_GRAPH_CLIENT_SECRET=""
+    return 0
+  fi
+  MAIL_TICKET_TAG="${MAIL_TICKET_TAG:-SD}"
+  MAIL_SYNC_INTERVAL_SECONDS="$((10#${MAIL_SYNC_INTERVAL_SECONDS:-60}))"
+  MAIL_MAX_ATTACHMENTS_MB="$((10#${MAIL_MAX_ATTACHMENTS_MB:-20}))"
+}
+
+# Zeile für die Übersicht vor dem Bereitstellen.
+mail_summary() {
+  if [[ -n "$MAIL_MAILBOX" ]]; then
+    printf '%s' "$MAIL_MAILBOX"
+  elif [[ "$MAIL_SETTINGS_UNUSED" == "1" ]]; then
+    printf 'ausgeschaltet – SD_MAIL_MAILBOX ist nicht gesetzt, die übrigen SD_MAIL_-Angaben bleiben ohne Wirkung'
+  else
+    printf 'ausgeschaltet (SD_MAIL_MAILBOX nicht gesetzt)'
+  fi
+}
+
+# Abschluss von „deploy“: Was für die E-Mail-Anbindung noch von Hand zu tun ist. Die Skripte erteilen der
+# App-Registrierung bewusst keine Berechtigung für Microsoft Graph – der Zugriff wird in Exchange Online auf
+# genau ein Postfach beschränkt vergeben (docs/MAIL.md).
+report_mail_setup() {
+  [[ -n "$MAIL_MAILBOX" ]] || return 0
+  local app="${MAIL_GRAPH_CLIENT_ID:-$ENTRA_CLIENT_ID}"
+  info ""
+  info "E-Mail-Anbindung:      Postfach ${MAIL_MAILBOX}, App-Registrierung ${app}"
+  info "Einmalig von Hand:     dieser App-Registrierung in Exchange Online den Zugriff auf genau dieses Postfach"
+  info "                       erteilen und die Verbindung prüfen – Anleitung: docs/MAIL.md (Abschnitte 3 und 5)."
+  info "                       Solange der Zugriff fehlt, meldet die Anwendung den Fehler im Zustand des Postfachs."
 }
 
 # ───────────────────────────── Konto ─────────────────────────────

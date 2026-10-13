@@ -22,7 +22,8 @@ export SD_ASSUME_YES=1 SD_ROLLOUT_ATTEMPTS=5 SD_ROLLOUT_INTERVAL=0 SD_RETRY_INTE
 # Der Trockenlauf darf weder eine lokale Einstellungsdatei noch Variablen der aufrufenden Shell übernehmen.
 : >"$SCRATCH/leer.env"
 export SD_SETTINGS_FILE="$SCRATCH/leer.env"
-unset DATABASE_URL REDIS_URL SD_IMAGE SD_APP_HOSTNAME SD_ADMIN_EMAILS SD_ENTRA_CLIENT_ID SD_ENTRA_CLIENT_SECRET SD_ROTATE_SECRETS SD_RESOURCE_GROUP SD_PREFIX SD_LOCATION
+unset DATABASE_URL REDIS_URL SD_IMAGE SD_APP_HOSTNAME SD_ADMIN_EMAILS SD_ENTRA_CLIENT_ID SD_ENTRA_CLIENT_SECRET SD_ROTATE_SECRETS SD_RESOURCE_GROUP SD_PREFIX SD_LOCATION \
+  SD_MAIL_MAILBOX SD_MAIL_TICKET_TAG SD_MAIL_SYNC_INTERVAL_SECONDS SD_MAIL_MAX_ATTACHMENTS_MB SD_MAIL_GRAPH_TENANT_ID SD_MAIL_GRAPH_CLIENT_ID SD_MAIL_GRAPH_CLIENT_SECRET
 
 PASSED=0
 ok() {
@@ -49,6 +50,10 @@ app_state() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); v=d
 for k in sys.argv[2].split("."): v=v[k]
 print(v)' "$MOCK_AZ_STATE/app/$1" "$2"; }
 password_of() { sed -E 's#^[a-z]+://[^:]*:([^@]+)@.*#\1#' <<<"$1"; }
+said() { grep -q -- "$1" "$MOCK_AZ_STATE/last.out"; }
+# Wert einer Umgebungsvariablen in der LAUFENDEN Definition einer App (leer, wenn sie fehlt).
+running_env() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); env=json.loads(d["template"])["containers"][0]["env"]
+print(next((e.get("value", "secretRef:" + e.get("secretRef", "")) for e in env if e["name"] == sys.argv[2]), ""))' "$MOCK_AZ_STATE/app/$1" "$2"; }
 SECRET_1="Q~8'x.Y_z-a\"b\$c\\d#1: e"
 
 echo "Erstbereitstellung"
@@ -179,6 +184,77 @@ SD_IMAGE="$REGISTRY/servicedesk:manuell" run deploy || fail "deploy mit SD_IMAGE
 SD_IMAGE="docker.io/fremd/image:1" run deploy && fail "Image aus fremder Registry muss abgelehnt werden"
 ok "SD_IMAGE überspringt den Build (nur Images aus der eigenen Registry)"
 
+echo "E-Mail-Anbindung"
+MAIL_APP="abcdef01-2345-6789-abcd-ef0123456789"
+MAIL_SECRET="M~9'p.Q_r-s\"t\$u\\v#1: x"
+for app in sd-app sd-worker; do
+  [[ "$(yaml "$app" env-names)" != *MAIL_* && "$(yaml "$app" secret-names)" != *mail-* ]] || fail "$app: ohne SD_MAIL_MAILBOX sind MAIL_-Variablen oder ein Geheimnis für das Postfach gesetzt"
+done
+{ said "E-Mail-Postfach:      ausgeschaltet" && ! said "docs/MAIL.md"; } || fail "ausgeschaltete E-Mail-Anbindung wird nicht (richtig) genannt"
+ok "ohne SD_MAIL_MAILBOX: keine MAIL_-Variablen und kein Geheimnis in Web-App und Worker"
+reset_log
+SD_MAIL_MAILBOX="kein-postfach" run deploy && fail "ungültige Postfachadresse muss abgelehnt werden"
+said "SD_MAIL_MAILBOX" || fail "Meldung nennt SD_MAIL_MAILBOX nicht"
+SD_MAIL_MAILBOX="support@xperteer" run deploy && fail "Postfachadresse ohne Domainendung muss abgelehnt werden"
+SD_MAIL_MAILBOX=support@xperteer.example SD_MAIL_TICKET_TAG=sd run deploy && fail "Ticketkürzel in Kleinbuchstaben muss abgelehnt werden"
+SD_MAIL_MAILBOX=support@xperteer.example SD_MAIL_SYNC_INTERVAL_SECONDS=29 run deploy && fail "Abrufintervall unter 30 Sekunden muss abgelehnt werden"
+SD_MAIL_MAILBOX=support@xperteer.example SD_MAIL_MAX_ATTACHMENTS_MB=0 run deploy && fail "Anhangsgrenze 0 muss abgelehnt werden"
+SD_MAIL_MAILBOX=support@xperteer.example SD_MAIL_GRAPH_CLIENT_ID=keine-guid SD_MAIL_GRAPH_CLIENT_SECRET="$MAIL_SECRET" run deploy && fail "Anwendungs-ID, die keine GUID ist, muss abgelehnt werden"
+SD_MAIL_MAILBOX=support@xperteer.example SD_MAIL_GRAPH_CLIENT_SECRET="$MAIL_SECRET" run deploy && fail "Clientschlüssel ohne Anwendungs-ID muss abgelehnt werden"
+grep -q "M~9" "$MOCK_AZ_STATE/last.out" && fail "Fehlermeldung gibt den Clientschlüssel aus"
+[[ ! -s "$MOCK_AZ_STATE/calls.log" ]] || fail "ungültige E-Mail-Einstellungen führen zu Aufrufen in Azure"
+ok "ungültige E-Mail-Einstellungen (Adresse, Kürzel, Intervall, Grenze, Registrierung) werden abgelehnt, bevor etwas geschieht"
+reset_log
+SD_MAIL_MAILBOX=Support@Xperteer.Example run deploy || fail "deploy mit SD_MAIL_MAILBOX schlägt fehl"
+for app in sd-app sd-worker; do
+  [[ "$(yaml "$app" env.MAIL_MAILBOX)" == "support@xperteer.example" && "$(yaml "$app" env.MAIL_TICKET_TAG)" == "SD" && "$(yaml "$app" env.MAIL_SYNC_INTERVAL_SECONDS)" == "60" && "$(yaml "$app" env.MAIL_MAX_ATTACHMENTS_MB)" == "20" ]] || fail "$app: Postfach oder Vorgaben fehlen"
+  [[ "$(yaml "$app" env-names)" != *MAIL_GRAPH_* && "$(yaml "$app" env-names)" != *MAIL_LOGIN_* && "$(yaml "$app" secret-names)" != *mail-* ]] || fail "$app: ohne eigene Registrierung sind MAIL_GRAPH_-Angaben gesetzt"
+  [[ "$(running_env "$app" MAIL_MAILBOX)" == "support@xperteer.example" ]] || fail "$app: das Postfach hat die laufenden Container nicht erreicht"
+done
+ok "SD_MAIL_MAILBOX: Web-App und Worker erhalten Postfach (kleingeschrieben) und Vorgaben; es gilt die App-Registrierung der Anmeldung"
+[[ "$(calls '"permission"')" == "0" && "$(calls 'Mail\.')" == "0" && "$(calls '"credential", "reset"')" == "0" ]] || fail "deploy verändert Berechtigungen oder Schlüssel der App-Registrierung"
+{ said "E-Mail-Postfach:      support@xperteer.example" && said "Postfach support@xperteer.example, App-Registrierung $(yaml sd-app env.ENTRA_CLIENT_ID)" && said "docs/MAIL.md"; } || fail "Übersicht oder Hinweis auf docs/MAIL.md fehlt"
+ok "deploy erteilt der App-Registrierung keine Graph-Berechtigung, nennt das Postfach und verweist auf docs/MAIL.md"
+SD_MAIL_MAILBOX=support@xperteer.example SD_MAIL_TICKET_TAG=HELP SD_MAIL_SYNC_INTERVAL_SECONDS=120 SD_MAIL_MAX_ATTACHMENTS_MB=10 \
+  SD_MAIL_GRAPH_TENANT_ID=kunde.onmicrosoft.com SD_MAIL_GRAPH_CLIENT_ID="$MAIL_APP" SD_MAIL_GRAPH_CLIENT_SECRET="$MAIL_SECRET" run deploy || fail "deploy mit eigener Registrierung für das Postfach schlägt fehl"
+for app in sd-app sd-worker; do
+  [[ "$(yaml "$app" env.MAIL_TICKET_TAG)" == "HELP" && "$(yaml "$app" env.MAIL_SYNC_INTERVAL_SECONDS)" == "120" && "$(yaml "$app" env.MAIL_MAX_ATTACHMENTS_MB)" == "10" && "$(yaml "$app" env.MAIL_GRAPH_TENANT_ID)" == "kunde.onmicrosoft.com" && "$(yaml "$app" env.MAIL_GRAPH_CLIENT_ID)" == "$MAIL_APP" ]] || fail "$app: geänderte E-Mail-Einstellungen fehlen"
+  [[ "$(yaml "$app" envref.MAIL_GRAPH_CLIENT_SECRET)" == "mail-graph-client-secret" && "$(yaml "$app" secret.mail-graph-client-secret)" == "$MAIL_SECRET" ]] || fail "$app: Schlüssel des Postfachs ist kein Geheimnis der Container App oder nicht unverändert"
+  [[ "$(app_state "$app" running_secrets.mail-graph-client-secret)" == "$MAIL_SECRET" ]] || fail "$app: der Schlüssel des Postfachs hat die laufenden Container nicht erreicht"
+done
+grep -q "M~9" "$MOCK_AZ_STATE/last.out" && fail "Clientschlüssel des Postfachs erscheint in der Ausgabe"
+said "App-Registrierung ${MAIL_APP}" || fail "die Übersicht nennt die eigene Registrierung nicht"
+ok "eigene App-Registrierung für das Postfach: Schlüssel als Geheimnis der Container Apps (Web und Worker), nie in der Ausgabe"
+reset_log
+SD_MAIL_MAILBOX=support@xperteer.example SD_MAIL_GRAPH_CLIENT_ID="$MAIL_APP" SD_ROTATE_SECRETS=1 run deploy || fail "deploy ohne erneute Angabe des Schlüssels schlägt fehl"
+[[ "$(yaml sd-app secret.mail-graph-client-secret)" == "$MAIL_SECRET" && "$(app_state sd-worker running_secrets.mail-graph-client-secret)" == "$MAIL_SECRET" && "$(yaml sd-app env.MAIL_TICKET_TAG)" == "SD" ]] || fail "der ausgerollte Schlüssel des Postfachs bleibt nicht erhalten"
+ok "ohne erneute Angabe bleibt der ausgerollte Schlüssel des Postfachs erhalten – auch bei SD_ROTATE_SECRETS=1"
+reset_log
+SD_MAIL_MAILBOX=support@xperteer.example SD_MAIL_GRAPH_CLIENT_ID="abcdef01-2345-6789-abcd-000000000000" run deploy && fail "andere Registrierung ohne Schlüssel muss zum Abbruch führen"
+said "SD_MAIL_GRAPH_CLIENT_SECRET" || fail "fehlender Schlüssel des Postfachs wird nicht erklärt"
+MOCK_MASKED_SECRETS=1 SD_MAIL_MAILBOX=support@xperteer.example SD_MAIL_GRAPH_CLIENT_ID="$MAIL_APP" run deploy && fail "ein nicht im Klartext lesbarer Schlüssel darf nicht übernommen werden"
+[[ "$(calls '"containerapp", "update"')" == "0" && "$(calls '"acr", "build"')" == "0" && "$(calls '"create"')" == "0" && "$(yaml sd-app secret.mail-graph-client-secret)" == "$MAIL_SECRET" ]] || fail "trotz fehlendem Schlüssel des Postfachs wurde ausgerollt"
+ok "fehlt der Schlüssel (andere Registrierung oder nicht lesbar): Abbruch mit Hinweis, bevor etwas verändert wird"
+BEFORE_REV="$(app_state sd-worker revision)"
+SD_MAIL_MAILBOX=support@xperteer.example SD_MAIL_GRAPH_CLIENT_ID="$MAIL_APP" SD_MAIL_GRAPH_CLIENT_SECRET="neuer~Schluessel.2" SD_IMAGE="$(yaml sd-app image)" run deploy || fail "deploy mit neuem Schlüssel des Postfachs schlägt fehl"
+[[ "$(app_state sd-worker revision)" == "$((BEFORE_REV + 1))" && "$(app_state sd-worker running_secrets.mail-graph-client-secret)" == "neuer~Schluessel.2" && "$(app_state sd-app running_secrets.mail-graph-client-secret)" == "neuer~Schluessel.2" ]] || fail "ein neuer Schlüssel des Postfachs erreicht die laufenden Container nicht"
+ok "ein geänderter Schlüssel des Postfachs erreicht die laufenden Container (neue Revision)"
+sleep 1 # das Image-Tag enthält die Uhrzeit (siehe unten)
+run update || fail "update mit eingerichteter E-Mail-Anbindung schlägt fehl"
+for app in sd-app sd-worker; do
+  [[ "$(running_env "$app" MAIL_MAILBOX)" == "support@xperteer.example" && "$(running_env "$app" MAIL_GRAPH_CLIENT_SECRET)" == "secretRef:mail-graph-client-secret" && "$(app_state "$app" running_secrets.mail-graph-client-secret)" == "neuer~Schluessel.2" ]] || fail "$app: update verändert die E-Mail-Einstellungen"
+done
+run status || fail "status schlägt fehl"
+said "E-Mail:  support@xperteer.example" || fail "status nennt das Postfach nicht"
+run deploy || fail "deploy ohne SD_MAIL_MAILBOX schlägt fehl"
+for app in sd-app sd-worker; do
+  [[ "$(yaml "$app" env-names)" != *MAIL_* && "$(yaml "$app" secret-names)" != *mail-* && -z "$(running_env "$app" MAIL_MAILBOX)" ]] || fail "$app: deploy ohne SD_MAIL_MAILBOX schaltet die E-Mail-Anbindung nicht aus"
+done
+run status || fail "status schlägt fehl"
+said "E-Mail:  ausgeschaltet" || fail "status nennt die ausgeschaltete E-Mail-Anbindung nicht"
+ok "update behält die E-Mail-Einstellungen; ein deploy ohne SD_MAIL_MAILBOX schaltet die Anbindung in Web-App und Worker aus"
+sleep 1
+
 echo "Neue Version ausrollen"
 reset_log
 BEFORE_APP="$(app_state sd-app revision)"
@@ -244,6 +320,10 @@ ok "ohne Azure-Anmeldung: klare Meldung, nichts angelegt"
 fresh
 SD_PREFIX="Zu-Lang!" run deploy && fail "ungültiger Präfix muss abgelehnt werden"
 ok "ungültiger Präfix wird abgelehnt"
+SD_MAIL_MAILBOX=support@xperteer.example SD_MAIL_GRAPH_CLIENT_ID="abcdef01-2345-6789-abcd-ef0123456789" run deploy && fail "eigene Registrierung für das Postfach ohne Schlüssel muss bei der Erstbereitstellung abgelehnt werden"
+grep -q "SD_MAIL_GRAPH_CLIENT_SECRET" "$MOCK_AZ_STATE/last.out" || fail "Hinweis auf SD_MAIL_GRAPH_CLIENT_SECRET fehlt"
+[[ "$(calls '"create"')" == "0" && "$(calls '"provider", "register"')" == "0" ]] || fail "trotz fehlendem Schlüssel des Postfachs wurde etwas angelegt"
+ok "Erstbereitstellung mit eigener Registrierung für das Postfach ohne Schlüssel: Abbruch vor dem ersten Anlegen"
 MOCK_SIGNED_IN_UPN="gast_firma.de#EXT#@xperteer.onmicrosoft.com" run deploy && fail "Gastkonto als Administrator muss abgelehnt werden"
 [[ "$(calls '"create"')" == "0" ]] || fail "mit Gastkonto wurde etwas angelegt"
 grep -q "SD_ADMIN_EMAILS" "$MOCK_AZ_STATE/last.out" || fail "Hinweis auf SD_ADMIN_EMAILS fehlt"

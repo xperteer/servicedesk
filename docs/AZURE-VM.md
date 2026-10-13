@@ -4,8 +4,8 @@ Das Skript `infra/azure/servicedesk-vm.sh` legt mit der Azure CLI eine virtuelle
 
 > **Stand der Prüfung:** Das Skript wurde noch nicht gegen ein echtes Azure-Abonnement ausgeführt – in der Umgebung, in der es entstand, war Azure nicht erreichbar. Geprüft sind:
 >
-> - **Alles, was auf dem Host geschieht**, auf einem echten Ubuntu 24.04 (siehe [HOST.md](HOST.md)) – auch im Zusammenspiel mit diesem Skript: Packen, Hochladen, Laden auf dem Host über eine Zugriffssignatur, Installation, `update`, `status`, `logs`, `run`, `backup`, `backups` und `restore` liefen gegen einen Test-Host und ein nachgebildetes Blob-Ziel, einschließlich der Wiederherstellung auf einem zweiten Host.
-> - **Der Ablauf in Azure** in einem Trockenlauf mit nachgebildeter Azure CLI (`npm run test:infra`, 52 Prüfungen für diese Variante).
+> - **Alles, was auf dem Host geschieht**, auf einem echten Ubuntu 24.04 (siehe [HOST.md](HOST.md)) – auch im Zusammenspiel mit diesem Skript: Packen, Hochladen, Laden auf dem Host über eine Zugriffssignatur, Installation, `update`, `status`, `logs`, `run`, `backup`, `backups` und `restore` liefen gegen einen Test-Host und ein nachgebildetes Blob-Ziel, einschließlich der Wiederherstellung auf einem zweiten Host. Ebenso die Einstellungen der E-Mail-Anbindung: `deploy` mit Postfach und eigener App-Registrierung, `status`, `update` und ein weiterer `deploy` ohne erneute Angabe des Clientschlüssels.
+> - **Der Ablauf in Azure** in einem Trockenlauf mit nachgebildeter Azure CLI (`npm run test:infra`, 62 Prüfungen für diese Variante).
 > - **Die Befehle der Azure CLI** in einem unabhängigen Prüflauf gegen die Dokumentation, den Quelltext der CLI und – für das Speicherkonto – gegen einen Emulator. Dabei fiel ein Befehl auf, der sich anders verhält als angenommen und den ersten Lauf gestoppt hätte; er ist korrigiert.
 >
 > Ungeprüft bleibt die Grenze zu Azure selbst – Abschnitt 10 nennt, worauf beim ersten echten Lauf zu achten ist. Schlägt ein Schritt fehl, lässt sich das Skript nach der Korrektur einfach erneut starten.
@@ -26,7 +26,7 @@ Internet ──80/443──► Virtuelle Maschine „sd-vm“ (Ubuntu 24.04)
 | Öffentliche IP-Adresse mit DNS-Namen | Adresse der Anwendung | fest; `servicedesk-<kennung>.germanywestcentral.cloudapp.azure.com` |
 | Netzwerksicherheitsgruppe | Firewall vor dem Host | offen nur 80 und 443; SSH gesperrt |
 | Speicherkonto | Sicherungen | Container `backup` (Aufbewahrung 30 Tage) und `deploy` (kurzzeitige Ablage beim Ausrollen) |
-| App-Registrierung in Entra ID | Anmeldung | nur Konten des eigenen Mandanten, Umleitungs-URI passend zur Adresse |
+| App-Registrierung in Entra ID | Anmeldung – und, falls eingerichtet, Zugriff auf das Support-Postfach | nur Konten des eigenen Mandanten, Umleitungs-URI passend zur Adresse. Berechtigungen für Postfächer erteilt das Skript nicht ([MAIL.md](MAIL.md)) |
 
 Was auf dem Host eingerichtet wird, beschreibt [HOST.md](HOST.md). Das Skript braucht dafür kein SSH: Es lädt die Anwendung in das Speicherkonto und startet die Installation über die Funktion „Run Command“ von Azure.
 
@@ -60,6 +60,8 @@ Das Skript zeigt zuerst Abonnement, Mandant, Region, den ersten Administrator un
 
 **Erste Anmeldung:** Adresse öffnen und mit dem Microsoft-Konto anmelden, mit dem das Skript ausgeführt wurde – dieses Konto wird Administrator. Weitere Benutzer legen Sie unter *Verwaltung → Benutzer* an. Beim ersten Login fragt Microsoft einmalig nach der Zustimmung, dass die Anwendung Name und Anmeldename lesen darf.
 
+**E-Mail-Anbindung:** Mit `SD_MAIL_MAILBOX=support@firma.de` (Abschnitt 5) ruft die Anwendung das Support-Postfach ab und sendet öffentliche Antworten per E-Mail. `deploy` trägt dafür nur die Einstellungen ein und nennt am Ende die App-Registrierung. Den Zugriff auf das Postfach erteilen Sie einmalig selbst in Exchange Online – beschränkt auf genau dieses Postfach. Anleitung, erster Test und Fehlerbehebung: [MAIL.md](MAIL.md).
+
 ## 4. Laufender Betrieb
 
 ```bash
@@ -75,7 +77,7 @@ infra/azure/servicedesk-vm.sh destroy              # alles entfernen (mit Rückf
 
 - `update` spielt nur die neue Version ein (2–3 Minuten, davon wenige Sekunden ohne Erreichbarkeit). Einstellungen und Zugangsdaten bleiben unverändert und verlassen den Host nicht. **Scheitert etwas, läuft die bisherige Version weiter** – Einzelheiten in [HOST.md](HOST.md), Abschnitt 4.
 - `deploy` lässt sich jederzeit wiederholen: Vorhandenes wird erkannt, nichts doppelt angelegt. Es wendet die Einstellungen aus Abschnitt 5 an und spielt dabei ebenfalls die aktuelle Version ein. Eine angehaltene Maschine starten `deploy` und `update` von selbst.
-- `SD_ROTATE_SECRETS=1 infra/azure/servicedesk-vm.sh deploy` erneuert das Datenbankkennwort und den geheimen Clientschlüssel. Die bisherigen Clientschlüssel der eigenen App-Registrierung werden erst nach erfolgreicher Installation entfernt. **Der Clientschlüssel läuft nach einem Jahr ab** – vorher einmal auf diese Weise erneuern, sonst schlägt die Anmeldung fehl.
+- `SD_ROTATE_SECRETS=1 infra/azure/servicedesk-vm.sh deploy` erneuert das Datenbankkennwort und den geheimen Clientschlüssel. Die bisherigen Clientschlüssel der eigenen App-Registrierung werden erst nach erfolgreicher Installation entfernt. **Der Clientschlüssel läuft nach einem Jahr ab** – vorher einmal auf diese Weise erneuern, sonst schlägt die Anmeldung fehl; mit ihr fallen auch Abruf und Versand von E-Mails aus, solange die E-Mail-Anbindung dieselbe App-Registrierung verwendet. Den Clientschlüssel einer eigenen App-Registrierung für das Postfach (`SD_MAIL_GRAPH_CLIENT_ID`) erneuert das Skript nicht.
 - `logs` und `run` zeigen höchstens die letzten 4096 Zeichen der Ausgabe – mehr liefert Azure über diesen Weg nicht. Ein Aufruf dauert etwa eine halbe Minute. `run` gibt den Status des Befehls weiter. Für längere Arbeiten SSH vorübergehend öffnen (`SD_SSH_SOURCE`, Abschnitt 5).
 - `destroy` löscht die Ressourcengruppe mit Host, Datenbank, Anhängen **und allen Sicherungen** sowie die zugehörige App-Registrierung. Eine Ressourcengruppe, die schon vor dem ersten `deploy` bestand oder die Container-Apps-Variante enthält, wird nur mit `SD_FORCE_DESTROY=1` gelöscht.
 
@@ -85,7 +87,7 @@ Ein Befehl nach dem anderen: Azure führt auf dem Host immer nur einen Befehl gl
 
 Alle Angaben sind optional. Sie werden als Umgebungsvariablen vor dem Aufruf gesetzt oder dauerhaft in die Datei `infra/azure/settings.env` geschrieben (eine Zeile je `SD_NAME=Wert`, ohne `export`; die Datei wird nicht ins Repository übernommen und nicht ausgerollt). Beim Aufruf gesetzte Umgebungsvariablen haben Vorrang; `SD_SETTINGS_FILE` nennt bei Bedarf eine Datei an anderer Stelle.
 
-**Wichtig:** Jeder `deploy` setzt die Einstellungen neu. Was Sie nicht angeben, fällt auf den Standard zurück – eine fehlende `settings.env` hebt also zum Beispiel eine Zugriffsbeschränkung oder eine eigene Domain wieder auf. Region, Ressourcengruppe und Präfix bestimmen die Namen aller Ressourcen und müssen bei jedem Aufruf dieselben sein.
+**Wichtig:** Jeder `deploy` setzt die Einstellungen neu. Was Sie nicht angeben, fällt auf den Standard zurück – eine fehlende `settings.env` hebt also zum Beispiel eine Zugriffsbeschränkung oder eine eigene Domain wieder auf und schaltet die E-Mail-Anbindung aus. Region, Ressourcengruppe und Präfix bestimmen die Namen aller Ressourcen und müssen bei jedem Aufruf dieselben sein.
 
 | Variable | Standard | Bedeutung |
 |---|---|---|
@@ -106,7 +108,10 @@ Alle Angaben sind optional. Sie werden als Umgebungsvariablen vor dem Aufruf ges
 | `SD_ENTRA_AUTO_PROVISION` | `false` | `true`: jedes Konto des Mandanten wird beim ersten Login Agent |
 | `SD_ACME_EMAIL` | erster Administrator | Kontaktadresse für die Zertifizierungsstelle |
 | `SD_MAX_UPLOAD_MB`, `SD_SESSION_TTL_HOURS`, `SD_SESSION_MAX_HOURS`, `SD_AUTO_CLOSE_SOLVED_AFTER_DAYS`, `SD_LOG_LEVEL` | wie `.env.example` | Einstellungen der Anwendung |
-| `SD_ROTATE_SECRETS` | `0` | `1`: Datenbankkennwort und Clientschlüssel erneuern |
+| `SD_MAIL_MAILBOX` | – (E-Mail-Anbindung aus) | Adresse des Support-Postfachs in Exchange Online. Schaltet die E-Mail-Anbindung ein; ohne die Angabe schaltet der nächste `deploy` sie wieder aus. Die Berechtigung für das Postfach ist einmalig von Hand zu erteilen: [MAIL.md](MAIL.md) |
+| `SD_MAIL_TICKET_TAG`, `SD_MAIL_SYNC_INTERVAL_SECONDS`, `SD_MAIL_MAX_ATTACHMENTS_MB` | `SD`, `60`, `20` | Kürzel der Ticketkennung im Betreff (2–8 Zeichen, A–Z und 0–9; nach der Inbetriebnahme nicht mehr ändern), Abstand des Abrufs in Sekunden (30–3600), Obergrenze für die Anhänge einer ausgehenden E-Mail in MB (1–100). Nur wirksam mit `SD_MAIL_MAILBOX` |
+| `SD_MAIL_GRAPH_CLIENT_ID`, `SD_MAIL_GRAPH_CLIENT_SECRET`, `SD_MAIL_GRAPH_TENANT_ID` | App-Registrierung und Mandant der Anmeldung | eigene App-Registrierung (und gegebenenfalls anderer Mandant) für den Zugriff auf das Postfach. Der Clientschlüssel muss nur beim ersten Mal angegeben werden: Solange die Anwendungs-ID dieselbe bleibt, behält der Host den gespeicherten. Er kann danach aus `settings.env` entfernt werden |
+| `SD_ROTATE_SECRETS` | `0` | `1`: Datenbankkennwort und Clientschlüssel der Anmeldung erneuern |
 | `SD_KEEP_ENTRA_APP`, `SD_FORCE_DESTROY` | `0` | für `destroy`: App-Registrierung behalten bzw. auch eine nicht selbst angelegte Ressourcengruppe löschen |
 | `SD_ASSUME_YES` | `0` | `1`: keine Rückfragen (für Automatisierung) |
 
@@ -133,16 +138,17 @@ infra/azure/servicedesk-vm.sh restore 20261013-021900  # eine bestimmte
 - **Eingänge:** Von außen erreichbar sind nur die Ports 80 und 443 des Hosts; dahinter steht die Anmeldung über Entra ID. Mit `SD_ALLOWED_SOURCES` lässt sich die Anwendung zusätzlich auf feste Adressen beschränken (Büro, VPN) – für ein internes Werkzeug empfohlen. Port 80 bleibt dabei offen, weil der Host darüber sein Zertifikat erneuert; die Anwendung selbst antwortet dort nur mit der Umleitung auf HTTPS.
 - **SSH** ist von außen gesperrt. Die Maschine hat eine Anmeldung nur mit SSH-Schlüssel (er liegt unter `~/.ssh` dort, wo `deploy` zuerst lief) und kein Kennwort.
 - **Datenbank und Redis** sind nur auf dem Host selbst erreichbar.
-- **Zugangsdaten:** Das Datenbankkennwort entsteht auf dem Host und verlässt ihn nie. Der Clientschlüssel wird beim Einrichten einmal übertragen: als Datei im privaten Container `deploy`, die der Host mit einer drei Stunden gültigen Leseberechtigung abholt und die das Skript am Ende des Laufs löscht (bricht der Lauf hart ab: beim nächsten Lauf, sonst nach ein bis zwei Tagen durch eine Regel des Speicherkontos). In der Ausgabe und auf Befehlszeilen erscheinen keine Geheimnisse; eine lokale Zustandsdatei gibt es nicht.
+- **Zugangsdaten:** Das Datenbankkennwort entsteht auf dem Host und verlässt ihn nie. Der Clientschlüssel – ebenso der Clientschlüssel einer eigenen App-Registrierung für das Support-Postfach, wenn Sie einen angeben – wird beim Einrichten einmal übertragen: als Datei im privaten Container `deploy`, die der Host mit einer drei Stunden gültigen Leseberechtigung abholt und die das Skript am Ende des Laufs löscht (bricht der Lauf hart ab: beim nächsten Lauf, sonst nach ein bis zwei Tagen durch eine Regel des Speicherkontos). In der Ausgabe und auf Befehlszeilen erscheinen keine Geheimnisse; eine lokale Zustandsdatei gibt es nicht.
 - **Leseberechtigungen auf dem Host:** Die Skripte, die „Run Command“ ausführt, legt Azure auf dem Host ab (nur für root lesbar). Sie enthalten die kurzlebigen Leseberechtigungen – nach einem `deploy`/`update` für die Ablage `deploy` (drei Stunden), nach einem `restore` für den Container `backup` (eine Stunde).
 - **Speicherkonto:** kein anonymer Zugriff, nur HTTPS, mindestens TLS 1.2. Es hat einen öffentlichen Endpunkt, der nur mit Schlüssel oder Zugriffssignatur zugänglich ist.
 - **Datenträger:** Azure verschlüsselt verwaltete Datenträger und Speicherkonten im Ruhezustand.
-- **Region:** Alle Daten liegen in der gewählten Region; Standard ist Frankfurt.
+- **Region:** Alle Daten liegen in der gewählten Region; Standard ist Frankfurt. Mit eingeschalteter E-Mail-Anbindung tauscht die Anwendung E-Mails mit dem Postfach in Exchange Online aus; was dabei gespeichert wird, beschreibt [MAIL.md](MAIL.md), Abschnitt 8.
 - **Updates:** Der Host spielt Sicherheitsupdates des Betriebssystems und von Node.js täglich ein und startet bei Bedarf nachts um 03:30 UTC neu.
 - **Audit-Log:** Die protokollierte IP-Adresse setzt der Webserver des Hosts; vom Client mitgeschickte Werte werden verworfen.
 
 ## 8. Bewusst nicht automatisiert
 
+- **Zugriff auf das Support-Postfach:** Die Berechtigung der App-Registrierung für das Postfach wird in Exchange Online vergeben, beschränkt auf genau dieses Postfach ([MAIL.md](MAIL.md), Abschnitt 3). Das Skript erteilt der App-Registrierung keine Berechtigungen für Microsoft Graph – eine dort erteilte Berechtigung gälte für alle Postfächer des Mandanten.
 - **Benachrichtigung bei Störungen:** Warnregeln in Azure Monitor (Maschine nicht erreichbar, Datenträger voll) oder eine externe Überwachung der Adresse `https://<name>/api/health`.
 - **Ausfallsicherheit:** Ein einzelner Host hat keine. Fällt er aus, ist die Anwendung bis zur Wiederherstellung nicht erreichbar; verloren gehen können die Änderungen seit der letzten nächtlichen Sicherung. Wer mehr braucht, nimmt die Variante mit verwalteter Datenbank ([AZURE.md](AZURE.md)).
 - **Größe ändern:** `az vm resize` bzw. den Datenträger im Portal vergrößern.
@@ -159,6 +165,8 @@ infra/azure/servicedesk-vm.sh restore 20261013-021900  # eine bestimmte
 | „Der Host … ist angehalten“ | `az vm start -g <gruppe> -n sd-vm` – oder `deploy` bzw. `update`, die ihn selbst starten |
 | Die Adresse antwortet nicht, `status` zeigt aber „antwortet“ auf dem Host | Das Zertifikat fehlt noch: `logs caddy` (siehe „Zertifikat“ in Abschnitt 3). Bei eigener Domain zeigt der DNS-Eintrag noch nicht auf den Host. Bei `SD_ALLOWED_SOURCES` ist die Anwendung nur von den genannten Adressen erreichbar |
 | „Die App-Registrierung konnte nicht angelegt werden“ | Recht zum Registrieren von Anwendungen fehlt – Registrierung vorgeben (`SD_ENTRA_CLIENT_ID`, `SD_ENTRA_CLIENT_SECRET`) |
+| „… kein Clientschlüssel für die App-Registrierung des Postfachs“ bzw. „… fehlt der Clientschlüssel: Bitte SD_MAIL_GRAPH_CLIENT_SECRET setzen“ | Für die in `SD_MAIL_GRAPH_CLIENT_ID` genannte Registrierung kennt der Host keinen Schlüssel (neuer Host oder andere Registrierung): `SD_MAIL_GRAPH_CLIENT_SECRET` einmal mitgeben. Eine bereits laufende Version arbeitet unverändert weiter |
+| E-Mails werden nicht abgerufen oder nicht gesendet | `status` zeigt in den Zeilen „E-Mail“ und „E-Mail-Abruf“ das Postfach und den letzten Fehler; mehr mit `logs worker`. Ursachen und Abhilfe: [MAIL.md](MAIL.md), Abschnitt 9. Nach einem `deploy` ohne `SD_MAIL_MAILBOX` ist die Anbindung ausgeschaltet |
 | Login endet mit „Für dieses Konto ist kein Zugang eingerichtet“ | Der Anmeldename steht nicht in `SD_ADMIN_EMAILS` und ist nicht als Benutzer angelegt. `SD_ADMIN_EMAILS` korrigieren und `deploy` erneut ausführen |
 | Microsoft meldet „Genehmigung durch Administrator erforderlich“ | Im Mandanten ist die Zustimmung durch Benutzer abgeschaltet: Ein Administrator erteilt sie im Entra Admin Center bei der Unternehmensanwendung „xperteer ServiceDesk“ |
 | `status` meldet eine fehlgeschlagene Sicherung | `logs backup` zeigt den Grund. Ein erneuter `deploy` stellt Berechtigung und Ziel der Sicherung neu ein |
@@ -172,6 +180,7 @@ Diese Punkte ließen sich ohne Azure nicht abschließend klären. Bei allen gilt
 - **Zertifikat für die Azure-Adresse:** siehe Abschnitt 3. Dauert es länger: `logs caddy`.
 - **Berechtigung der Sicherung:** Die Zugriffsrichtlinie erlaubt nur das Anlegen. Nach dem ersten `deploy` einmal `backup` und `backups` ausführen – erscheint die Sicherung in der Liste, stimmt die Kette.
 - **Aufbewahrung der Sicherungen:** Im Portal unter dem Speicherkonto → *Lebenszyklusverwaltung* sollten zwei Regeln stehen (Sicherungen nach 30 Tagen, Ausroll-Dateien nach einem Tag).
+- **E-Mail-Anbindung:** Sie wurde noch nie gegen ein echtes Postfach ausgeführt. Was dabei zu beobachten ist, steht in [MAIL.md](MAIL.md), Abschnitte 3.5 und 5.
 - **Node.js-Paketarchiv und Prisma:** Die Einrichtung von Node.js 22 aus dem Archiv von NodeSource und `prisma migrate deploy` über die Prisma-CLI laufen auf dem Host zum ersten Mal (siehe [HOST.md](HOST.md)).
 
 ## 11. Trockenlauf
@@ -180,4 +189,4 @@ Diese Punkte ließen sich ohne Azure nicht abschließend klären. Bei allen gilt
 npm run test:infra
 ```
 
-führt beide Azure-Skripte gegen eine Attrappe der Azure CLI aus (`infra/azure/test/mock/az`). Für diese Variante bildet die Attrappe auch das Speicherkonto und den Host nach und prüft unter anderem: Reihenfolge und Wiederholbarkeit, Firewall-Regeln, die Berechtigungen der Zugriffssignaturen, den Inhalt der Einstellungen für den Host, das Nachliefern und Erneuern des Clientschlüssels, das Verhalten bei Fehlschlägen und bei angehaltener Maschine, `restore`, die Abgrenzung der beiden Varianten und dass keine Geheimnisse auf Befehlszeilen oder in der Ausgabe erscheinen. Benötigt `bash`, `python3` mit PyYAML, `git` und `tar`. Nach Änderungen an den Skripten bitte ausführen.
+führt beide Azure-Skripte gegen eine Attrappe der Azure CLI aus (`infra/azure/test/mock/az`). Für diese Variante bildet die Attrappe auch das Speicherkonto und den Host nach und prüft unter anderem: Reihenfolge und Wiederholbarkeit, Firewall-Regeln, die Berechtigungen der Zugriffssignaturen, den Inhalt der Einstellungen für den Host, die Einstellungen der E-Mail-Anbindung (Prüfung vor dem ersten Anlegen, Weitergabe an den Host, Umgang mit dem Clientschlüssel einer eigenen App-Registrierung, Ausschalten, keine Graph-Berechtigung für die App-Registrierung), das Nachliefern und Erneuern des Clientschlüssels, das Verhalten bei Fehlschlägen und bei angehaltener Maschine, `restore`, die Abgrenzung der beiden Varianten und dass keine Geheimnisse auf Befehlszeilen oder in der Ausgabe erscheinen. Benötigt `bash`, `python3` mit PyYAML, `git` und `tar`. Nach Änderungen an den Skripten bitte ausführen.

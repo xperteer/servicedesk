@@ -16,7 +16,7 @@ Für zwei Mitarbeiter genügt der kleine Host; er ist günstiger und einfacher z
 
 Der Rest dieses Dokuments beschreibt die Variante mit **Container Apps**: Das Skript `infra/azure/servicedesk-azure.sh` setzt Datenbank, Container, Dateiablage und die App-Registrierung für die Anmeldung über Microsoft Entra ID auf.
 
-> **Stand der Prüfung:** Das Skript wurde noch nicht gegen ein echtes Azure-Abonnement ausgeführt – in der Umgebung, in der es entstand, war Azure nicht erreichbar. Geprüft sind: die Befehle und Parameter gegen die Dokumentation und den Quelltext der Azure CLI, der gesamte Ablauf in einem Trockenlauf mit nachgebildeter CLI (`npm run test:infra`, 47 Prüfungen) und die Schritte des Dockerfiles auf Dateiebene. Der erste echte Lauf ist deshalb auch der erste Test des Container-Builds. Abschnitt 9 nennt, worauf dabei zu achten ist. Schlägt ein Schritt fehl, lässt sich das Skript nach der Korrektur einfach erneut starten.
+> **Stand der Prüfung:** Das Skript wurde noch nicht gegen ein echtes Azure-Abonnement ausgeführt – in der Umgebung, in der es entstand, war Azure nicht erreichbar. Geprüft sind: die Befehle und Parameter gegen die Dokumentation und den Quelltext der Azure CLI, der gesamte Ablauf in einem Trockenlauf mit nachgebildeter CLI (`npm run test:infra`, 57 Prüfungen) und die Schritte des Dockerfiles auf Dateiebene. Der erste echte Lauf ist deshalb auch der erste Test des Container-Builds. Abschnitt 9 nennt, worauf dabei zu achten ist. Schlägt ein Schritt fehl, lässt sich das Skript nach der Korrektur einfach erneut starten.
 
 ## 1. Was angelegt wird
 
@@ -38,7 +38,7 @@ Internet ──HTTPS──► Container App „sd-app“ (Web, 1 Replikat)
 | Container Registry (Basic) | Images der Anwendung | Build läuft in Azure (`az acr build`), lokal ist kein Docker nötig |
 | Container-Apps-Umgebung | Web, Worker, Redis | Je 1 Replikat; Logs in einem Log-Analytics-Arbeitsbereich |
 | Speicherkonto mit Dateifreigabe | Anhänge | In Web und Worker unter `/data/storage` eingebunden |
-| App-Registrierung in Entra ID | Anmeldung | Nur Konten des eigenen Mandanten, Umleitungs-URI passend zur Adresse |
+| App-Registrierung in Entra ID | Anmeldung – und, falls eingerichtet, Zugriff auf das Support-Postfach | Nur Konten des eigenen Mandanten, Umleitungs-URI passend zur Adresse. Berechtigungen für Postfächer erteilt das Skript nicht ([MAIL.md](MAIL.md)) |
 
 Die Ressourcen liegen in der Ressourcengruppe. Zwei Ausnahmen: die App-Registrierung (sie gehört zum Mandanten) und eine zweite, von Azure selbst angelegte und verwaltete Ressourcengruppe für die Netzinfrastruktur der Container-Apps-Umgebung (Name beginnt mit `ME_`); sie verschwindet mit der Umgebung.
 
@@ -70,6 +70,8 @@ Das Skript zeigt zuerst Abonnement, Mandant, Region, den ersten Administrator un
 
 **Erste Anmeldung:** Adresse öffnen und mit dem Microsoft-Konto anmelden, mit dem das Skript ausgeführt wurde – dieses Konto wird Administrator. Weitere Benutzer legen Sie unter *Verwaltung → Benutzer* an. Beim ersten Login fragt Microsoft einmalig nach der Zustimmung, dass die Anwendung Name und Anmeldename lesen darf.
 
+**E-Mail-Anbindung:** Mit `SD_MAIL_MAILBOX=support@firma.de` (Abschnitt 5) rufen Web-App und Worker das Support-Postfach ab und senden öffentliche Antworten per E-Mail. `deploy` trägt dafür nur die Einstellungen ein und nennt am Ende die App-Registrierung. Den Zugriff auf das Postfach erteilen Sie einmalig selbst in Exchange Online – beschränkt auf genau dieses Postfach. Anleitung, erster Test und Fehlerbehebung: [MAIL.md](MAIL.md).
+
 Demo-Daten gibt es in dieser Umgebung bewusst nicht: Das Demo-Skript verweigert die Ausführung im Produktionsmodus.
 
 ## 4. Laufender Betrieb
@@ -83,14 +85,14 @@ infra/azure/servicedesk-azure.sh destroy              # alles entfernen (mit Rü
 
 - `update` baut ein neues Image und rollt es erst für die Web-App (inklusive Migrationen), dann für den Worker aus. Maßgeblich ist, dass die **neue Revision** bereit wird – bis dahin bedient die alte Revision weiter. Wird die neue nicht bereit, bricht das Skript ab und der Worker bleibt auf dem alten Stand. Konfiguration und Zugangsdaten bleiben unverändert.
 - `deploy` lässt sich jederzeit wiederholen: Vorhandenes wird erkannt, nichts doppelt angelegt, Zugangsdaten bleiben erhalten. Die Einstellungen der Anwendung werden dabei neu gesetzt – siehe Abschnitt 5.
-- `SD_ROTATE_SECRETS=1 infra/azure/servicedesk-azure.sh deploy` erneuert Datenbankkennwort, Redis-Kennwort und den geheimen Clientschlüssel und startet alle drei Apps damit neu. Die bisherigen Clientschlüssel der eigenen App-Registrierung werden nach dem erfolgreichen Ausrollen entfernt. **Der Clientschlüssel läuft nach einem Jahr ab** – vorher einmal auf diese Weise erneuern, sonst schlägt die Anmeldung fehl. Bricht ein solcher Lauf ab, nennt das Skript den Befehl zum Wiederholen.
+- `SD_ROTATE_SECRETS=1 infra/azure/servicedesk-azure.sh deploy` erneuert Datenbankkennwort, Redis-Kennwort und den geheimen Clientschlüssel und startet alle drei Apps damit neu. Die bisherigen Clientschlüssel der eigenen App-Registrierung werden nach dem erfolgreichen Ausrollen entfernt. **Der Clientschlüssel läuft nach einem Jahr ab** – vorher einmal auf diese Weise erneuern, sonst schlägt die Anmeldung fehl; mit ihr fallen auch Abruf und Versand von E-Mails aus, solange die E-Mail-Anbindung dieselbe App-Registrierung verwendet. Den Clientschlüssel einer eigenen App-Registrierung für das Postfach (`SD_MAIL_GRAPH_CLIENT_ID`) erneuert das Skript nicht. Bricht ein solcher Lauf ab, nennt das Skript den Befehl zum Wiederholen.
 - `destroy` löscht die Ressourcengruppe mit allen Daten und Sicherungen sowie die zugehörige App-Registrierung. Eine Ressourcengruppe, die schon vor dem ersten `deploy` bestand oder die Host-Variante enthält, wird nur mit `SD_FORCE_DESTROY=1` gelöscht.
 
 ## 5. Einstellungen
 
 Alle Angaben sind optional. Sie werden als Umgebungsvariablen vor dem Aufruf gesetzt (`SD_LOCATION=westeurope infra/azure/servicedesk-azure.sh deploy`) oder dauerhaft in die Datei `infra/azure/settings.env` geschrieben. Format: eine Zeile je `SD_NAME=Wert`, ohne `export` und ohne Kommentar hinter dem Wert; Zeilen mit `#` am Anfang sind Kommentare. Die Datei wird nicht ins Repository übernommen. Beim Aufruf gesetzte Umgebungsvariablen haben Vorrang; `SD_SETTINGS_FILE` nennt bei Bedarf eine andere Datei.
 
-**Wichtig:** Jeder `deploy` setzt die Einstellungen der Anwendung neu. Was Sie nicht angeben, fällt auf den Standard zurück – auch `SD_ADMIN_EMAILS`, `SD_APP_HOSTNAME` oder eine vorgegebene App-Registrierung. Abweichungen vom Standard gehören deshalb in `settings.env`. Region, Ressourcengruppe und Präfix bestimmen die Namen aller Ressourcen und müssen bei jedem Aufruf dieselben sein.
+**Wichtig:** Jeder `deploy` setzt die Einstellungen der Anwendung neu. Was Sie nicht angeben, fällt auf den Standard zurück – auch `SD_ADMIN_EMAILS`, `SD_APP_HOSTNAME`, eine vorgegebene App-Registrierung oder das Postfach der E-Mail-Anbindung (ohne `SD_MAIL_MAILBOX` wird sie ausgeschaltet). Abweichungen vom Standard gehören deshalb in `settings.env`. Region, Ressourcengruppe und Präfix bestimmen die Namen aller Ressourcen und müssen bei jedem Aufruf dieselben sein.
 
 | Variable | Standard | Bedeutung |
 |---|---|---|
@@ -108,7 +110,10 @@ Alle Angaben sind optional. Sie werden als Umgebungsvariablen vor dem Aufruf ges
 | `SD_SHARE_QUOTA_GB` | `100` | Größe der Dateifreigabe für Anhänge (nur beim Anlegen wirksam) |
 | `SD_REDIS_IMAGE` | `docker.io/library/redis:7-alpine` | Image für Redis |
 | `SD_MAX_UPLOAD_MB`, `SD_SESSION_TTL_HOURS`, `SD_SESSION_MAX_HOURS`, `SD_AUTO_CLOSE_SOLVED_AFTER_DAYS`, `SD_LOG_LEVEL` | wie `.env.example` | Einstellungen der Anwendung |
-| `SD_ROTATE_SECRETS` | `0` | `1`: Zugangsdaten erneuern |
+| `SD_MAIL_MAILBOX` | – (E-Mail-Anbindung aus) | Adresse des Support-Postfachs in Exchange Online. Schaltet die E-Mail-Anbindung in Web-App und Worker ein; ohne die Angabe schaltet der nächste `deploy` sie wieder aus. Die Berechtigung für das Postfach ist einmalig von Hand zu erteilen: [MAIL.md](MAIL.md) |
+| `SD_MAIL_TICKET_TAG`, `SD_MAIL_SYNC_INTERVAL_SECONDS`, `SD_MAIL_MAX_ATTACHMENTS_MB` | `SD`, `60`, `20` | Kürzel der Ticketkennung im Betreff (2–8 Zeichen, A–Z und 0–9; nach der Inbetriebnahme nicht mehr ändern), Abstand des Abrufs in Sekunden (30–3600), Obergrenze für die Anhänge einer ausgehenden E-Mail in MB (1–100). Nur wirksam mit `SD_MAIL_MAILBOX` |
+| `SD_MAIL_GRAPH_CLIENT_ID`, `SD_MAIL_GRAPH_CLIENT_SECRET`, `SD_MAIL_GRAPH_TENANT_ID` | App-Registrierung und Mandant der Anmeldung | eigene App-Registrierung (und gegebenenfalls anderer Mandant) für den Zugriff auf das Postfach. Der Clientschlüssel liegt als Geheimnis `mail-graph-client-secret` in den Container Apps und muss nur beim ersten Mal angegeben werden: Solange die Anwendungs-ID dieselbe bleibt, gilt der ausgerollte weiter. Er kann danach aus `settings.env` entfernt werden |
+| `SD_ROTATE_SECRETS` | `0` | `1`: Zugangsdaten erneuern (nicht den Clientschlüssel einer eigenen App-Registrierung für das Postfach) |
 | `SD_KEEP_ENTRA_APP`, `SD_FORCE_DESTROY` | `0` | Für `destroy`: App-Registrierung behalten bzw. auch eine nicht selbst angelegte Ressourcengruppe löschen |
 | `SD_ASSUME_YES` | `0` | `1`: keine Rückfragen (für Automatisierung) |
 
@@ -132,8 +137,8 @@ SD_ENTRA_CLIENT_SECRET=<Schlüssel>
 - **Datenbank:** kein öffentlicher Endpunkt; erreichbar nur aus dem virtuellen Netz der Anwendung. Die Verbindung ist verschlüsselt (`sslmode=require`), die Anwendung prüft dabei das Serverzertifikat.
 - **Eingänge:** Nur die Web-App nimmt Anfragen von außen an, ausschließlich über HTTPS und geschützt durch die Entra-ID-Anmeldung. Redis ist nur innerhalb der Umgebung erreichbar, der Worker hat keinen Eingang.
 - **Speicherkonto und Registry** haben öffentliche Endpunkte, die nur mit Schlüssel bzw. Kennwort zugänglich sind (TLS erzwungen, kein anonymer Zugriff). Wer das einschränken will: siehe Abschnitt 7.
-- **Zugangsdaten:** werden vom Skript zufällig erzeugt, liegen als Geheimnisse der Container Apps in Azure und erscheinen weder in der Ausgabe noch im Repository. Eine lokale Zustandsdatei gibt es nicht; einzige Ausnahme ist der Clientschlüssel einer von Hand vorgegebenen App-Registrierung in `settings.env`. Variablen wie `DATABASE_URL` aus der aufrufenden Shell werden nie übernommen.
-- **Region:** Alle Daten liegen in der gewählten Region; Standard ist Frankfurt.
+- **Zugangsdaten:** werden vom Skript zufällig erzeugt, liegen als Geheimnisse der Container Apps in Azure und erscheinen weder in der Ausgabe noch im Repository. Eine lokale Zustandsdatei gibt es nicht; einzige Ausnahme ist der Clientschlüssel einer von Hand vorgegebenen App-Registrierung in `settings.env` (Anmeldung: bei jedem `deploy`; Postfach: nur beim ersten Mal). Variablen wie `DATABASE_URL` aus der aufrufenden Shell werden nie übernommen.
+- **Region:** Alle Daten liegen in der gewählten Region; Standard ist Frankfurt. Mit eingeschalteter E-Mail-Anbindung tauscht die Anwendung E-Mails mit dem Postfach in Exchange Online aus; was dabei gespeichert wird, beschreibt [MAIL.md](MAIL.md), Abschnitt 8.
 - **Sicherungen:** PostgreSQL sichert automatisch und erlaubt die Wiederherstellung auf einen Zeitpunkt der letzten 14 Tage. **Die Dateifreigabe mit den Anhängen wird nicht automatisch gesichert** – siehe nächster Abschnitt.
 - **Audit-Log:** Die protokollierte IP-Adresse stammt aus dem Eintrag, den Azure Container Apps selbst an `X-Forwarded-For` anhängt; vom Client mitgeschickte Werte werden ignoriert.
 
@@ -141,6 +146,7 @@ SD_ENTRA_CLIENT_SECRET=<Schlüssel>
 
 Diese Punkte hängen von Ihren Vorgaben ab und sind vor dem Betrieb mit echten Kundendaten zu entscheiden:
 
+- **Zugriff auf das Support-Postfach:** Die Berechtigung der App-Registrierung für das Postfach wird in Exchange Online vergeben, beschränkt auf genau dieses Postfach ([MAIL.md](MAIL.md), Abschnitt 3). Das Skript erteilt der App-Registrierung keine Berechtigungen für Microsoft Graph – eine dort erteilte Berechtigung gälte für alle Postfächer des Mandanten.
 - **Zugriff auf feste IP-Adressen beschränken** (Büro, VPN) – die Anwendung ist ein internes Werkzeug:
   ```bash
   az containerapp ingress access-restriction set --name sd-app --resource-group rg-servicedesk \
@@ -162,6 +168,8 @@ Diese Punkte hängen von Ihren Vorgaben ab und sind vor dem Betrieb mit echten K
 | Der Image-Build bricht in einem Dockerfile-Schritt ab | Die Ausgabe zeigt den Schritt. Bitte die letzten Zeilen weitergeben – der Build wurde bisher nur auf Dateiebene nachgestellt |
 | PostgreSQL lässt sich in der Region nicht anlegen | Für manche Abonnements ist die Region gesperrt. Andere EU-Region wählen: `SD_LOCATION=westeurope` mit neuer Ressourcengruppe |
 | „Die App-Registrierung konnte nicht angelegt werden“ | Recht zum Registrieren von Anwendungen fehlt – siehe „Vorhandene App-Registrierung verwenden“ |
+| „… fehlt der Clientschlüssel: Bitte SD_MAIL_GRAPH_CLIENT_SECRET setzen“ | Für die in `SD_MAIL_GRAPH_CLIENT_ID` genannte Registrierung ist noch kein Schlüssel ausgerollt (erste Bereitstellung, andere Registrierung), oder die CLI liefert das vorhandene Geheimnis nicht im Klartext: `SD_MAIL_GRAPH_CLIENT_SECRET` mitgeben. Der Abbruch geschieht, bevor etwas verändert wird |
+| E-Mails werden nicht abgerufen oder nicht gesendet | `status` nennt das ausgerollte Postfach (oder „ausgeschaltet“); den Grund zeigt `logs worker`. Ursachen und Abhilfe: [MAIL.md](MAIL.md), Abschnitt 9. Nach einem `deploy` ohne `SD_MAIL_MAILBOX` ist die Anbindung ausgeschaltet |
 | „Die neue Revision … wird nicht bereit“ | `infra/azure/servicedesk-azure.sh logs app` zeigt den Grund (Migration, Konfiguration, Datenbankverbindung). Nach der Korrektur `deploy` erneut starten |
 | Login endet mit „Für dieses Konto ist kein Zugang eingerichtet“ | Der Anmeldename steht nicht in `SD_ADMIN_EMAILS` und ist nicht als Benutzer angelegt. `SD_ADMIN_EMAILS` korrigieren und `deploy` erneut ausführen |
 | Microsoft meldet „Genehmigung durch Administrator erforderlich“ | Im Mandanten ist die Zustimmung durch Benutzer abgeschaltet: Ein Administrator erteilt sie im Entra Admin Center bei der Unternehmensanwendung „xperteer ServiceDesk“ |
@@ -174,6 +182,7 @@ Diese Punkte ließen sich ohne Azure nicht abschließend klären. Bei allen gilt
 - **Image-Build:** erster echter Lauf des Dockerfiles.
 - **Zertifikatsprüfung der Datenbankverbindung:** Die Anwendung prüft das Serverzertifikat gegen die in Node.js enthaltenen Stammzertifikate. Zeigen die Logs der Web-App beim Start einen Zertifikatsfehler (`self-signed certificate`, `unable to verify`, `altnames`), hilft vorübergehend `SD_PG_SSLMODE=no-verify` (weiterhin verschlüsselt, im privaten Netz). Dann bitte melden – die saubere Lösung ist, das richtige Stammzertifikat mitzugeben.
 - **Schreibrechte auf der Dateifreigabe:** Der Container läuft nicht als root. Schlägt das Hochladen von Anhängen mit `EACCES` fehl, braucht die Einbindung der Freigabe feste Benutzer-IDs.
+- **E-Mail-Anbindung:** Sie wurde noch nie gegen ein echtes Postfach ausgeführt. Was dabei zu beobachten ist, steht in [MAIL.md](MAIL.md), Abschnitte 3.5 und 5.
 - **Zustand des Workers:** Der Worker hat keinen Eingang, Azure kann seine Bereitschaft deshalb nur am laufenden Prozess erkennen. Erreicht er Redis nicht, beendet er sich nach 30 Sekunden mit einer klaren Meldung und wird neu gestartet. Nach `deploy` mit `logs worker` prüfen, dass „Worker gestartet“ erscheint.
 
 ## 10. Trockenlauf
@@ -182,4 +191,4 @@ Diese Punkte ließen sich ohne Azure nicht abschließend klären. Bei allen gilt
 npm run test:infra
 ```
 
-führt beide Azure-Skripte gegen eine Attrappe der Azure CLI aus (`infra/azure/test/mock/az`) und prüft für diese Variante Ablauf, Reihenfolge, Wiederholbarkeit, das Verhalten nach Abbrüchen, den Umgang mit Sonderzeichen in Geheimnissen und die erzeugten Definitionen der Container Apps. Die Attrappe bildet auch nach, dass geänderte Geheimnisse laufende Container erst mit einer neuen Revision erreichen. Benötigt `bash` und `python3` mit PyYAML. Nach Änderungen am Skript bitte ausführen.
+führt beide Azure-Skripte gegen eine Attrappe der Azure CLI aus (`infra/azure/test/mock/az`) und prüft für diese Variante Ablauf, Reihenfolge, Wiederholbarkeit, das Verhalten nach Abbrüchen, den Umgang mit Sonderzeichen in Geheimnissen, die erzeugten Definitionen der Container Apps und die Einstellungen der E-Mail-Anbindung (Prüfung vor dem ersten Anlegen, Variablen und Geheimnis in Web-App und Worker, Ausschalten, keine Graph-Berechtigung für die App-Registrierung). Die Attrappe bildet auch nach, dass geänderte Geheimnisse laufende Container erst mit einer neuen Revision erreichen. Benötigt `bash` und `python3` mit PyYAML. Nach Änderungen am Skript bitte ausführen.

@@ -6,7 +6,7 @@ Basis: `/api/v1`. Authentifizierung über das Sitzungscookie der Anmeldung. Alle
 { "error": { "code": "validation", "message": "Die Eingabe ist ungültig.", "details": [{ "path": "subject", "message": "…" }] } }
 ```
 
-Codes: `unauthorized` (401), `forbidden` (403), `not_found` (404), `conflict` (409), `validation` (400), `too_large` (413), `internal` (500). Daten fremder Kunden liefern grundsätzlich 404. Schreibende Aufrufe aus dem Browser müssen vom eigenen Ursprung stammen. JSON-Anfragen sind auf 2 MB begrenzt. Eingaben werden mit den Zod-Schemata der Module validiert (`src/modules/*/schemas.ts`) – dort steht die verbindliche Definition aller Felder.
+Codes: `unauthorized` (401), `forbidden` (403), `not_found` (404), `conflict` (409), `validation` (400), `too_large` (413), `internal` (500); seit Phase 2 zusätzlich `mail_disabled` (409) und `mail_unavailable` (502), siehe [E-Mail (Phase 2)](#e-mail-phase-2). Daten fremder Kunden liefern grundsätzlich 404. Schreibende Aufrufe aus dem Browser müssen vom eigenen Ursprung stammen. JSON-Anfragen sind auf 2 MB begrenzt. Eingaben werden mit den Zod-Schemata der Module validiert (`src/modules/*/schemas.ts`) – dort steht die verbindliche Definition aller Felder.
 
 `:id` eines Tickets im Pfad darf die interne ID oder die Ticketnummer sein. In Anfragekörpern steht die interne ID (`ticketIds`, `targetTicketId`, `followUpOfTicketId`, `ticketId` bei Anhängen); nur die Zeiterfassung (`ticketId` bei Buchungen, Timern und im Filter) nimmt wahlweise auch die Ticketnummer.
 
@@ -16,10 +16,11 @@ Codes: `unauthorized` (401), `forbidden` (403), `not_found` (404), `conflict` (4
 |---|---|---|
 | `GET /tickets?filter=<json>&viewId=&sort=&dir=&page=&pageSize=` | Liste mit Filter oder gespeicherter Ansicht. Filterfelder u. a. `q`, `status`, `priority`, `assigneeId`, `organizationId`, `categoryId`, `tags`, `billingStatus`, `sla` , `followUp` (`due`, `scheduled`), `due` (`overdue`, `upcoming`) | `ticket.read` |
 | `POST /tickets` | Ticket anlegen (liefert `id`, `number`, `firstCommentId`). Anhänge werden anschließend mit `ticketId` und `commentId = firstCommentId` hochgeladen. `followUpOfTicketId` legt ein Folgeticket mit Verknüpfung an | `ticket.write` |
-| `GET /tickets/:id` | Ticket mit Kunde, Vertrag, SLA, Verknüpfungen, Zeitsummen | `ticket.read` |
-| `PATCH /tickets/:id` | Eigenschaften ändern (Status, Priorität, Bearbeiter, Tags, Fälligkeit, Wiedervorlage …). Geschlossene Tickets: 409 | `ticket.write` |
-| `GET /tickets/:id/timeline` | Nachrichten und Änderungsprotokoll | `ticket.read` |
-| `POST /tickets/:id/comments` | Nachricht: `PUBLIC_REPLY`, `INTERNAL_NOTE` oder `CUSTOMER_MESSAGE`, optional `setStatus` und `attachmentIds` (eigene, zuvor hochgeladene Dateien desselben Tickets) | `ticket.write` |
+| `GET /tickets/:id` | Ticket mit Kunde, Vertrag, SLA, Verknüpfungen, Zeitsummen; seit Phase 2 mit `ccEmails` | `ticket.read` |
+| `PATCH /tickets/:id` | Eigenschaften ändern (Status, Priorität, Bearbeiter, Tags, Fälligkeit, Wiedervorlage, `ccEmails` …). Geschlossene Tickets: 409 | `ticket.write` |
+| `GET /tickets/:id/timeline` | Nachrichten und Änderungsprotokoll; seit Phase 2 trägt jede Nachricht das Feld `mail` | `ticket.read` |
+| `POST /tickets/:id/comments` | Nachricht: `PUBLIC_REPLY`, `INTERNAL_NOTE` oder `CUSTOMER_MESSAGE`, optional `setStatus` und `attachmentIds` (eigene, zuvor hochgeladene Dateien desselben Tickets); öffentliche Antworten optional mit `email` (Versand per E-Mail). Antwort 201: `{ id, visibility, mailMessageId }` | `ticket.write` |
+| `GET /tickets/:id/mail` | Angaben für den Antwort-Editor (Empfänger, CC, Signatur, Betreff) – siehe E-Mail (Phase 2) | `ticket.read` |
 | `POST /tickets/:id/merge` | In `targetTicketId` zusammenführen | `ticket.write` |
 | `POST /tickets/:id/links`, `DELETE /tickets/:id/links/:linkId` | Verknüpfung anlegen, entfernen | `ticket.write` |
 | `POST /tickets/bulk` | Massenänderung für bis zu 200 Tickets | `ticket.write` |
@@ -32,7 +33,7 @@ Codes: `unauthorized` (401), `forbidden` (403), `not_found` (404), `conflict` (4
 |---|---|---|
 | `GET/POST /organizations`, `GET/PATCH /organizations/:id` | Kunden. `defaultHourlyRateCents` ändert nur, wer `contract.write` hat; Anlegen sowie `customerNumber` und `domains` nur mit Zugriff auf alle Kunden | `customer.read` / `customer.write` |
 | `GET /organizations/:id/options` | Aktive Ansprechpartner und aktuell gültige Verträge für Auswahlfelder | `customer.read` |
-| `POST /organizations/:id/contacts`, `PATCH /contacts/:id` | Ansprechpartner | `customer.write` |
+| `POST /organizations/:id/contacts`, `PATCH /contacts/:id` | Ansprechpartner. Seit Phase 2 bestimmt `email`, welchem Kunden eingehende E-Mails zugeordnet werden: Benutzer mit eingeschränktem Kundenumfang können keine Adresse hinterlegen, die bereits Ansprechpartner oder Domain eines anderen Kunden ist (403) | `customer.write` |
 | `POST /organizations/:id/contracts`, `PUT /contracts/:id` | Supportverträge (vollständiger Ersatz inkl. Sätze) | `contract.write` |
 
 ## Anhänge
@@ -42,6 +43,305 @@ Codes: `unauthorized` (401), `forbidden` (403), `not_found` (404), `conflict` (4
 | `POST /attachments` | `multipart/form-data` mit `file`, `ticketId`, optional `commentId` (nur eigene Nachrichten) |
 | `GET /attachments/:id[?inline=1]` | Download; `inline` nur für PNG, JPEG, GIF, WebP |
 | `DELETE /attachments/:id` | Eigenen, noch nicht zugeordneten Upload entfernen |
+
+## E-Mail (Phase 2)
+
+Der ServiceDesk ruft das Support-Postfach über Microsoft Graph ab (Hintergrundjob `mail.sync`) und sendet öffentliche Antworten darüber (Job `mail.send`). Ohne die Umgebungsvariable `MAIL_MAILBOX` ist die Anbindung ausgeschaltet: Alle Routen dieses Abschnitts bleiben erreichbar, `GET /mail/status` liefert `enabled: false`, und ein Versandwunsch wird mit `mail_disabled` abgelehnt. Ein Administrator kann die Anbindung zusätzlich pausieren (`isActive: false` in den Postfach-Einstellungen).
+
+Gemeinsame Typen und Regeln:
+
+```ts
+type MailAddress = { address: string; name: string | null };   // address immer in Kleinbuchstaben
+type MailDirection = "INBOUND" | "OUTBOUND";
+type MailStatus =
+  | "PROCESSED" | "UNASSIGNED" | "IGNORED"   // nur Eingang: zugeordnet · wartet auf manuelle Zuordnung · aussortiert
+  | "QUEUED" | "SENDING" | "SENT"            // nur Ausgang: vorgemerkt · Entwurf liegt im Postfach · an Exchange übergeben
+  | "FAILED";                                 // Eingang: Verarbeitung fehlgeschlagen · Ausgang: Versand oder Zustellung fehlgeschlagen
+```
+
+- Zeitpunkte sind ISO-8601-Zeichenketten in UTC oder `null`.
+- `bodyHtml` ist stets bereinigtes HTML (nur Textformatierung, keine entfernten Inhalte). Eingebettete Bilder aus E-Mails verweisen auf Anhänge des Systems: `<img src="/api/v1/attachments/<id>?inline=1" alt="…">`; nicht übernommene Bilder erscheinen als Text `[Bild: <Alternativtext>]`.
+- „Zuordnen“ (Liste nicht zugeordneter E-Mails, Zuordnen, Aussortieren, erneut Verarbeiten) darf nur, wer **alle Kunden** sehen darf und `ticket.write` hat (Administratoren und Agenten ohne Kundenbeschränkung). `GET /mail/status` liefert dazu `canTriage`. Für andere Benutzer antworten diese Routen mit 403; einzelne nicht zugeordnete E-Mails mit 404.
+- E-Mails, die zu einem Ticket gehören, sieht, wer den Kunden des Tickets sehen darf – sonst 404.
+- Seitenweise Listen: `limit` (1–100, Standard 50) und `cursor`; die Antwort enthält `nextCursor` (`string` oder `null` = keine weitere Seite). Für die nächste Seite `cursor=<nextCursor>` senden.
+
+Zusätzliche Fehlercodes:
+
+| Code | HTTP | Bedeutung |
+|---|---|---|
+| `mail_disabled` | 409 | Die E-Mail-Anbindung ist nicht eingerichtet (`MAIL_MAILBOX` fehlt) oder vom Administrator pausiert. `message` nennt den Grund |
+| `mail_unavailable` | 502 | Microsoft Graph ist nicht erreichbar oder verweigert den Zugriff (nur bei Zuordnen und erneut Verarbeiten, die das Postfach lesen). `message` ist eine deutsche, für Administratoren verständliche Beschreibung; der Vorgang kann wiederholt werden |
+
+### Übersicht der Routen
+
+| Methode und Pfad | Zweck | Berechtigung |
+|---|---|---|
+| `GET /mail/status` | Zustand der Anbindung und Zähler | angemeldet |
+| `GET /tickets/:id/mail` | Angaben für den Antwort-Editor | `ticket.read`, Kunde des Tickets |
+| `POST /tickets/:id/comments` mit `email` | Öffentliche Antwort zusätzlich per E-Mail senden | `ticket.write`, Kunde des Tickets |
+| `PATCH /tickets/:id` mit `ccEmails` | Standard-CC-Empfänger des Tickets pflegen | `ticket.write`, Kunde des Tickets |
+| `GET /mail/messages/:id` | Einzelne E-Mail mit vollständigem Inhalt („Original anzeigen“) | `ticket.read`; mit Ticket: Kunde des Tickets, ohne Ticket: Zuordnen |
+| `GET /mail/inbox` | Eingegangene E-Mails ohne Ticket (Zuordnungsliste) | `ticket.read` + Zuordnen |
+| `POST /mail/messages/:id/assign` | E-Mail einem Ticket oder Kunden zuordnen | `ticket.write` + Zuordnen |
+| `POST /mail/messages/:id/ignore` | E-Mail aussortieren | `ticket.write` + Zuordnen |
+| `POST /mail/messages/:id/reprocess` | Fehlgeschlagene oder aussortierte E-Mail erneut verarbeiten | `ticket.write` + Zuordnen |
+| `GET /mail/outbox` | Ausgehende E-Mails im eigenen Kundenumfang | `ticket.read` |
+| `POST /mail/messages/:id/retry` | Fehlgeschlagene ausgehende E-Mail erneut senden | `ticket.write`, Kunde des Tickets |
+| `GET /reply-templates` | Aktive Antwortvorlagen | angemeldet |
+| `GET/POST /admin/reply-templates`, `PATCH/DELETE /admin/reply-templates/:id` | Antwortvorlagen verwalten | `catalog.manage` (Administratoren) |
+| `GET/PATCH /admin/mail/settings` | Postfach-Einstellungen (Signatur, Anzeigename, Pause) | `mail.manage` (Administratoren) |
+| `POST /mail/test` | Verbindungstest gegen Microsoft Graph | `mail.manage` (Administratoren) |
+
+Die eigenen Berechtigungen stehen wie bisher in `GET /meta` unter `me.permissions` (neu: `mail.manage`).
+
+### Zustand: `GET /mail/status`
+
+```ts
+{
+  enabled: boolean;              // false: MAIL_MAILBOX nicht gesetzt
+  canTriage: boolean;            // darf der Benutzer nicht zugeordnete E-Mails bearbeiten?
+  mailbox: null | {              // null genau dann, wenn enabled = false
+    address: string;
+    displayName: string | null;
+    isActive: boolean;           // false: vom Administrator pausiert – kein Abruf, kein Versand
+    lastSyncAt: string | null;   // letzte vollständige Synchronisation
+    lastSyncError: string | null;   // deutsche Fehlermeldung des letzten Laufs; null nach einem erfolgreichen Lauf
+    lastSyncErrorAt: string | null;
+    syncFromAt: string | null;   // ältere Nachrichten des Postfachs werden nie importiert; null, bis der Worker das Postfach eingerichtet hat
+  };
+  counts: {
+    unassigned: number;          // Eingang, Status UNASSIGNED – 0 für Benutzer ohne Zuordnungsrecht
+    failedInbound: number;       // Eingang, Status FAILED – 0 für Benutzer ohne Zuordnungsrecht
+    failedOutbound: number;      // Ausgang, Status FAILED – im eigenen Kundenumfang
+    queuedOutbound: number;      // Ausgang, Status QUEUED oder SENDING – im eigenen Kundenumfang
+  };
+}
+```
+
+### Antworten per E-Mail
+
+**`GET /tickets/:id/mail`** – vor dem Öffnen des Antwort-Editors abrufen:
+
+```ts
+{
+  enabled: boolean;              // kann jetzt per E-Mail gesendet werden? (eingerichtet und nicht pausiert)
+  mailbox: string | null;        // Absenderadresse (Support-Postfach); null, wenn nicht eingerichtet
+  defaultTo: MailAddress[];      // Vorschlag für „An“: Ansprechpartner des Tickets, sonst Absender der jüngsten Kunden-E-Mail (0 oder 1 Eintrag)
+  ccEmails: string[];            // Vorschlag für „CC“: Ticket.ccEmails ohne Postfach und ohne defaultTo
+  suggestions: MailAddress[];    // Auswahl für die Eingabefelder: aktive Ansprechpartner des Kunden, danach Adressen aus dem E-Mail-Verlauf
+  signaturePreviewHtml: string;  // Signatur mit den Angaben des angemeldeten Benutzers ("" = keine Signatur)
+  subjectPreview: string;        // Betreff, den die E-Mail tragen wird, z. B. "AW: Druckproblem [SD-1042]"
+  limits: { to: number; cc: number; attachmentsMb: number };   // derzeit 10, 20 und MAIL_MAX_ATTACHMENTS_MB (Standard 20)
+}
+```
+
+**`POST /tickets/:id/comments`** – der Anfragekörper kennt zusätzlich:
+
+```ts
+email?: {
+  send: boolean;       // false: wie ohne `email`
+  to?: string[];       // 1–10 Adressen, Pflicht bei send = true
+  cc?: string[];       // 0–20 Adressen
+}
+```
+
+- Nur mit `kind: "PUBLIC_REPLY"`. `send: true` bei `INTERNAL_NOTE` oder `CUSTOMER_MESSAGE`: 400 `validation` („Interne Notizen können nicht per E-Mail versendet werden.“) – es wird nichts gespeichert. Die Datenbank verhindert den Versand interner Notizen zusätzlich selbst.
+- Adressen werden geprüft, klein geschrieben und dedupliziert; eine Adresse aus `to` entfällt in `cc`. Ungültige Adresse, leeres `to`, mehr als 10/20 Einträge oder das Support-Postfach selbst als Empfänger: 400 `validation`.
+- Die Anhänge der Antwort (`attachmentIds`) werden mitgesendet. Sind sie zusammen größer als `limits.attachmentsMb`: 400 `validation` – die Uploads bleiben für einen neuen Versuch erhalten.
+- Anbindung nicht eingerichtet oder pausiert: 409 `mail_disabled`.
+- Erfolg: 201 `{ id: string, visibility: "PUBLIC", mailMessageId: string }` (`mailMessageId: null` ohne Versand). Die E-Mail ist damit zum Versand vorgemerkt (`QUEUED`) – Empfänger, Betreff und Inhalt (Antworttext, eingebettete Bilder durch ihren Alternativtext ersetzt, darunter die Signatur) stehen fest. Der Versand folgt innerhalb weniger Sekunden im Hintergrund; den Fortschritt zeigt `mail.status` im Verlauf. `Ticket.ccEmails` wird auf die verwendete CC-Liste gesetzt.
+
+**`PATCH /tickets/:id`** nimmt `ccEmails: string[]` an (höchstens 20 gültige Adressen; werden klein geschrieben und dedupliziert, ungültige: 400). `GET /tickets/:id` liefert `ccEmails: string[]`. Eingehende E-Mails ergänzen die Liste um ihre weiteren Empfänger (An/CC ohne Postfach und Absender), sofern der Absender zum Kunden des Tickets gehört.
+
+### Verlauf: Feld `mail` je Nachricht
+
+`GET /tickets/:id/timeline` liefert in `comments[]` zusätzlich `mail` (`null`, wenn zur Nachricht keine E-Mail gehört):
+
+```ts
+// eingegangene E-Mail (Kundennachricht; bei einem Unzustellbarkeitsbericht eine interne Systemnotiz)
+{ direction: "INBOUND"; messageId: string; subject: string; from: MailAddress; to: MailAddress[]; cc: MailAddress[]; receivedAt: string | null }
+
+// per E-Mail gesendete öffentliche Antwort
+{
+  direction: "OUTBOUND"; messageId: string; subject: string;
+  status: "QUEUED" | "SENDING" | "SENT" | "FAILED";
+  statusReason: string | null;    // z. B. "Versuch 2 von 5 fehlgeschlagen: …", "Versand fehlgeschlagen: …", "Unzustellbar: …"
+  to: MailAddress[]; cc: MailAddress[];
+  sentAt: string | null;
+  attempts: number;               // bisherige Fehlversuche (höchstens 5)
+  lastError: string | null;
+  nextAttemptAt: string | null;   // bei QUEUED/SENDING: nächster automatischer Versuch; bei FAILED null; bei SENT ohne Bedeutung
+}
+```
+
+`messageId` ist die Kennung für `GET /mail/messages/:id` („Original anzeigen“) und – bei `status: "FAILED"` – für `POST /mail/messages/:id/retry`. Bei Kundennachrichten ohne bekannten Ansprechpartner ist `authorName` der Name bzw. die Adresse aus der E-Mail. In `events[]` erscheinen zusätzlich die Aktionen `mail.assign`, `mail.retry` und `mail.delivery_failed`.
+
+### Einzelne E-Mail: `GET /mail/messages/:id`
+
+```ts
+{
+  id: string; direction: MailDirection; status: MailStatus; statusReason: string | null;
+  subject: string;
+  from: MailAddress;               // Ausgang: das Support-Postfach
+  to: MailAddress[]; cc: MailAddress[];
+  replyTo: string | null;          // Reply-To-Adresse des Absenders
+  receivedAt: string | null; sentAt: string | null;
+  bodyHtml: string;                // vollständige bereinigte E-Mail (Eingang, mit zitiertem Verlauf) bzw. genau der gesendete Inhalt (Ausgang)
+  hasAttachments: boolean;
+  attachments: { id: string; fileName: string; mimeType: string; sizeBytes: number }[];   // Anhänge der zugehörigen Ticketnachricht; leer ohne Ticket
+  headers: Record<string, string>; // Auswahl der Kopfzeilen in Kleinbuchstaben, z. B. "message-id", "auto-submitted", "return-path"
+  internetMessageId: string | null;
+  attempts: number; lastError: string | null; nextAttemptAt: string | null;
+  ticket: null | { id: string; number: number; subject: string; status: TicketStatus; organization: { id: string; name: string } };
+  commentId: string | null;
+  suggestions: null | {            // nur für eingegangene E-Mails ohne Ticket
+    senderDomain: string;
+    senderDomainIsPublic: boolean; // Freemail-Domain: kann keinem Kunden als Domain hinterlegt werden
+    organizations: { id: string; name: string; isActive: boolean; match: "contact" | "domain"; contact: { id: string; name: string; isActive: boolean } | null }[];
+  };
+}
+```
+
+Fehler: 404 `not_found` (unbekannt oder außerhalb des eigenen Umfangs).
+
+### Zuordnung nicht zugeordneter E-Mails
+
+**`GET /mail/inbox?status=UNASSIGNED|IGNORED|FAILED&limit=&cursor=`** (`status` Standard `UNASSIGNED`; neueste zuerst):
+
+```ts
+{
+  items: {
+    id: string; from: MailAddress; subject: string; receivedAt: string | null;
+    preview: string;               // erste 200 Zeichen des Textes
+    hasAttachments: boolean;       // Anhänge liegen bis zur Zuordnung nur im Postfach
+    status: "UNASSIGNED" | "IGNORED" | "FAILED";
+    statusReason: string | null;   // z. B. "Der Absender ist keinem Kunden zugeordnet.", "Automatisch erzeugte Nachricht (Auto-Submitted: auto-replied)"
+    attempts: number;              // nur bei FAILED von Belang: bisherige Verarbeitungsversuche (höchstens 5)
+    nextAttemptAt: string | null;  // nächster automatischer Versuch; null = keiner mehr
+  }[];
+  nextCursor: string | null;
+}
+```
+
+Fehler: 403 `forbidden` (kein Zuordnungsrecht), 400 `validation` (unbekannter `status`).
+
+**`POST /mail/messages/:id/assign`** – genau eine der beiden Formen (weitere Felder: 400):
+
+```ts
+{ ticketId: string }                 // interne ID oder Ticketnummer: E-Mail wird Kundennachricht dieses Tickets
+// oder
+{
+  organizationId: string;            // neues Ticket für diesen Kunden (Kanal E-Mail, Betreff aus der E-Mail)
+  contactId?: string;                // vorhandener Ansprechpartner des Kunden als Verfasser …
+  newContact?: { lastName: string; firstName?: string | null; phone?: string | null; mobile?: string | null; position?: string | null };   // … oder neuer Ansprechpartner mit der Absenderadresse (nicht beides; verlangt `customer.write`)
+  addDomain?: boolean;               // Domain des Absenders beim Kunden hinterlegen (verlangt `customer.write`)
+}
+```
+
+Ohne `contactId` und `newContact` wird ein aktiver Ansprechpartner des Kunden mit der Absenderadresse verwendet, falls es ihn gibt; sonst bleibt das Ticket ohne Ansprechpartner. Die Anhänge werden bei der Zuordnung aus dem Postfach geholt; existiert die E-Mail dort nicht mehr, entsteht das Ticket aus dem gespeicherten Text mit einem sichtbaren Hinweis.
+
+Antwort 200:
+
+```ts
+{ mailMessageId: string; ticketId: string; ticketNumber: number; commentId: string; createdTicket: boolean; alreadyAssigned: boolean }
+```
+
+Der Aufruf ist wiederholbar: Eine bereits zugeordnete E-Mail liefert mit demselben Ziel ihr Ticket (`alreadyAssigned: true`, `createdTicket: false`). Fehler:
+
+| Status / Code | Anlass |
+|---|---|
+| 400 `validation` | Ansprechpartner gehört nicht zum Kunden; Kunde deaktiviert; `addDomain` mit Freemail-Domain; E-Mail ohne gültigen Absender; fehlerhafter Anfragekörper |
+| 403 `forbidden` | kein Zuordnungsrecht; `newContact` oder `addDomain` ohne `customer.write` |
+| 404 `not_found` | E-Mail, Ticket oder Kunde unbekannt |
+| 409 `conflict` | E-Mail ist nicht (mehr) im Status `UNASSIGNED` oder bereits einem anderen Ziel zugeordnet; Ticket geschlossen oder zusammengeführt; Domain bereits bei einem anderen Kunden hinterlegt |
+| 502 `mail_unavailable` | Postfach vorübergehend nicht lesbar – nichts wurde geändert |
+
+**`POST /mail/messages/:id/ignore`** – Körper `{}` oder `{ "reason": "…" }` (höchstens 200 Zeichen). Antwort `{ id: string, status: "IGNORED" }`; wiederholbar. Nur für `UNASSIGNED` (sonst 409). Im Postfach bleibt die E-Mail unverändert.
+
+**`POST /mail/messages/:id/reprocess`** – ohne Körper; für eingegangene E-Mails ohne Ticket im Status `FAILED` oder `IGNORED` (sonst 409; mit Ticket 404). Aussortierte E-Mails werden dabei wie gewöhnliche behandelt (die Prüfung auf automatische Nachrichten entfällt). Antwort:
+
+```ts
+{ id: string; status: MailStatus; statusReason: string | null; outcome: "ticket" | "reply" | "unassigned" | "ignored" | "bounce"; ticketId: string | null; ticketNumber: number | null }
+```
+
+Fehler wie oben, zusätzlich 409, wenn die E-Mail im Postfach nicht mehr existiert und nie vollständig gespeichert wurde.
+
+### Ausgang
+
+**`GET /mail/outbox?status=FAILED|QUEUED|SENDING|SENT&limit=&cursor=`** (`status` Standard `FAILED`; neueste zuerst; nur Tickets im eigenen Kundenumfang):
+
+```ts
+{
+  items: {
+    id: string; status: "FAILED" | "QUEUED" | "SENDING" | "SENT"; statusReason: string | null;
+    subject: string; to: MailAddress[]; cc: MailAddress[];
+    attempts: number; lastError: string | null; nextAttemptAt: string | null;
+    sentAt: string | null; createdAt: string;
+    commentId: string | null;
+    ticket: { id: string; number: number; subject: string; status: TicketStatus; organization: { id: string; name: string } } | null;
+  }[];
+  nextCursor: string | null;
+}
+```
+
+**`POST /mail/messages/:id/retry`** – ohne Körper; stellt eine ausgehende E-Mail im Status `FAILED` mit unveränderten Empfängern und unverändertem Inhalt erneut in den Versand. Antwort `{ id: string, status: "QUEUED" }`. Fehler: 404 (unbekannt, keine ausgehende E-Mail oder fremder Kunde), 409 `conflict` (nicht im Status `FAILED`), 409 `mail_disabled`.
+
+Ablauf des Versands, soweit für die Anzeige von Belang: `QUEUED` → `SENDING` → `SENT`. Vorübergehende Fehler werden nach 1, 5, 15 und 60 Minuten erneut versucht (`attempts`, `nextAttemptAt`, `statusReason`); nach dem fünften Fehlversuch, bei dauerhaften Fehlern (ungültiger Empfänger, fehlende Berechtigung) sofort, wird die E-Mail `FAILED`. Geht zu einer gesendeten E-Mail ein Unzustellbarkeitsbericht ein, wechselt sie ebenfalls auf `FAILED` (`statusReason` beginnt mit „Unzustellbar:“), und im Ticket entsteht eine interne Systemnotiz.
+
+### Antwortvorlagen
+
+| Methode und Pfad | Anfrage | Antwort |
+|---|---|---|
+| `GET /reply-templates` | – | `{ id: string, name: string, bodyHtml: string }[]` – nur aktive, sortiert nach `sortOrder`, dann Name |
+| `GET /admin/reply-templates` | – | `{ id, name, bodyHtml, isActive: boolean, sortOrder: number, createdAt, updatedAt, createdBy: { id, name } \| null }[]` |
+| `POST /admin/reply-templates` | `{ name: string (2–120), bodyHtml: string (1–100.000), isActive?: boolean, sortOrder?: number (0–10.000) }` | 201 `{ id }` |
+| `PATCH /admin/reply-templates/:id` | beliebige Teilmenge derselben Felder | `{ id }` |
+| `DELETE /admin/reply-templates/:id` | – | 204 |
+
+`bodyHtml` wird wie Nachrichten bereinigt; eine leere Vorlage: 400. Doppelter Name: 409 `conflict`. Unbekannte Vorlage: 404.
+
+### Postfach-Einstellungen und Verbindungstest
+
+**`GET /admin/mail/settings`** und **`PATCH /admin/mail/settings`** liefern:
+
+```ts
+{
+  enabled: boolean;                 // false: MAIL_MAILBOX nicht gesetzt (dann sind alle übrigen Felder null bzw. Vorgaben)
+  address: string | null;           // nur lesbar (Umgebungsvariable MAIL_MAILBOX)
+  displayName: string | null;       // Bezeichnung des Postfachs im ServiceDesk (den Absendernamen der E-Mails bestimmt Exchange)
+  isActive: boolean;                // false = pausiert: kein Abruf, kein Versand; vorgemerkte E-Mails bleiben liegen
+  signatureHtml: string | null;     // bereinigtes HTML mit Platzhaltern
+  signaturePreviewHtml: string;     // Vorschau mit den Angaben des angemeldeten Benutzers
+  placeholders: string[];           // ["{{agent.name}}", "{{agent.email}}"]
+  syncFromAt: string | null;        // nur lesbar
+}
+```
+
+`PATCH` nimmt eine beliebige Teilmenge von `{ displayName: string | null (höchstens 120), signatureHtml: string | null (höchstens 20.000), isActive: boolean }`. Die Signatur wird bereinigt (Bilder entfallen); leer oder `null` entfernt sie. Ohne eingerichtete Anbindung: 409 `mail_disabled`.
+
+**`POST /mail/test`** – ohne Körper; führt echte Aufrufe gegen Microsoft Graph aus, sendet aber nichts (ein Testentwurf wird angelegt und sofort wieder gelöscht). Antwort immer 200:
+
+```ts
+{
+  ok: boolean;                      // false, sobald ein Schritt fehlgeschlagen ist
+  steps: { step: "Konfiguration" | "Anmeldung" | "Postfach" | "Lesen" | "Schreiben" | "Senden"; ok: boolean | null; message: string }[];
+}
+```
+
+Die Schritte erscheinen in dieser Reihenfolge; nach einem Fehlschlag von „Konfiguration“, „Anmeldung“ oder „Postfach“ endet die Liste. `ok: null` bedeutet „nicht prüfbar“ (betrifft „Senden“, wenn die Sendeberechtigung nur in Exchange Online vergeben ist und deshalb nicht im Zugriffstoken steht). `message` ist ein deutscher, anzeigefertiger Satz.
+
+### Benachrichtigungen
+
+`GET /notifications` liefert je Eintrag zusätzlich `mailMessageId: string | null`. Neue Werte für `type`:
+
+| `type` | Anlass und Empfänger | Ziel in der Oberfläche |
+|---|---|---|
+| `TICKET_CREATED_BY_EMAIL` | Neues Ticket aus einer E-Mail – alle aktiven Benutzer mit Zugriff auf den Kunden | Ticket (`ticketNumber`) |
+| `CUSTOMER_REPLY` | Kundenantwort per E-Mail – Bearbeiter des Tickets; ohne Bearbeiter alle aktiven Benutzer mit Zugriff auf den Kunden | Ticket (`ticketNumber`) |
+| `MAIL_UNASSIGNED` | E-Mail ohne Kundenzuordnung (`title` „E-Mail ohne Kundenzuordnung“) oder endgültig nicht verarbeitbare E-Mail (`title` „E-Mail konnte nicht verarbeitet werden“) – alle aktiven Benutzer mit Zuordnungsrecht | E-Mail in der Zuordnungsliste (`mailMessageId`, `ticketNumber` ist `null`) |
+| `MAIL_DELIVERY_FAILED` | Versand endgültig fehlgeschlagen (Verfasser der Antwort) oder Unzustellbarkeitsbericht (Verfasser und Bearbeiter) | Ticket (`ticketNumber`) |
+
+Wer eine E-Mail selbst zuordnet, erhält dafür keine Benachrichtigung; mit der Zuordnung oder dem Aussortieren gelten die offenen `MAIL_UNASSIGNED`-Meldungen zu dieser E-Mail als gelesen. Deutsche Bezeichnungen und die Zielermittlung stehen in `src/lib/labels.ts` (`NOTIFICATION_TYPE_LABEL`, `MAIL_STATUS_LABEL`, `MAIL_DIRECTION_LABEL`, `notificationTarget`).
 
 ## Zeiterfassung
 

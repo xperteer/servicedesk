@@ -75,6 +75,11 @@ describe("Zeitpläne der Hintergrundjobs", () => {
       await queue.removeJobScheduler("sla.scan");
       expect(await ensureSchedulers(queue)).toEqual(["sla.scan"]);
 
+      // Geändertes Intervall in der Konfiguration (z. B. MAIL_SYNC_INTERVAL_SECONDS): Der Zeitplan wird angepasst.
+      await queue.upsertJobScheduler("mail.sync", { every: 30_000 }, { name: "mail.sync" });
+      expect(await ensureSchedulers(queue)).toEqual([]);
+      expect((await queue.getJobSchedulers(0, -1)).find((s) => s.key === "mail.sync")?.every).toBe(JOBS["mail.sync"].everyMs);
+
       // Redis hat alle Daten der Queue verloren (z. B. Neustart ohne Persistenz).
       await queue.obliterate({ force: true });
       expect(await queue.getJobSchedulersCount()).toBe(0);

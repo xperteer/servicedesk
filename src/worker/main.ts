@@ -7,6 +7,7 @@ import { Queue, Worker } from "bullmq";
 import { disconnectDb } from "@/lib/db";
 import { env } from "@/lib/env";
 import { logger } from "@/lib/logger";
+import { ensureMailbox, mailConfig } from "@/modules/mail/mailbox";
 import { JOBS, type JobName } from "./jobs";
 import { QUEUE_NAME, redisConnection } from "./queue";
 import { ensureSchedulers } from "./schedulers";
@@ -37,6 +38,19 @@ async function main() {
   // Verbindungsfehler während des Wartens protokollieren statt als unbehandeltes Ereignis abzustürzen.
   queue.on("error", (err) => logger.error({ err: err.message }, "Redis-Verbindung der Queue gestört"));
   await waitForRedis(queue, Number(process.env.WORKER_REDIS_TIMEOUT_MS ?? 30_000));
+
+  // E-Mail-Anbindung: Postfach-Zeile sicherstellen. Ab ihrem Anlegezeitpunkt werden eingehende Nachrichten übernommen.
+  if (mailConfig()) {
+    try {
+      const mailbox = await ensureMailbox();
+      logger.info({ mailbox: mailbox.address, syncFromAt: mailbox.syncFromAt, intervalSeconds: env().MAIL_SYNC_INTERVAL_SECONDS }, "E-Mail-Anbindung aktiv");
+    } catch (err) {
+      // Kein Grund, den Start abzubrechen: Der Job `mail.sync` legt die Zeile bei seinem nächsten Lauf an.
+      logger.error({ err }, "Postfach konnte beim Start nicht eingerichtet werden");
+    }
+  } else {
+    logger.info("E-Mail-Anbindung ausgeschaltet (MAIL_MAILBOX nicht gesetzt)");
+  }
 
   // Wiederkehrende Jobs registrieren (idempotent – mehrere Worker-Instanzen sind unkritisch).
   await ensureSchedulers(queue);

@@ -254,6 +254,48 @@ check_number() { # <name> <wert> <min> <max>
   fi
 }
 
+# E-Mail-Anbindung: Angaben prüfen – mit denselben Grenzen wie die Anwendung (src/lib/env.ts) – und den
+# Clientschlüssel einer eigenen App-Registrierung für das Postfach klären. Ergebnis: MAIL_MAILBOX (leer =
+# ausgeschaltet) und MAIL_CLIENT_SECRET.
+read_mail_config() {
+  check_plain MAIL_MAILBOX "$MAIL_MAILBOX"
+  check_plain MAIL_GRAPH_TENANT_ID "$MAIL_GRAPH_TENANT_ID"
+  check_plain MAIL_GRAPH_CLIENT_ID "$MAIL_GRAPH_CLIENT_ID"
+  check_plain MAIL_GRAPH_CLIENT_SECRET "$NEW_MAIL_CLIENT_SECRET"
+  # Die Anwendung vergleicht Adressen in Kleinbuchstaben.
+  MAIL_MAILBOX="${MAIL_MAILBOX,,}"
+  if [[ -n "$MAIL_MAILBOX" ]] && ! [[ "$MAIL_MAILBOX" =~ ^[a-z0-9_+-]+(\.[a-z0-9_+-]+)*@([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]]; then
+    die "MAIL_MAILBOX ist keine gültige E-Mail-Adresse (erwartet: die Adresse des Support-Postfachs, z. B. support@firma.de; angegeben: „$MAIL_MAILBOX“)."
+  fi
+  [[ "$MAIL_TICKET_TAG" =~ ^[A-Z0-9]{2,8}$ ]] || die "MAIL_TICKET_TAG muss aus 2 bis 8 Großbuchstaben oder Ziffern bestehen (A–Z, 0–9; angegeben: „$MAIL_TICKET_TAG“)."
+  check_number MAIL_SYNC_INTERVAL_SECONDS "$MAIL_SYNC_INTERVAL_SECONDS" 30 3600
+  check_number MAIL_MAX_ATTACHMENTS_MB "$MAIL_MAX_ATTACHMENTS_MB" 1 100
+  MAIL_SYNC_INTERVAL_SECONDS="$((10#$MAIL_SYNC_INTERVAL_SECONDS))"
+  MAIL_MAX_ATTACHMENTS_MB="$((10#$MAIL_MAX_ATTACHMENTS_MB))"
+  # Ein Schlüssel ohne zugehörige Anwendungs-ID würde stillschweigend mit der App-Registrierung der Anmeldung kombiniert.
+  [[ -z "$NEW_MAIL_CLIENT_SECRET" || -n "$MAIL_GRAPH_CLIENT_ID" ]] ||
+    die "MAIL_GRAPH_CLIENT_SECRET ist nur zusammen mit MAIL_GRAPH_CLIENT_ID zulässig. Ohne beide Angaben verwendet die E-Mail-Anbindung die App-Registrierung der Anmeldung (ENTRA_CLIENT_ID)."
+
+  MAIL_CLIENT_SECRET=""
+  if [[ -z "$MAIL_MAILBOX" ]]; then
+    if [[ -n "$MAIL_GRAPH_TENANT_ID$MAIL_GRAPH_CLIENT_ID$NEW_MAIL_CLIENT_SECRET$(cfg MAIL_TICKET_TAG)$(cfg MAIL_SYNC_INTERVAL_SECONDS)$(cfg MAIL_MAX_ATTACHMENTS_MB)" ]]; then
+      info "Hinweis: MAIL_MAILBOX fehlt – die E-Mail-Anbindung bleibt ausgeschaltet; die übrigen MAIL_-Angaben werden nicht übernommen."
+    fi
+    return 0
+  fi
+  [[ -n "$MAIL_GRAPH_CLIENT_ID" ]] || return 0
+  # Eigene App-Registrierung für das Postfach: neuer Schlüssel aus der Konfiguration – sonst der vorhandene,
+  # sofern er zur selben Registrierung gehört (wie beim Clientschlüssel der Anmeldung).
+  MAIL_CLIENT_SECRET="$NEW_MAIL_CLIENT_SECRET"
+  if [[ -z "$MAIL_CLIENT_SECRET" && "$(file_value "$ENV_FILE" MAIL_GRAPH_CLIENT_ID)" == "$MAIL_GRAPH_CLIENT_ID" ]]; then
+    MAIL_CLIENT_SECRET="$(file_value "$ENV_FILE" MAIL_GRAPH_CLIENT_SECRET)"
+  fi
+  if [[ -z "$MAIL_CLIENT_SECRET" ]]; then
+    printf '\nSERVICEDESK_NEED_MAIL_CLIENT_SECRET\n' >&2
+    die "Für die App-Registrierung des Postfachs ($MAIL_GRAPH_CLIENT_ID) liegt auf diesem Host kein Clientschlüssel vor. Bitte MAIL_GRAPH_CLIENT_SECRET in der Konfiguration angeben."
+  fi
+}
+
 read_config() {
   APP_HOSTNAME="$(cfg APP_HOSTNAME)"
   TLS_MODE="$(cfg_or TLS_MODE auto)"
@@ -273,6 +315,14 @@ read_config() {
   BACKUP_SAS="$(cfg BACKUP_SAS)"
   BACKUP_PREFIX="$(cfg BACKUP_PREFIX)"
   BACKUP_KEEP_LOCAL_DAYS="$(cfg_or BACKUP_KEEP_LOCAL_DAYS 7)"
+  # E-Mail-Anbindung (Microsoft Graph): ohne MAIL_MAILBOX ausgeschaltet – siehe docs/MAIL.md.
+  MAIL_MAILBOX="$(cfg MAIL_MAILBOX)"
+  MAIL_TICKET_TAG="$(cfg_or MAIL_TICKET_TAG SD)"
+  MAIL_SYNC_INTERVAL_SECONDS="$(cfg_or MAIL_SYNC_INTERVAL_SECONDS 60)"
+  MAIL_MAX_ATTACHMENTS_MB="$(cfg_or MAIL_MAX_ATTACHMENTS_MB 20)"
+  MAIL_GRAPH_TENANT_ID="$(cfg MAIL_GRAPH_TENANT_ID)"
+  MAIL_GRAPH_CLIENT_ID="$(cfg MAIL_GRAPH_CLIENT_ID)"
+  NEW_MAIL_CLIENT_SECRET="$(cfg MAIL_GRAPH_CLIENT_SECRET)"
 
   [[ "$APP_HOSTNAME" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || die "APP_HOSTNAME fehlt oder ist kein gültiger Hostname (Kleinbuchstaben, ohne https:// und ohne Pfad)."
   [[ "$TLS_MODE" == "auto" || "$TLS_MODE" == "internal" ]] || die "TLS_MODE muss „auto“ (öffentliches Zertifikat) oder „internal“ (eigene Zertifizierungsstelle des Hosts) sein."
@@ -302,6 +352,8 @@ read_config() {
   if [[ -n "$BACKUP_URL" || -n "$BACKUP_SAS" ]]; then
     [[ "$BACKUP_URL" == https://* && -n "$BACKUP_SAS" ]] || die "BACKUP_URL (https://…) und BACKUP_SAS müssen gemeinsam angegeben werden."
   fi
+
+  read_mail_config
 
   # Ohne Erst-Administrator könnte sich nach der ersten Installation niemand anmelden. Bei späteren Läufen
   # gilt die bisherige Liste weiter, wenn die Konfiguration keine nennt.
@@ -612,6 +664,17 @@ write_env_files() {
     echo "ENTRA_AUTO_PROVISION=${ENTRA_AUTO_PROVISION}"
     echo "INITIAL_ADMIN_EMAILS=${INITIAL_ADMIN_EMAILS}"
     echo "NEXT_TELEMETRY_DISABLED=1"
+    # E-Mail-Anbindung: nur mit Postfach. Ohne diese Zeilen ist sie ausgeschaltet – und ein früher hinterlegter
+    # Clientschlüssel einer eigenen App-Registrierung für das Postfach verlässt damit den Host.
+    if [[ -n "$MAIL_MAILBOX" ]]; then
+      echo "MAIL_MAILBOX=${MAIL_MAILBOX}"
+      echo "MAIL_TICKET_TAG=${MAIL_TICKET_TAG}"
+      echo "MAIL_SYNC_INTERVAL_SECONDS=${MAIL_SYNC_INTERVAL_SECONDS}"
+      echo "MAIL_MAX_ATTACHMENTS_MB=${MAIL_MAX_ATTACHMENTS_MB}"
+      [[ -z "$MAIL_GRAPH_TENANT_ID" ]] || echo "MAIL_GRAPH_TENANT_ID=${MAIL_GRAPH_TENANT_ID}"
+      [[ -z "$MAIL_GRAPH_CLIENT_ID" ]] || echo "MAIL_GRAPH_CLIENT_ID=${MAIL_GRAPH_CLIENT_ID}"
+      [[ -z "$MAIL_CLIENT_SECRET" ]] || echo "MAIL_GRAPH_CLIENT_SECRET=${MAIL_CLIENT_SECRET}"
+    fi
   } >"$tmp"
   chown root:"$APP_USER" "$tmp"
   chmod 0640 "$tmp"
@@ -896,5 +959,16 @@ cleanup_releases
 step "Fertig"
 info "Adresse: https://${APP_HOSTNAME}"
 info "Version: ${RELEASE_ID}"
+# Bei --keep-config gilt, was auf dem Host steht.
+ACTIVE_MAILBOX="$(file_value "$ENV_FILE" MAIL_MAILBOX)"
+if [[ -n "$ACTIVE_MAILBOX" ]]; then
+  info "E-Mail:  Postfach ${ACTIVE_MAILBOX} – Abruf und Versand über Microsoft Graph"
+  if [[ "$KEEP_CONFIG" != "1" ]]; then
+    info "         Einmalig nötig: der App-Registrierung den Zugriff auf genau dieses Postfach erteilen und die"
+    info "         Verbindung prüfen – siehe docs/MAIL.md."
+  fi
+else
+  info "E-Mail:  ausgeschaltet (MAIL_MAILBOX nicht gesetzt)"
+fi
 info "Zustand: servicedesk-status · Protokolle: journalctl -u servicedesk-web -u servicedesk-worker"
 printf '\nSERVICEDESK_INSTALL_OK release=%s url=https://%s\n' "$RELEASE_ID" "$APP_HOSTNAME"

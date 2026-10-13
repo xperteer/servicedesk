@@ -64,6 +64,17 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   "view.create": "Ansicht gespeichert",
   "view.update": "Ansicht geändert",
   "view.delete": "Ansicht gelöscht",
+  "mail.receive": "E-Mail übernommen",
+  "mail.assign": "E-Mail zugeordnet",
+  "mail.ignore": "E-Mail aussortiert",
+  "mail.reprocess": "E-Mail erneut verarbeitet",
+  "mail.retry": "E-Mail erneut in den Versand gestellt",
+  "mail.delivery_failed": "E-Mail nicht zugestellt",
+  "mail.settings_update": "Postfach-Einstellungen geändert",
+  "mail.test": "Verbindungstest des Postfachs",
+  "reply_template.create": "Antwortvorlage angelegt",
+  "reply_template.update": "Antwortvorlage geändert",
+  "reply_template.delete": "Antwortvorlage gelöscht",
 };
 
 export function auditActionLabel(action: string): string {
@@ -184,8 +195,35 @@ export function describeAuditEntry(entry: AuditEntryLike): string {
       parts.push(COMMENT_KIND_LABEL[text("kind")] ?? text("kind"));
       const attachments = Number(m.attachments ?? 0);
       if (attachments > 0) parts.push(plural(attachments, "Anhang", "Anhänge"));
+      if (Array.isArray(m.mailTo) && m.mailTo.length > 0) {
+        const cc = Array.isArray(m.mailCc) && m.mailCc.length > 0 ? `, CC: ${m.mailCc.map(String).join(", ")}` : "";
+        parts.push(shorten(`per E-Mail an ${m.mailTo.map(String).join(", ")}${cc}`));
+      }
       break;
     }
+    case "mail.receive": {
+      parts.push(`${text("result")} von ${text("from")}`);
+      const attachments = Number(m.attachments ?? 0);
+      if (attachments > 0) parts.push(plural(attachments, "Anhang", "Anhänge"));
+      break;
+    }
+    case "mail.assign":
+      parts.push(`${text("result")}: ${shorten(text("subject"))} (${text("from")})`);
+      if (m.domainAdded) parts.push(`Domain ${text("domainAdded")} beim Kunden hinterlegt`);
+      break;
+    case "mail.ignore":
+      parts.push(`${shorten(text("subject"))} (${text("from")})`);
+      if (m.reason) parts.push(`Grund: ${shorten(text("reason"))}`);
+      break;
+    case "mail.retry":
+      parts.push(shorten(`an ${text("recipients")}`));
+      break;
+    case "mail.delivery_failed":
+      parts.push(shorten(text("reason") || text("report")));
+      break;
+    case "mail.test":
+      parts.push(m.ok ? "erfolgreich" : `fehlgeschlagen im Schritt „${text("failedStep")}“`);
+      break;
     case "attachment.upload":
       parts.push(`${shorten(text("fileName"))} (${formatBytes(Number(m.sizeBytes))})`);
       break;

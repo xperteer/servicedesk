@@ -40,3 +40,17 @@ export class ValidationError extends AppError {
     super("validation", message, 400, details);
   }
 }
+
+/** Die E-Mail-Anbindung ist nicht eingerichtet (`MAIL_MAILBOX` nicht gesetzt). */
+export class MailDisabledError extends AppError {
+  constructor(message = "Die E-Mail-Anbindung ist nicht eingerichtet. Ohne konfiguriertes Support-Postfach (MAIL_MAILBOX) können keine E-Mails gesendet oder abgerufen werden.") {
+    super("mail_disabled", message, 409);
+  }
+}
+
+/** Microsoft Graph ist nicht erreichbar oder hat den Zugriff verweigert; die Meldung nennt die Ursache. */
+export class MailServiceError extends AppError {
+  constructor(message: string, details?: unknown) {
+    super("mail_unavailable", message, 502, details);
+  }
+}

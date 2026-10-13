@@ -8,7 +8,13 @@ with open(path, encoding="utf-8") as f:
     props = yaml.safe_load(f)["properties"]
 config, container = props["configuration"], props["template"]["containers"][0]
 
-if key.startswith("env."):
+if key == "env-names":
+    print(" ".join(e["name"] for e in container["env"]))
+elif key == "secret-names":
+    print(" ".join(s["name"] for s in config["secrets"]))
+elif key.startswith("envref."):
+    print(next(e["secretRef"] for e in container["env"] if e["name"] == key[7:]))
+elif key.startswith("env."):
     print(next(e["value"] for e in container["env"] if e["name"] == key[4:]))
 elif key.startswith("secret."):
     print(next(s["value"] for s in config["secrets"] if s["name"] == key[7:]))
