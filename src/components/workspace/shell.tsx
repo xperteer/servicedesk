@@ -1,6 +1,7 @@
 "use client";
 
 import { Building2, Clock, Inbox, Keyboard, LogOut, Monitor, Moon, Plus, Search, Settings2, Sun, X } from "lucide-react";
+import { BrandMark } from "@/components/common/brand";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
@@ -164,8 +165,8 @@ export function Shell({ user, children }: { user: SessionUser; children: React.R
 
       {/* Schmale Hauptnavigation */}
       <nav aria-label="Hauptnavigation" className="flex w-[52px] shrink-0 flex-col items-center border-r border-line bg-surface py-2.5">
-        <Link href={lastListUrl} className="mb-3 flex size-8 items-center justify-center rounded-lg bg-accent text-[15px] font-semibold text-accent-ink" aria-label="xperteer ServiceDesk – Startseite">
-          x
+        <Link href={lastListUrl} className="mb-3 flex size-8 items-center justify-center rounded-lg transition-colors hover:bg-surface-2" aria-label="xperteer ServiceDesk – Startseite">
+          <BrandMark size={22} />
         </Link>
         <div className="flex flex-col gap-1">
           {NAV.map((item) => (
