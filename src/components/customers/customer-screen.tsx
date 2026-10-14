@@ -14,6 +14,7 @@ import { useCan, useOrganization, useTickets, useViews, type OrganizationDto } f
 import { formatDate, formatMinutes, formatMoney, formatRelative } from "@/lib/format";
 import { ACTIVE_STATUSES, CONTRACT_STATUS_LABEL, QUOTA_PERIOD_LABEL, ROUNDING_LABEL, STATUS_LABEL, STATUS_ORDER } from "@/lib/labels";
 import { cn } from "@/lib/utils";
+import { AiPolicyPanel } from "./ai-policy-panel";
 import { ContactDialog, ContractDialog, OrganizationDialog } from "./customer-dialogs";
 import { LogoPanel } from "./logo-panel";
 
@@ -278,6 +279,9 @@ export function CustomerScreen({ id }: { id: string }) {
                 {org.defaultHourlyRateCents != null ? <p className="text-[12px] text-ink-3">Standard-Stundensatz {formatMoney(org.defaultHourlyRateCents)}</p> : null}
                 {!org.address && !org.phone && !org.website ? <p className="text-ink-3">Keine Kontaktdaten hinterlegt.</p> : null}
               </div>
+            </Section>
+            <Section title="KI-Verarbeitung">
+              <AiPolicyPanel organization={org} />
             </Section>
             <Section title="Logo">
               <LogoPanel organization={org} canWrite={canWrite} />

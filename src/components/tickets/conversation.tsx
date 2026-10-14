@@ -148,8 +148,11 @@ function describeEvent(e: EventDto): string[] {
   switch (e.action) {
     case "ticket.create":
       return ["hat das Ticket angelegt"];
-    case "ticket.update":
-      return Object.entries(e.changes ?? {}).map(([field, c]) => `${AUDIT_FIELD_LABEL[field] ?? field}: ${describeValue(field, c.from)} → ${describeValue(field, c.to)}`);
+    case "ticket.update": {
+      const changes = Object.entries(e.changes ?? {}).map(([field, c]) => `${AUDIT_FIELD_LABEL[field] ?? field}: ${describeValue(field, c.from)} → ${describeValue(field, c.to)}`);
+      // Übernahme eines Vorschlags der KI-Analyse durch den Mitarbeiter – als solche erkennbar.
+      return m.source === "ai_suggestion" ? [...changes, "aus KI-Vorschlag übernommen"] : changes;
+    }
     case "ticket.merge":
       return [m.role === "source" ? `hat dieses Ticket in #${String(m.targetNumber)} zusammengeführt` : `hat #${String(m.sourceNumber)} in dieses Ticket zusammengeführt`];
     case "ticket.link":
@@ -265,7 +268,11 @@ const MODES: { kind: CommentKind; label: string; icon: React.ComponentType<{ cla
 
 const SUBMIT_AS: TicketStatus[] = ["OPEN", "PENDING", "ON_HOLD", "SOLVED"];
 
-export type ComposerHandle = { focus: (kind: CommentKind) => void };
+export type ComposerHandle = {
+  focus: (kind: CommentKind) => void;
+  /** Fügt HTML als Entwurf in eine öffentliche Antwort ein (z. B. Rückfragen der KI-Analyse) – gesendet wird nichts. */
+  insertDraft: (html: string) => void;
+};
 
 /** Menü „Vorlage“ in der Werkzeugleiste: fügt den Text einer Antwortvorlage an der Schreibmarke ein. */
 function TemplateMenu({ templates, onInsert }: { templates: { id: string; name: string; bodyHtml: string }[]; onInsert: (html: string) => void }) {
@@ -368,6 +375,11 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto }>(
       // als interne Notiz begonnene Nachricht nach einem Tabwechsel nicht als öffentliche Antwort zurückkehrt.
       if (!closed || next === "INTERNAL_NOTE") setKind(next);
       requestAnimationFrame(() => editorRef.current?.focus());
+    },
+    insertDraft: (draftHtml) => {
+      if (closed) return;
+      setKind("PUBLIC_REPLY");
+      requestAnimationFrame(() => editorRef.current?.insertHtml(draftHtml));
     },
   }));
 

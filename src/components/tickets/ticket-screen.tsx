@@ -1,6 +1,6 @@
 "use client";
 
-import { CopyPlus, GitMerge, Link2, MoreHorizontal, PanelRight, RotateCcw, Trash2 } from "lucide-react";
+import { BookPlus, CopyPlus, GitMerge, Link2, MoreHorizontal, PanelRight, RotateCcw, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import * as React from "react";
@@ -12,12 +12,14 @@ import { EmptyState, Skeleton } from "@/components/ui/misc";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/overlays";
 import { ApiError } from "@/lib/client/api";
 import { useHotkeys } from "@/lib/client/hotkeys";
+import { useKnowledgeDraft } from "@/lib/client/ai";
 import { useTicketMail } from "@/lib/client/mail";
 import { useCan, useMeta, useTicket, useTimeline, useUpdateTicket, type TicketDto } from "@/lib/client/queries";
 import { useWorkspace } from "@/lib/client/store";
 import { useDeleteTicket, usePurgeTicket, useRestoreTicket } from "@/lib/client/trash";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { AnalysisPanel, SimilarPanel } from "./ai-panel";
 import { Composer, Timeline, type ComposerHandle } from "./conversation";
 import { CustomerPanel } from "./customer-panel";
 import { LinkDialog, MergeDialog } from "./ticket-dialogs";
@@ -143,6 +145,8 @@ export function TicketScreen({ number }: { number: number }) {
   const remove = useDeleteTicket();
   const restore = useRestoreTicket();
   const lastListUrl = useWorkspace((s) => s.lastListUrl);
+  const canWriteKnowledge = useCan("knowledge.write");
+  const knowledgeDraft = useKnowledgeDraft(number);
 
   const data = ticket.data;
   React.useEffect(() => {
@@ -246,6 +250,23 @@ export function TicketScreen({ number }: { number: number }) {
                   <DropdownMenuItem onSelect={() => router.push(`/tickets/new?followUpOf=${data.number}`)}>
                     <CopyPlus /> Folgeticket anlegen
                   </DropdownMenuItem>
+                  {canWriteKnowledge && meta.data?.ai.llm ? (
+                    <DropdownMenuItem
+                      disabled={knowledgeDraft.isPending}
+                      onSelect={() => {
+                        const pending = toast.loading("Die KI schreibt einen Entwurf …");
+                        knowledgeDraft.mutate(undefined, {
+                          onSuccess: (article) => {
+                            toast.success("Entwurf angelegt – bitte prüfen, ergänzen und freigeben", { id: pending });
+                            router.push(`/knowledge/${article.number}`);
+                          },
+                          onError: (err) => toast.error(err.message, { id: pending }),
+                        });
+                      }}
+                    >
+                      <BookPlus /> Wissensartikel-Entwurf mit KI
+                    </DropdownMenuItem>
+                  ) : null}
                   <DropdownMenuSeparator />
                 </>
               ) : null}
@@ -297,7 +318,7 @@ export function TicketScreen({ number }: { number: number }) {
           </section>
         </div>
 
-        {/* Rechts: Zeit und Kunde */}
+        {/* Rechts: KI-Analyse, Zeit, Kunde, ähnliche Tickets und Wissen */}
         <aside
           className={cn(
             "scroll-thin w-[21rem] shrink-0 overflow-y-auto border-l border-line bg-surface max-xl:absolute max-xl:inset-y-0 max-xl:right-0 max-xl:z-20 max-xl:shadow-pop max-md:w-full",
@@ -305,8 +326,10 @@ export function TicketScreen({ number }: { number: number }) {
           )}
           aria-label="Zeiterfassung und Kunde"
         >
+          <AnalysisPanel ticket={data} onInsertQuestions={(html) => composerRef.current?.insertDraft(html)} />
           {deleted ? null : <TimePanel ref={timeRef} ticket={data} />}
           <CustomerPanel ticket={data} />
+          {deleted ? null : <SimilarPanel ticket={data} />}
         </aside>
       </div>
 

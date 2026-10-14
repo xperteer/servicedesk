@@ -5,7 +5,8 @@
  *  1. den Nachbau von Microsoft Graph und der Microsoft-Anmeldung (`tests/support/fake-graph.ts`) auf einem festen Port;
  *  2. den ECHTEN Worker (`src/worker/main.ts`) als eigenen Prozess – Abruf und Versand laufen also wie im Betrieb
  *     über Redis/BullMQ und die Outbox, nicht über Abkürzungen im Test;
- *  3. den Nachbau der Public API von Lexware Office (`tests/support/fake-lexware.ts`);
+ *  3. den Nachbau der Public API von Lexware Office (`tests/support/fake-lexware.ts`) und der KI-Anbieter
+ *     (`tests/support/fake-ai.ts`: Anthropic API, Amazon Bedrock, Azure OpenAI);
  *  4. eine kleine Steuerschnittstelle für die Tests: E-Mail in den Posteingang zustellen, einen Job sofort ausführen
  *     lassen (statt auf seinen Zeitplan zu warten), Fehler und Verzögerungen bei Graph einspeisen, Gesendetes ansehen.
  *
@@ -18,10 +19,11 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { Queue, QueueEvents } from "bullmq";
 import { QUEUE_NAME, redisConnection } from "../../../src/worker/queue";
 import { FakeGraph, type DeliverInput } from "../../support/fake-graph";
+import { FakeAi } from "../../support/fake-ai";
 import { FakeLexware, type FakeContact } from "../../support/fake-lexware";
 import { appEnv, E2E, mailEnv } from "./config";
 
-const JOB_NAMES = new Set(["outbox.dispatch", "mail.sync", "mail.send", "followups.process", "due-dates.process", "sla.scan", "tickets.auto-close", "housekeeping"]);
+const JOB_NAMES = new Set(["outbox.dispatch", "mail.sync", "mail.send", "followups.process", "due-dates.process", "sla.scan", "tickets.auto-close", "housekeeping", "ai.embeddings"]);
 
 type DeliverBody = Omit<DeliverInput, "attachments" | "receivedAt"> & {
   receivedAt?: string;
@@ -30,6 +32,7 @@ type DeliverBody = Omit<DeliverInput, "attachments" | "receivedAt"> & {
 
 const fake = new FakeGraph(E2E.mailbox);
 const lexware = new FakeLexware();
+const ai = new FakeAi();
 const connection = redisConnection(E2E.redisUrl);
 const queue = new Queue(QUEUE_NAME, { connection });
 const queueEvents = new QueueEvents(QUEUE_NAME, { connection });
@@ -172,12 +175,29 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     return send(res, 200, { ok: true });
   }
   if (route === "GET /lexware/state") return send(res, 200, { apiKey: lexware.apiKey, requests: lexware.requests });
+
+  if (route === "GET /ai/state") {
+    return send(res, 200, {
+      origin: ai.origin,
+      keys: { anthropicApiKey: ai.anthropicApiKey, awsAccessKeyId: ai.awsAccessKeyId, awsSecretAccessKey: ai.awsSecretAccessKey, azureApiKey: ai.azureApiKey },
+      requests: ai.requests.map((r) => ({ kind: r.kind, path: r.path, body: JSON.stringify(r.body) })),
+    });
+  }
+  if (route === "POST /ai/reset") {
+    ai.reset();
+    return send(res, 200, { ok: true });
+  }
+  if (route === "POST /ai/delay") {
+    ai.delayMs = (await readJson<{ ms: number }>(req)).ms;
+    return send(res, 200, { ok: true });
+  }
   return send(res, 404, { error: `Unbekannte Route ${route}` });
 }
 
 async function main(): Promise<void> {
   await fake.start(E2E.graphPort);
   await lexware.start(E2E.lexwarePort);
+  await ai.start(E2E.aiPort);
   const control = createServer((req, res) => {
     handle(req, res).catch((err: unknown) => send(res, 500, { error: err instanceof Error ? err.message : String(err) }));
   });
@@ -197,6 +217,7 @@ async function main(): Promise<void> {
     control.close();
     await fake.stop().catch(() => undefined);
     await lexware.stop().catch(() => undefined);
+    await ai.stop().catch(() => undefined);
     await queueEvents.close().catch(() => undefined);
     await queue.close().catch(() => undefined);
     process.exit(0);
