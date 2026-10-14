@@ -134,6 +134,19 @@ model Organization {
   logoCheckedAt        DateTime?
   logoError            String?
 
+  // Lexware Office (modules/lexware): nur gesetzt, wenn der Kunde aus Lexware übernommen bzw. damit verknüpft wurde.
+  // Lexware ist dann führend für Name, Anschrift und Telefon (siehe docs/LEXWARE.md).
+  /// Kennung (UUID) des Kontakts in Lexware Office.
+  lexwareId             String?   @unique
+  /// Kundennummer in Lexware (`roles.customer.number`). Wird nur dann zur Kundennummer, wenn diese leer ist.
+  lexwareCustomerNumber String?
+  /// Version des Lexware-Kontakts beim letzten Abgleich (nur zur Information).
+  lexwareVersion        Int?
+  /// Zuletzt durch den Abgleich geändert.
+  lexwareSyncedAt       DateTime?
+  /// true: Der Abgleich hat den Kunden deaktiviert, weil der Kontakt in Lexware archiviert ist.
+  lexwareArchived       Boolean   @default(false)
+
   contacts     Contact[]
   contracts    SupportContract[]
   tickets      Ticket[]
@@ -165,6 +178,8 @@ model Contact {
   notes          String?
   isPrimary      Boolean  @default(false)
   isActive       Boolean  @default(true)
+  /// Zuletzt aus Lexware Office angelegt oder geändert (null: nur im ServiceDesk gepflegt).
+  lexwareSyncedAt DateTime?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
@@ -894,4 +909,32 @@ model ReplyTemplate {
   updatedAt   DateTime @updatedAt
 
   createdBy User? @relation(fields: [createdById], references: [id], onDelete: SetNull)
+}
+
+// ───────────────────────────── Lexware Office ─────────────────────────────
+
+/**
+ * Einstellungen und Zustand des Kundenabgleichs mit Lexware Office (genau eine Zeile, id = "default").
+ * Der API-Schlüssel liegt nur verschlüsselt vor (AES-256-GCM, Schlüssel SETTINGS_ENCRYPTION_KEY aus der
+ * Serverkonfiguration) und verlässt den Server nie.
+ */
+model LexwareSettings {
+  id                 String    @id @default("default")
+  /// false: kein Abgleich (weder stündlich noch von Hand); der Verbindungstest bleibt möglich.
+  enabled            Boolean   @default(false)
+  /// „v1:“ + Base64(IV ‖ Tag ‖ Chiffrat).
+  apiKeyEncrypted    String?
+  /// Die letzten vier Zeichen – zur Anzeige „hinterlegt, endet auf …“.
+  apiKeyLast4        String?
+  apiKeyUpdatedAt    DateTime?
+  /// Letzter Lauf: Beginn, Ende, Auslöser (manual | schedule), Zähler und Hinweise (JSON), Fehler.
+  lastRunStartedAt   DateTime?
+  lastRunFinishedAt  DateTime?
+  lastRunTrigger     String?
+  lastRunResult      Json?
+  lastRunError       String?
+  /// Letzter Lauf ohne Abbruch.
+  lastSuccessAt      DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 }

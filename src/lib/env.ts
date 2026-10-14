@@ -64,7 +64,28 @@ const schema = z.object({
   /** Nur für Tests abweichend: Basisadressen von Microsoft Graph und der Microsoft-Anmeldung. */
   MAIL_GRAPH_BASE_URL: z.url().default("https://graph.microsoft.com/v1.0"),
   MAIL_LOGIN_BASE_URL: z.url().default("https://login.microsoftonline.com"),
+
+  /**
+   * Schlüssel (32 Byte, Base64 oder 64 Hex-Zeichen) für Geheimnisse, die Administratoren in der Oberfläche
+   * hinterlegen – derzeit der API-Schlüssel für Lexware Office. Ohne ihn lässt sich kein solches Geheimnis speichern.
+   * Erzeugen: `openssl rand -base64 32`. Nicht wechseln: Damit verschlüsselte Werte müssten neu eingegeben werden.
+   */
+  SETTINGS_ENCRYPTION_KEY: z
+    .string()
+    .optional()
+    .refine((v) => v === undefined || decodeSettingsKey(v) !== null, "muss 32 Byte lang sein – Base64 (z. B. `openssl rand -base64 32`) oder 64 Hex-Zeichen"),
+  /** Nur für Tests abweichend: Basisadresse der Public API von Lexware Office. */
+  LEXWARE_API_BASE_URL: z.url().default("https://api.lexware.io"),
 });
+
+/** Schlüssel aus SETTINGS_ENCRYPTION_KEY (Base64 oder Hex) – `null`, wenn er nicht genau 32 Byte ergibt. */
+export function decodeSettingsKey(value: string): Buffer | null {
+  const text = value.trim();
+  if (/^[0-9a-fA-F]{64}$/.test(text)) return Buffer.from(text, "hex");
+  if (!/^[A-Za-z0-9+/_-]{43}=?$/.test(text)) return null;
+  const key = Buffer.from(text.replace(/-/g, "+").replace(/_/g, "/"), "base64");
+  return key.length === 32 ? key : null;
+}
 
 /** Aufgelöste Konfiguration der E-Mail-Anbindung (nur vorhanden, wenn `MAIL_MAILBOX` gesetzt ist). */
 export type MailConfig = {
@@ -113,6 +134,10 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
   }
   if (APP_ENV === "production" && !entraConfigured) {
     throw new Error("In Produktion müssen ENTRA_TENANT_ID, ENTRA_CLIENT_ID und ENTRA_CLIENT_SECRET gesetzt sein.");
+  }
+  if (APP_ENV === "production" && new URL(raw.LEXWARE_API_BASE_URL).protocol !== "https:") {
+    // Der API-Schlüssel für Lexware Office darf nie unverschlüsselt übertragen werden.
+    throw new Error("In Produktion muss LEXWARE_API_BASE_URL mit https:// beginnen.");
   }
   if (APP_ENV === "production") {
     // Ohne HTTPS würde das Sitzungscookie unverschlüsselt übertragen. Ausnahme wie bei Entra ID selbst: localhost.
@@ -164,6 +189,7 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
     entraConfigured,
     devLoginEnabled: raw.AUTH_DEV_LOGIN,
     mail,
+    LEXWARE_API_BASE_URL: raw.LEXWARE_API_BASE_URL.replace(/\/+$/, ""),
   };
 }
 
