@@ -12,7 +12,7 @@ import { emit } from "@/modules/events/outbox";
 import { logoUrlSelect, organizationLogoUrl } from "@/modules/logos/service";
 import { parseStoredRecipients } from "@/modules/mail/addresses";
 import { queueOutboundMail } from "@/modules/mail/compose";
-import { indexDocument, parseTicketNumber, searchTicketHits } from "@/modules/search/service";
+import { indexDocument, markTicketForEmbedding, parseTicketNumber, searchTicketHits } from "@/modules/search/service";
 import { recomputeBillingStatus } from "@/modules/time/billing-status";
 import { buildTicketOrderBy, buildTicketWhere } from "./filters";
 import { assertNotInTrash, purgeDate } from "./trash";
@@ -535,7 +535,7 @@ export async function createTicket(ctx: Ctx, input: CreateTicketData, now = new 
  * Kern aller Ticketänderungen (Einzeländerung, Massenaktion, „Senden als …“, Worker).
  * Wendet Statusregeln, SLA-Neuberechnung, Audit und Ereignisse einheitlich an.
  */
-async function applyTicketPatch(tx: Tx, ctx: Ctx, ticket: CoreTicket, patch: TicketPatch, now = new Date()): Promise<string[]> {
+async function applyTicketPatch(tx: Tx, ctx: Ctx, ticket: CoreTicket, patch: TicketPatch, now = new Date(), auditMetadata?: Record<string, unknown>): Promise<string[]> {
   if (ticket.status === "CLOSED") {
     throw new ConflictError(`Ticket #${ticket.number} ist geschlossen und kann nicht mehr geändert werden. Legen Sie bei Bedarf ein Folgeticket an.`);
   }
@@ -705,7 +705,7 @@ async function applyTicketPatch(tx: Tx, ctx: Ctx, ticket: CoreTicket, patch: Tic
 
   if (changes.subject) await indexTicket(tx, { ...ticket, subject: String(changes.subject.to) });
 
-  await audit(tx, ctx, { action: "ticket.update", entityType: "ticket", entityId: ticket.id, organizationId: ticket.organizationId, ticketId: ticket.id, changes });
+  await audit(tx, ctx, { action: "ticket.update", entityType: "ticket", entityId: ticket.id, organizationId: ticket.organizationId, ticketId: ticket.id, changes, metadata: auditMetadata ?? null });
   await emit(tx, { type: "ticket.updated", ticketId: ticket.id, organizationId: ticket.organizationId, fields: changed });
   if (changes.assigneeId) {
     await emit(tx, { type: "ticket.assigned", ticketId: ticket.id, organizationId: ticket.organizationId, assigneeId, actorUserId: ctx.user?.id ?? null });
@@ -716,11 +716,15 @@ async function applyTicketPatch(tx: Tx, ctx: Ctx, ticket: CoreTicket, patch: Tic
   return changed;
 }
 
-export async function updateTicket(ctx: Ctx, ref: string, patch: TicketPatch, now = new Date()) {
+/**
+ * `options.auditMetadata`: Zusatzangaben im Audit-Eintrag, z. B. `{ source: "ai_suggestion", analysisId }`, wenn ein
+ * Mitarbeiter einen KI-Vorschlag übernimmt (nicht über die API erreichbar). `options.db`: in der Transaktion des Aufrufers.
+ */
+export async function updateTicket(ctx: Ctx, ref: string, patch: TicketPatch, now = new Date(), options: { auditMetadata?: Record<string, unknown>; db?: Db } = {}) {
   assertCan(ctx, "ticket.write");
-  return inTransaction(prisma, async (tx) => {
+  return inTransaction(options.db ?? prisma, async (tx) => {
     const ticket = await loadTicket(tx, ctx, ref);
-    const changed = await applyTicketPatch(tx, ctx, ticket, patch, now);
+    const changed = await applyTicketPatch(tx, ctx, ticket, patch, now, options.auditMetadata);
     return { id: ticket.id, number: ticket.number, changed };
   });
 }
@@ -977,6 +981,8 @@ export async function mergeTickets(ctx: Ctx, sourceRef: string, targetRef: strin
     await tx.attachment.updateMany({ where: { ticketId: source.id }, data: { ticketId: target.id } });
     await tx.timeEntry.updateMany({ where: { ticketId: source.id }, data: { ticketId: target.id } });
     await tx.searchDocument.updateMany({ where: { ticketId: source.id, sourceType: "COMMENT" }, data: { ticketId: target.id, title: target.subject } });
+    // Das Zielticket hat jetzt mehr Inhalt: Embedding neu berechnen.
+    await markTicketForEmbedding(tx, target.id);
 
     const tagIds = new Set([...target.tags, ...source.tags].map((t) => t.tag.id));
     await tx.ticketTag.createMany({ data: [...tagIds].map((tagId) => ({ ticketId: target.id, tagId })), skipDuplicates: true });

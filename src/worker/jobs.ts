@@ -5,6 +5,8 @@ import { env } from "@/lib/env";
 import { ACTIVE_STATUSES } from "@/lib/labels";
 import { logger } from "@/lib/logger";
 import { cleanupOrphanAttachments } from "@/modules/attachments/service";
+import { failStaleAnalyses, queueAutoAnalysis } from "@/modules/ai/analysis";
+import { processEmbeddingQueue } from "@/modules/ai/indexing";
 import { audit } from "@/modules/audit/audit";
 import { deleteExpiredSessions } from "@/modules/auth/session";
 import { runLexwareSync } from "@/modules/lexware/sync";
@@ -29,11 +31,15 @@ type Handler<T extends DomainEventType> = (event: EventOf<T>) => Promise<void>;
 
 /**
  * Ereignis-Handler. Erweiterungspunkte der späteren Phasen:
- *  - `ticket.created`      → KI-Intake-Pipeline (Phase 3)
- *  - `comment.created`     → Wissensindex (Phase 3)
  *  - `time_entry.created`  → Aktivitätsdaten für Zeitbuchungsvorschläge (Phase 4)
+ * Den Wissensindex (Embeddings) hält der Job `ai.embeddings` aktuell – vorgemerkt wird beim Speichern (search/service.ts).
  */
 const handlers: { [T in DomainEventType]?: Handler<T> } = {
+  // KI-Analyse (Phase 3): nur vormerken – ausgeführt wird sie von der Analyse-Schleife des Workers (main.ts), damit ein
+  // langsamer KI-Aufruf die Outbox nicht aufhält. Ausgeschaltet, Kunde ausgeschlossen oder Budget erreicht: nichts.
+  "ticket.created": async (event) => {
+    await queueAutoAnalysis(event.ticketId);
+  },
   "ticket.assigned": async (event) => {
     if (!event.assigneeId || event.assigneeId === event.actorUserId) return;
     const ticket = await prisma.ticket.findUnique({ where: { id: event.ticketId }, select: { assigneeId: true, deletedAt: true } });
@@ -189,17 +195,18 @@ export async function autoCloseSolved(now = new Date(), days = env().AUTO_CLOSE_
   return closed;
 }
 
-/** Aufräumen: verwaiste Uploads, abgelaufene Sitzungen, verarbeitete Outbox-Ereignisse, alte gelesene Benachrichtigungen. */
+/** Aufräumen: verwaiste Uploads, abgelaufene Sitzungen, verarbeitete Outbox-Ereignisse, alte gelesene Benachrichtigungen, hängen gebliebene KI-Analysen. */
 export async function housekeeping(now = new Date()): Promise<Record<string, number>> {
   const outboxCutoff = new Date(now.getTime() - 30 * 86_400_000);
   const notificationCutoff = new Date(now.getTime() - 90 * 86_400_000);
-  const [attachments, sessions, outbox, notifications] = await Promise.all([
+  const [attachments, sessions, outbox, notifications, staleAnalyses] = await Promise.all([
     cleanupOrphanAttachments(24, now),
     deleteExpiredSessions(now),
     prisma.outboxEvent.deleteMany({ where: { processedAt: { lt: outboxCutoff } } }),
     prisma.notification.deleteMany({ where: { readAt: { lt: notificationCutoff } } }),
+    failStaleAnalyses(now),
   ]);
-  return { attachments, sessions, outbox: outbox.count, notifications: notifications.count };
+  return { attachments, sessions, outbox: outbox.count, notifications: notifications.count, staleAnalyses };
 }
 
 /** Stündlicher Kundenabgleich mit Lexware Office; liefert die Zähler (ausgeschaltet oder belegt: leer). */
@@ -207,6 +214,12 @@ export async function scheduledLexwareSync(): Promise<Record<string, number>> {
   const outcome = await runLexwareSync(workerCtx(), "schedule");
   if (outcome.state === "ok" || outcome.state === "failed") return { ...outcome.result.counts, failed: outcome.state === "failed" ? 1 : 0 };
   return {};
+}
+
+/** Embeddings; liefert die Zähler (übersprungen: leer, damit der Lauf nicht als „interessant“ protokolliert wird). */
+export async function scheduledEmbeddings(): Promise<Record<string, number>> {
+  const { skipped: _skipped, ...counts } = await processEmbeddingQueue();
+  return counts;
 }
 
 export const JOBS = {
@@ -229,6 +242,8 @@ export const JOBS = {
   "logos.fetch": { everyMs: 2 * 60_000, run: () => processLogoQueue() },
   // Kunden aus Lexware Office: stündlich, nur wenn eingeschaltet und ein API-Schlüssel hinterlegt ist.
   "lexware.sync": { everyMs: 60 * 60_000, run: () => scheduledLexwareSync() },
+  // KI-Suchindex: vorgemerkte Tickets und Wissensartikel einbetten (Azure OpenAI); aus, nicht eingerichtet oder Budget erreicht: ohne Wirkung.
+  "ai.embeddings": { everyMs: 60_000, run: () => scheduledEmbeddings() },
   housekeeping: { everyMs: 60 * 60_000, run: () => housekeeping() },
 } satisfies Record<string, { everyMs: number; run: () => Promise<unknown> }>;
 

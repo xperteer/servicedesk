@@ -2,6 +2,7 @@ import type { z } from "zod";
 import type { Ctx } from "@/lib/context";
 import { inTransaction, prisma } from "@/lib/db";
 import { env } from "@/lib/env";
+import { aiStatus, evaluateAvailability } from "@/modules/ai/policy";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/errors";
 import { audit } from "@/modules/audit/audit";
 import { assertCan, can, orgIdWhere, orgScopeWhere, requireUser } from "@/modules/auth/permissions";
@@ -12,7 +13,7 @@ import type { categorySchema, serviceTypeSchema, slaPolicySchema, updateCategory
 export async function getMeta(ctx: Ctx) {
   const user = requireUser(ctx);
   const restricted = ctx.scope.kind === "restricted";
-  const [categories, serviceTypes, users, tags, organizations, slaPolicies] = await Promise.all([
+  const [categories, serviceTypes, users, tags, organizations, slaPolicies, ai] = await Promise.all([
     prisma.category.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: "asc" }, { name: "asc" }], select: { id: true, name: true, color: true } }),
     prisma.serviceType.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: "asc" }, { name: "asc" }], select: { id: true, name: true, billableByDefault: true } }),
     prisma.user.findMany({ where: { isActive: true }, orderBy: { name: "asc" }, select: { id: true, name: true, email: true } }),
@@ -28,6 +29,7 @@ export async function getMeta(ctx: Ctx) {
       ? prisma.organization.findMany({ where: { ...orgIdWhere(ctx), isActive: true }, orderBy: { name: "asc" }, take: 2000, select: { id: true, name: true } })
       : Promise.resolve([]),
     prisma.slaPolicy.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, isDefault: true } }),
+    aiStatus(),
   ]);
   return {
     me: { ...user, permissions: [...ROLE_PERMISSIONS[user.role]] },
@@ -40,6 +42,12 @@ export async function getMeta(ctx: Ctx) {
     slaPolicies,
     /** Gelöschte Tickets bleiben so viele Tage im Papierkorb (TICKET_TRASH_RETENTION_DAYS). */
     trashRetentionDays: env().TICKET_TRASH_RETENTION_DAYS,
+    /** KI (Phase 3): eingeschaltet, Sprachmodell bzw. semantische Suche nutzbar (ohne Kundenbezug geprüft). */
+    ai: {
+      enabled: ai.enabled,
+      llm: evaluateAvailability(ai, "llm", null).ok,
+      semanticSearch: evaluateAvailability(ai, "embeddings", null).ok,
+    },
   };
 }
 export type Meta = Awaited<ReturnType<typeof getMeta>>;

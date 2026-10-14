@@ -3,8 +3,8 @@ import type { Db } from "@/lib/db";
 
 /**
  * Fachliche Ereignisse. Sie werden transaktional in die Outbox geschrieben und vom Worker
- * an Handler verteilt. Spätere Phasen hängen hier an (z. B. KI-Intake bei `ticket.created`,
- * E-Mail-Versand bei `comment.created` mit Sichtbarkeit PUBLIC – seit Phase 2 umgesetzt).
+ * an Handler verteilt (src/worker/jobs.ts): E-Mail-Versand bei `comment.created` mit Sichtbarkeit PUBLIC (Phase 2),
+ * Vormerken der KI-Analyse bei `ticket.created` (Phase 3).
  */
 export type DomainEvent =
   | { type: "ticket.created"; ticketId: string; organizationId: string }

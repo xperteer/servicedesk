@@ -7,6 +7,7 @@ import { Queue, Worker } from "bullmq";
 import { disconnectDb } from "@/lib/db";
 import { env } from "@/lib/env";
 import { logger } from "@/lib/logger";
+import { startAnalysisLoop } from "@/modules/ai/analysis";
 import { ensureMailbox, mailConfig } from "@/modules/mail/mailbox";
 import { JOBS, type JobName } from "./jobs";
 import { QUEUE_NAME, redisConnection } from "./queue";
@@ -77,6 +78,10 @@ async function main() {
     { connection, concurrency: 1 },
   );
 
+  // KI-Analysen laufen neben der Job-Queue (eigene Schleife, höchstens zwei gleichzeitig): Ein langsamer KI-Aufruf
+  // hält so weder E-Mail-Versand noch andere Jobs auf.
+  const stopAnalyses = startAnalysisLoop();
+
   worker.on("failed", (job, err) => logger.error({ job: job?.name, err }, "Job fehlgeschlagen"));
   worker.on("error", (err) => logger.error({ err }, "Worker-Fehler"));
   logger.info({ jobs: Object.keys(JOBS) }, "Worker gestartet");
@@ -85,6 +90,7 @@ async function main() {
     logger.info({ signal }, "Worker wird beendet");
     clearInterval(schedulerCheck);
     await worker.close();
+    await stopAnalyses();
     await queue.close();
     await disconnectDb();
     process.exit(0);

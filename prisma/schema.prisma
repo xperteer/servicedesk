@@ -1,4 +1,4 @@
-// xperteer AI ServiceDesk – Datenmodell (Phase 1: Helpdesk-Kern, Phase 2: E-Mail über Microsoft Graph)
+// xperteer AI ServiceDesk – Datenmodell (Phase 1: Helpdesk-Kern, Phase 2: E-Mail über Microsoft Graph, Phase 3: KI-Kern)
 //
 // Leitlinien:
 //  * Jede kundenbezogene Tabelle trägt `organizationId`. Zusammengesetzte Fremdschlüssel
@@ -10,6 +10,8 @@
 //  * E-Mail (Phase 2): `MailMessage` hält ein- und ausgehende Nachrichten des Support-Postfachs.
 //    Ausgehende Nachrichten verweisen zwingend auf eine öffentliche Antwort desselben Tickets –
 //    ein Trigger (siehe Migration `…_mail`) verhindert den Versand interner Notizen.
+//  * KI (Phase 3): Jeder Aufruf eines KI-Anbieters steht in `AiCall` (ohne Inhalte). Ob Inhalte eines Kunden
+//    überhaupt an einen KI-Anbieter gehen dürfen, bestimmt `Organization.aiProcessing` (siehe docs/AI.md).
 //  * Erweiterungen der Phasen 2–5 sind in docs/ARCHITECTURE.md beschrieben.
 
 generator client {
@@ -63,6 +65,10 @@ model User {
   auditLogs          AuditLog[]
   ticketLinks        TicketLink[]
   replyTemplates     ReplyTemplate[]
+  requestedAnalyses  TicketAnalysis[]
+  aiFeedback         AiFeedback[]
+  authoredArticles   KnowledgeArticle[]       @relation("KnowledgeAuthor")
+  editedArticles     KnowledgeArticle[]       @relation("KnowledgeEditor")
 }
 
 model Session {
@@ -147,6 +153,11 @@ model Organization {
   /// true: Der Abgleich hat den Kunden deaktiviert, weil der Kontakt in Lexware archiviert ist.
   lexwareArchived       Boolean   @default(false)
 
+  /// Datenschutz (Phase 3): Dürfen Inhalte dieses Kunden an einen externen KI-Anbieter übermittelt werden?
+  /// DISABLED: weder Sprachmodell noch Embeddings – der Kunde ist dann nur über die Volltextsuche auffindbar.
+  aiProcessing          AiProcessingPolicy @default(ALLOWED)
+  aiProcessingChangedAt DateTime?
+
   contacts     Contact[]
   contracts    SupportContract[]
   tickets      Ticket[]
@@ -155,8 +166,16 @@ model Organization {
   attachments  Attachment[]
   timeEntries  TimeEntry[]
   mailMessages MailMessage[]
+  knowledgeArticles KnowledgeArticle[]
 
   @@index([name])
+}
+
+enum AiProcessingPolicy {
+  /// Inhalte dürfen an den eingestellten KI-Anbieter übermittelt werden (Sprachmodell und Embeddings).
+  ALLOWED
+  /// Keine Inhalte dieses Kunden verlassen das System in Richtung eines KI-Anbieters.
+  DISABLED
 }
 
 enum OrganizationLogoSource {
@@ -446,6 +465,8 @@ model Ticket {
   linksIn       TicketLink[]   @relation("LinkTarget")
   notifications Notification[]
   mailMessages  MailMessage[]
+  analyses      TicketAnalysis[]
+  knowledgeArticles KnowledgeArticle[]
 
   @@unique([id, organizationId])
   @@index([status, updatedAt])
@@ -747,10 +768,12 @@ model Notification {
 enum SearchSourceType {
   TICKET
   COMMENT
+  /// Wissensartikel (Phase 3)
+  KNOWLEDGE_ARTICLE
 }
 
-/// Zentraler Suchindex (Volltext). Phase 3 ergänzt hier die Embedding-Spalte (pgvector)
-/// und weitere Quellen (Wissensartikel, Dokumente, Logdateien).
+/// Zentraler Suchindex: Volltext für alle Quellen, ab Phase 3 zusätzlich Embeddings (pgvector) für Tickets und
+/// Wissensartikel. Alle Abfragen laufen über denselben Kunden- und Sichtbarkeitsfilter (modules/search).
 model SearchDocument {
   id             String                   @id @default(cuid())
   sourceType     SearchSourceType
@@ -762,6 +785,16 @@ model SearchDocument {
   content        String
   /// Wird per Trigger aus title/content berechnet (siehe Migration).
   tsv            Unsupported("tsvector")?
+  /// Embedding (Phase 3, nur TICKET und KNOWLEDGE_ARTICLE): text-embedding-3-small, 1536 Dimensionen. Die Dimension ist
+  /// durch die Migration festgelegt; ein Modell mit anderer Dimension erfordert eine neue Migration (docs/AI.md).
+  embedding      Unsupported("vector(1536)")?
+  /// Modell bzw. Deployment, mit dem `embedding` berechnet wurde.
+  embeddingModel String?
+  /// SHA-256 des eingebetteten Textes – unverändert, wird nicht erneut berechnet.
+  embeddingHash  String?
+  embeddedAt     DateTime?
+  /// Der Inhalt hat sich geändert (oder der Index soll neu aufgebaut werden): Der Worker berechnet das Embedding neu.
+  embeddingDirty Boolean                  @default(true)
   updatedAt      DateTime                 @updatedAt
 
   @@unique([sourceType, sourceId])
@@ -937,4 +970,207 @@ model LexwareSettings {
   lastSuccessAt      DateTime?
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
+}
+
+// ───────────────────────────── KI (Phase 3) ─────────────────────────────
+
+enum AiProvider {
+  /// Claude über Amazon Bedrock (EU-Inferenzprofil, Region z. B. eu-central-1 Frankfurt).
+  BEDROCK
+  /// Claude über die Anthropic API (Verarbeitung in den USA).
+  ANTHROPIC
+  /// Embeddings über Azure OpenAI (Ressource in einer EU-Region).
+  AZURE_OPENAI
+}
+
+enum AiPurpose {
+  TICKET_ANALYSIS
+  KNOWLEDGE_DRAFT
+  /// Embeddings für den Suchindex (Tickets, Wissensartikel).
+  EMBEDDING_INDEX
+  /// Embedding einer Suchanfrage (semantische Suche).
+  EMBEDDING_QUERY
+  CONNECTION_TEST
+}
+
+enum AiCallStatus {
+  SUCCESS
+  ERROR
+}
+
+/**
+ * Einstellungen der KI-Anbindung (genau eine Zeile, id = "default"). Zugangsdaten liegen nur verschlüsselt vor
+ * (AES-256-GCM mit SETTINGS_ENCRYPTION_KEY) und verlassen den Server nie.
+ */
+model AiSettings {
+  id                          String      @id @default("default")
+  /// Hauptschalter: aus = keinerlei Aufrufe an KI-Anbieter (auch keine Verbindungstests mit Kundendaten).
+  enabled                     Boolean     @default(false)
+  /// Neue Tickets automatisch analysieren (sonst nur „Analyse ausführen“ von Hand).
+  autoAnalysis                Boolean     @default(true)
+  /// Anbieter des Sprachmodells: BEDROCK oder ANTHROPIC.
+  llmProvider                 AiProvider?
+  bedrockRegion               String      @default("eu-central-1")
+  /// Kennung des Inferenzprofils bzw. Modells, z. B. ein EU-Inferenzprofil „eu.anthropic.…“.
+  bedrockModelId              String?
+  bedrockAccessKeyIdEncrypted String?
+  bedrockAccessKeyIdLast4     String?
+  bedrockSecretKeyEncrypted   String?
+  bedrockKeysUpdatedAt        DateTime?
+  anthropicModelId            String?
+  anthropicApiKeyEncrypted    String?
+  anthropicApiKeyLast4        String?
+  anthropicApiKeyUpdatedAt    DateTime?
+  /// Azure OpenAI: https://<ressource>.openai.azure.com
+  embeddingEndpoint           String?
+  embeddingDeployment         String?
+  embeddingApiVersion         String?
+  embeddingApiKeyEncrypted    String?
+  embeddingApiKeyLast4        String?
+  embeddingApiKeyUpdatedAt    DateTime?
+  /// Währung der Preise und des Budgets (EUR oder USD).
+  currency                    String      @default("EUR")
+  /// Monatsbudget in Cent der Währung; erreicht → keine KI-Aufrufe mehr bis Monatsende (null = ohne Grenze).
+  monthlyBudgetCents          Int?
+  createdAt                   DateTime    @default(now())
+  updatedAt                   DateTime    @updatedAt
+}
+
+/// Preise je Modell, von Administratoren gepflegt (keine eingebaute Preisliste).
+model AiModelPrice {
+  id          String     @id @default(cuid())
+  provider    AiProvider
+  model       String
+  /// Preis je 1 Mio. Eingabe-Token in Zehntausendstel der Währung (3,00 → 30000).
+  inputPer1M  Int
+  /// Preis je 1 Mio. Ausgabe-Token in Zehntausendstel der Währung (Embeddings: 0).
+  outputPer1M Int        @default(0)
+  updatedAt   DateTime   @updatedAt
+
+  @@unique([provider, model])
+}
+
+/// Jeder Aufruf eines KI-Anbieters – ohne Prompt und Antwort. Kunde und Ticket ohne Fremdschlüssel, damit die
+/// Kostenübersicht auch nach dem endgültigen Löschen eines Tickets stimmt.
+model AiCall {
+  id             String       @id @default(cuid())
+  createdAt      DateTime     @default(now())
+  provider       AiProvider
+  model          String
+  purpose        AiPurpose
+  status         AiCallStatus
+  organizationId String?
+  ticketId       String?
+  userId         String?
+  inputTokens    Int          @default(0)
+  outputTokens   Int          @default(0)
+  durationMs     Int          @default(0)
+  /// Kosten in Millionstel der Währung; null = für dieses Modell ist kein Preis hinterlegt.
+  costMicros     Int?
+  currency       String?
+  errorMessage   String?
+
+  @@index([createdAt])
+  @@index([organizationId, createdAt])
+}
+
+enum TicketAnalysisStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+enum AiTrigger {
+  /// Automatisch für ein neues Ticket.
+  AUTO
+  /// „Analyse ausführen“ durch einen Mitarbeiter.
+  MANUAL
+}
+
+/// KI-Analyse eines Tickets (je Lauf eine neue Version). Ein Vorschlag – wirksam wird nur, was ein Mitarbeiter übernimmt.
+model TicketAnalysis {
+  id             String               @id @default(cuid())
+  ticketId       String
+  organizationId String
+  version        Int
+  status         TicketAnalysisStatus @default(PENDING)
+  trigger        AiTrigger
+  requestedById  String?
+  provider       AiProvider?
+  model          String?
+  aiCallId       String?
+  /// Schema-geprüftes Ergebnis (modules/ai/analysis-schema.ts).
+  result         Json?
+  /// Als Kontext übergebene Quellen: gelöste Tickets desselben Kunden, freigegebene Wissensartikel.
+  sources        Json                 @default("[]")
+  error          String?
+  /// Übernommene Vorschläge (category, priority, questions) – für die Auswertung des KI-Nutzens.
+  appliedFields  String[]             @default([])
+  createdAt      DateTime             @default(now())
+  /// Vom Worker übernommen (verhindert doppelte Ausführung; hängen gebliebene Läufe erkennt das Housekeeping).
+  startedAt      DateTime?
+  finishedAt     DateTime?
+
+  ticket      Ticket       @relation(fields: [ticketId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  requestedBy User?        @relation(fields: [requestedById], references: [id], onDelete: SetNull)
+  feedback    AiFeedback[]
+
+  @@unique([ticketId, version])
+  @@index([status, createdAt])
+}
+
+enum AiFeedbackRating {
+  UP
+  DOWN
+}
+
+model AiFeedback {
+  id         String           @id @default(cuid())
+  analysisId String
+  userId     String
+  rating     AiFeedbackRating
+  comment    String?
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  analysis TicketAnalysis @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+  user     User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([analysisId, userId])
+}
+
+enum KnowledgeArticleStatus {
+  DRAFT
+  RELEASED
+  OUTDATED
+}
+
+/// Wissensartikel – von Mitarbeitern geschrieben und freigegeben. Ohne Kunde: gilt für alle Kunden.
+model KnowledgeArticle {
+  id             String                 @id @default(cuid())
+  number         Int                    @unique @default(autoincrement())
+  title          String
+  /// Bereinigtes HTML aus dem Editor.
+  bodyHtml       String
+  bodyText       String
+  status         KnowledgeArticleStatus @default(DRAFT)
+  /// null = allgemein (alle Kunden); sonst nur für Benutzer mit Zugriff auf diesen Kunden sichtbar.
+  organizationId String?
+  tags           String[]               @default([])
+  authorId       String?
+  updatedById    String?
+  sourceTicketId String?
+  /// Als Entwurf von der KI vorgeschlagen (aus einem Ticket).
+  aiGenerated    Boolean                @default(false)
+  releasedAt     DateTime?
+  createdAt      DateTime               @default(now())
+  updatedAt      DateTime               @updatedAt
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  author       User?         @relation("KnowledgeAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  updatedBy    User?         @relation("KnowledgeEditor", fields: [updatedById], references: [id], onDelete: SetNull)
+  sourceTicket Ticket?       @relation(fields: [sourceTicketId], references: [id], onDelete: SetNull)
+
+  @@index([status, updatedAt])
+  @@index([organizationId])
 }

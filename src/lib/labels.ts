@@ -190,4 +190,22 @@ export const AUDIT_FIELD_LABEL: Record<string, string> = {
   textChanged: "Text geändert",
   domainAdded: "Domain hinterlegt",
   source: "Quelle",
+  // KI und Wissen (Phase 3)
+  aiProcessing: "KI-Verarbeitung",
+  title: "Titel",
+  organizationId: "Kunde",
 };
+
+export const AI_PROCESSING_LABEL = { ALLOWED: "erlaubt", DISABLED: "ausgeschaltet" } as const;
+
+export const KNOWLEDGE_STATUS_LABEL = { DRAFT: "Entwurf", RELEASED: "Freigegeben", OUTDATED: "Veraltet" } as const;
+
+export const AI_PURPOSE_LABEL: Record<string, string> = {
+  TICKET_ANALYSIS: "Ticket-Analyse",
+  KNOWLEDGE_DRAFT: "Wissensartikel-Entwurf",
+  EMBEDDING_INDEX: "Suchindex (Embeddings)",
+  EMBEDDING_QUERY: "Semantische Suche",
+  CONNECTION_TEST: "Verbindungstest",
+};
+
+export const AI_PROVIDER_LABEL: Record<string, string> = { BEDROCK: "Amazon Bedrock", ANTHROPIC: "Anthropic API", AZURE_OPENAI: "Azure OpenAI" };

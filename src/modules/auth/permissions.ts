@@ -25,11 +25,15 @@ export const PERMISSIONS = [
   "mail.manage",
   /** Lexware Office: API-Schlüssel, Ein/Aus, Verbindungstest und Kundenabgleich (nur Administratoren). */
   "lexware.manage",
+  /** KI: Anbieter, Zugangsdaten, Preise, Budget, Kostenübersicht und die KI-Regel je Kunde (nur Administratoren). */
+  "ai.manage",
+  /** Wissensartikel anlegen, bearbeiten, freigeben und löschen (Lesen: ticket.read). */
+  "knowledge.write",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
 
-const AGENT: Permission[] = ["ticket.read", "ticket.write", "ticket.delete", "customer.read", "customer.write", "time.read", "time.write"];
+const AGENT: Permission[] = ["ticket.read", "ticket.write", "ticket.delete", "customer.read", "customer.write", "time.read", "time.write", "knowledge.write"];
 
 export const ROLE_PERMISSIONS: Record<UserRole, ReadonlySet<Permission>> = {
   ADMIN: new Set(PERMISSIONS),

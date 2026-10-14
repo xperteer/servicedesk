@@ -67,7 +67,7 @@ const schema = z.object({
 
   /**
    * Schlüssel (32 Byte, Base64 oder 64 Hex-Zeichen) für Geheimnisse, die Administratoren in der Oberfläche
-   * hinterlegen – derzeit der API-Schlüssel für Lexware Office. Ohne ihn lässt sich kein solches Geheimnis speichern.
+   * hinterlegen – der API-Schlüssel für Lexware Office und die Zugangsdaten der KI-Anbieter. Ohne ihn lässt sich kein solches Geheimnis speichern.
    * Erzeugen: `openssl rand -base64 32`. Nicht wechseln: Damit verschlüsselte Werte müssten neu eingegeben werden.
    */
   SETTINGS_ENCRYPTION_KEY: z
@@ -76,6 +76,14 @@ const schema = z.object({
     .refine((v) => v === undefined || decodeSettingsKey(v) !== null, "muss 32 Byte lang sein – Base64 (z. B. `openssl rand -base64 32`) oder 64 Hex-Zeichen"),
   /** Nur für Tests abweichend: Basisadresse der Public API von Lexware Office. */
   LEXWARE_API_BASE_URL: z.url().default("https://api.lexware.io"),
+
+  // ── KI (Phase 3) – Anbieter, Zugangsdaten und Modelle stellen Administratoren unter „Verwaltung“ → „KI“ ein ──
+  /** Nur für Tests abweichend: Basisadresse der Anthropic API. */
+  AI_ANTHROPIC_BASE_URL: z.url().default("https://api.anthropic.com"),
+  /** Nur für Tests: Basisadresse von Amazon Bedrock. Leer = https://bedrock-runtime.<Region>.amazonaws.com */
+  AI_BEDROCK_BASE_URL: z.url().optional(),
+  /** Zeitlimit je Aufruf eines Sprachmodells in Sekunden (Wiederholungen bei Drosselung und Ausfällen kommen hinzu). */
+  AI_TIMEOUT_SECONDS: z.coerce.number().int().min(10).max(600).default(90),
 });
 
 /** Schlüssel aus SETTINGS_ENCRYPTION_KEY (Base64 oder Hex) – `null`, wenn er nicht genau 32 Byte ergibt. */
@@ -140,6 +148,13 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
     throw new Error("In Produktion muss LEXWARE_API_BASE_URL mit https:// beginnen.");
   }
   if (APP_ENV === "production") {
+    // Zugangsdaten und Ticketinhalte gehen an die KI-Anbieter nur verschlüsselt.
+    for (const name of ["AI_ANTHROPIC_BASE_URL", "AI_BEDROCK_BASE_URL"] as const) {
+      const value = raw[name];
+      if (value && new URL(value).protocol !== "https:") throw new Error(`In Produktion muss ${name} mit https:// beginnen.`);
+    }
+  }
+  if (APP_ENV === "production") {
     // Ohne HTTPS würde das Sitzungscookie unverschlüsselt übertragen. Ausnahme wie bei Entra ID selbst: localhost.
     const url = new URL(raw.APP_URL);
     if (url.protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) {
@@ -190,6 +205,8 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
     devLoginEnabled: raw.AUTH_DEV_LOGIN,
     mail,
     LEXWARE_API_BASE_URL: raw.LEXWARE_API_BASE_URL.replace(/\/+$/, ""),
+    AI_ANTHROPIC_BASE_URL: raw.AI_ANTHROPIC_BASE_URL.replace(/\/+$/, ""),
+    AI_BEDROCK_BASE_URL: raw.AI_BEDROCK_BASE_URL?.replace(/\/+$/, ""),
   };
 }
 

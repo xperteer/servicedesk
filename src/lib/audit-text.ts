@@ -1,6 +1,8 @@
 import { formatBytes, formatDate, formatDateTime, formatMinutes, formatMoney } from "@/lib/format";
 import {
+  AI_PROCESSING_LABEL,
   AUDIT_FIELD_LABEL,
+  KNOWLEDGE_STATUS_LABEL,
   CHANNEL_LABEL,
   CONTRACT_STATUS_LABEL,
   LINK_LABEL,
@@ -85,6 +87,15 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   "lexware.settings_update": "Lexware-Einstellungen geändert",
   "lexware.test": "Verbindungstest Lexware Office",
   "lexware.sync": "Kundenabgleich mit Lexware Office",
+  "organization.ai_policy": "KI-Verarbeitung des Kunden geändert",
+  "ai.settings_update": "KI-Einstellungen geändert",
+  "ai.test": "Verbindungstest KI-Anbieter",
+  "ai.prices_update": "KI-Preise geändert",
+  "ai.reindex": "KI-Suchindex neu aufgebaut",
+  "ai.analysis_request": "KI-Analyse angefordert",
+  "knowledge.create": "Wissensartikel angelegt",
+  "knowledge.update": "Wissensartikel geändert",
+  "knowledge.delete": "Wissensartikel gelöscht",
 };
 
 export function auditActionLabel(action: string): string {
@@ -103,14 +114,15 @@ const LOGIN_DENIED_LABEL: Record<string, string> = {
 
 const COMMENT_KIND_LABEL: Record<string, string> = { PUBLIC_REPLY: "Öffentliche Antwort", INTERNAL_NOTE: "Interne Notiz", CUSTOMER_MESSAGE: "Kundennachricht" };
 
-/** Aufzählungswerte je Feld. „status“ kommt bei Tickets und Verträgen vor – die Werte überschneiden sich nicht. */
+/** Aufzählungswerte je Feld. „status“ kommt bei Tickets, Verträgen und Wissensartikeln vor – die Werte überschneiden sich nicht. */
 const ENUM_LABELS: Record<string, Record<string, string>> = {
-  status: { ...STATUS_LABEL, ...CONTRACT_STATUS_LABEL },
+  status: { ...STATUS_LABEL, ...CONTRACT_STATUS_LABEL, ...KNOWLEDGE_STATUS_LABEL },
   priority: PRIORITY_LABEL,
   channel: CHANNEL_LABEL,
   role: ROLE_LABEL,
   quotaPeriod: QUOTA_PERIOD_LABEL,
   roundingMode: ROUNDING_LABEL,
+  aiProcessing: AI_PROCESSING_LABEL,
 };
 
 const MONEY_FIELDS = new Set(["defaultHourlyRateCents", "hourlyRateCents", "totalAmountCents"]);
@@ -164,11 +176,15 @@ function describeChanges(entry: AuditEntryLike): string[] {
 /** Angaben des Lexware-Abgleichs, die eine eigene Formulierung haben (siehe `describeLexwareSource`). */
 const LEXWARE_METADATA = new Set(["source", "linked", "archived", "lexwareCustomerNumber"]);
 
+/** Angaben zur Übernahme eines KI-Vorschlags (siehe `describeAiSource`). */
+const AI_SUGGESTION_METADATA = new Set(["source", "analysisVersion"]);
+
 /** Metadaten ohne eigene Formulierung: beschriftete Werte, interne Kennungen ausgeblendet. */
 function describePlainMetadata(entry: AuditEntryLike): string[] {
   const lexware = entry.metadata?.source === "lexware";
+  const ai = entry.metadata?.source === "ai_suggestion";
   return Object.entries(entry.metadata ?? {})
-    .filter(([key, value]) => value !== null && value !== undefined && typeof value !== "object" && !/Ids?$/.test(key) && !(lexware && LEXWARE_METADATA.has(key)))
+    .filter(([key, value]) => value !== null && value !== undefined && typeof value !== "object" && !/Ids?$/.test(key) && !(lexware && LEXWARE_METADATA.has(key)) && !(ai && AI_SUGGESTION_METADATA.has(key)))
     .map(([key, value]) => `${fieldLabel(key, entry.action)}: ${auditValue(key, value)}`);
 }
 
@@ -182,6 +198,41 @@ function describeLexwareSource(m: Record<string, unknown>): string[] {
 }
 
 const LEXWARE_KEY_CHANGE: Record<string, string> = { set: "API-Schlüssel hinterlegt", replaced: "API-Schlüssel ersetzt", removed: "API-Schlüssel entfernt" };
+
+/** Übernahme eines Vorschlags der KI-Analyse durch einen Mitarbeiter. */
+function describeAiSource(m: Record<string, unknown>): string[] {
+  if (m.source !== "ai_suggestion") return [];
+  return [`aus KI-Vorschlag übernommen${m.analysisVersion ? ` (Analyse ${String(m.analysisVersion)})` : ""}`];
+}
+
+const AI_SECRET_LABEL: Record<string, string> = {
+  bedrockAccessKeyId: "AWS-Zugriffsschlüssel-ID",
+  bedrockSecretAccessKey: "geheimer AWS-Zugriffsschlüssel",
+  anthropicApiKey: "Anthropic-API-Schlüssel",
+  embeddingApiKey: "Azure-OpenAI-Schlüssel",
+};
+const SECRET_CHANGE: Record<string, string> = { set: "hinterlegt", replaced: "ersetzt", removed: "entfernt" };
+const AI_SETTING_LABEL: Record<string, string> = {
+  llmProvider: "Anbieter",
+  bedrockRegion: "Bedrock-Region",
+  bedrockModelId: "Bedrock-Modell",
+  anthropicModelId: "Anthropic-Modell",
+  embeddingEndpoint: "Azure-Endpunkt",
+  embeddingDeployment: "Embedding-Deployment",
+  embeddingApiVersion: "API-Version",
+  currency: "Währung",
+};
+
+function describeAiSettings(m: Record<string, unknown>): string[] {
+  const parts: string[] = [];
+  if (m.enabled !== undefined) parts.push(m.enabled ? "KI eingeschaltet" : "KI ausgeschaltet");
+  if (m.autoAnalysis !== undefined) parts.push(m.autoAnalysis ? "automatische Analyse an" : "automatische Analyse aus");
+  for (const [key, label] of Object.entries(AI_SETTING_LABEL)) if (key in m) parts.push(`${label}: ${m[key] === null ? "–" : shorten(String(m[key]))}`);
+  if ("monthlyBudgetCents" in m) parts.push(`Monatsbudget: ${m.monthlyBudgetCents === null ? "ohne Grenze" : formatMoney(Number(m.monthlyBudgetCents))}`);
+  for (const [key, label] of Object.entries(AI_SECRET_LABEL)) if (typeof m[key] === "string") parts.push(`${label} ${SECRET_CHANGE[String(m[key])] ?? String(m[key])}`);
+  if (m.indexReset) parts.push("Suchindex zurückgesetzt");
+  return parts;
+}
 
 /** Lesbare Details eines Audit-Eintrags, z. B. „Status: Zurückgestellt → Offen“. */
 export function describeAuditEntry(entry: AuditEntryLike): string {
@@ -286,6 +337,32 @@ export function describeAuditEntry(entry: AuditEntryLike): string {
     case "lexware.test":
       parts.push(m.ok ? "erfolgreich" : `fehlgeschlagen im Schritt „${text("failedStep")}“`);
       break;
+    case "ai.settings_update":
+      parts.push(...describeAiSettings(m));
+      break;
+    case "ai.test":
+      parts.push(m.target === "embeddings" ? "Azure OpenAI (Embeddings)" : "Sprachmodell", m.ok ? "erfolgreich" : `fehlgeschlagen im Schritt „${text("failedStep")}“`);
+      break;
+    case "ai.prices_update":
+      parts.push(plural(Number(m.models ?? 0), "Modell", "Modelle"));
+      break;
+    case "ai.reindex":
+      parts.push(`${plural(Number(m.documents ?? 0), "Eintrag", "Einträge")} vorgemerkt`);
+      break;
+    case "ai.analysis_request":
+      parts.push(`Version ${text("version")}`);
+      break;
+    case "knowledge.create":
+      parts.push(`#${text("number")} ${shorten(text("title"))}`, auditValue("status", m.status));
+      if (m.source === "ai_draft") parts.push("Entwurf der KI");
+      break;
+    case "knowledge.update":
+      parts.push(`#${text("number")}`, ...describeChanges(entry));
+      if (m.bodyChanged) parts.push("Text geändert");
+      break;
+    case "knowledge.delete":
+      parts.push(`#${text("number")} ${shorten(text("title"))}`);
+      break;
     case "lexware.sync": {
       parts.push(m.trigger === "manual" ? "von Hand gestartet" : "stündlicher Lauf");
       const n = (key: string) => Number(m[key] ?? 0);
@@ -341,7 +418,7 @@ export function describeAuditEntry(entry: AuditEntryLike): string {
       break;
     default:
       // Änderungen an Tickets, Kunden, Verträgen, Zeitbuchungen …; sonst beschriftete Metadaten.
-      parts.push(...describeChanges(entry), ...describePlainMetadata(entry), ...describeLexwareSource(m));
+      parts.push(...describeChanges(entry), ...describePlainMetadata(entry), ...describeLexwareSource(m), ...describeAiSource(m));
   }
   return parts.filter(Boolean).join("; ");
 }
