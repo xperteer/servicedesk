@@ -1,4 +1,9 @@
+import { randomBytes } from "node:crypto";
 import { FakeGraph } from "../../support/fake-graph";
+
+// Schlüssel für gespeicherte Zugangsdaten: je Testlauf neu erzeugt (kein fester Wert) und über die Umgebung an alle
+// Prozesse weitergereicht – Webserver und Worker müssen denselben verwenden.
+process.env.E2E_SETTINGS_ENCRYPTION_KEY ??= randomBytes(32).toString("base64");
 
 /**
  * Gemeinsame Einstellungen der End-to-End-Umgebung: Ports, Datenbank, Redis und die Zugangsdaten des
@@ -16,6 +21,8 @@ export const E2E = {
   graphPort: PORT + 10,
   controlPort: PORT + 11,
   controlURL: `http://127.0.0.1:${PORT + 11}`,
+  /** Nachbau der Public API von Lexware Office (im Hilfsprozess). */
+  lexwarePort: PORT + 12,
   databaseUrl: process.env.E2E_DATABASE_URL ?? "postgresql://servicedesk:servicedesk@localhost:5432/servicedesk_e2e",
   /** Eigene Redis-Datenbank, damit ein lokal laufender Entwicklungs-Worker die Jobs der Tests nicht mitverarbeitet. */
   redisUrl: process.env.E2E_REDIS_URL ?? "redis://localhost:6379/15",
@@ -48,5 +55,7 @@ export function appEnv(): Record<string, string> {
     AUTH_DEV_LOGIN: "true",
     STORAGE_DIR: E2E.storageDir,
     LOG_LEVEL: "warn",
+    SETTINGS_ENCRYPTION_KEY: process.env.E2E_SETTINGS_ENCRYPTION_KEY!,
+    LEXWARE_API_BASE_URL: `http://127.0.0.1:${E2E.lexwarePort}`,
   };
 }

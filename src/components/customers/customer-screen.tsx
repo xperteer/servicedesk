@@ -79,6 +79,12 @@ export function CustomerScreen({ id }: { id: string }) {
               <p className="mt-0.5 text-ink-2">
                 {org.customerNumber ? `Kundennummer ${org.customerNumber}` : "Ohne Kundennummer"}, Kunde seit {formatDate(org.createdAt)}
               </p>
+              {org.lexware ? (
+                <p className="mt-0.5 text-[12px] text-ink-3" title="Name, Anschrift und Telefon werden in Lexware Office gepflegt und beim stündlichen Abgleich übernommen.">
+                  Aus Lexware Office{org.lexware.customerNumber ? ` (Kunde ${org.lexware.customerNumber})` : ""}
+                  {org.lexware.archived ? " – dort archiviert" : ""}
+                </p>
+              ) : null}
             </div>
           </div>
           <div className="flex gap-2">

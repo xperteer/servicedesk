@@ -5,7 +5,8 @@
  *  1. den Nachbau von Microsoft Graph und der Microsoft-Anmeldung (`tests/support/fake-graph.ts`) auf einem festen Port;
  *  2. den ECHTEN Worker (`src/worker/main.ts`) als eigenen Prozess – Abruf und Versand laufen also wie im Betrieb
  *     über Redis/BullMQ und die Outbox, nicht über Abkürzungen im Test;
- *  3. eine kleine Steuerschnittstelle für die Tests: E-Mail in den Posteingang zustellen, einen Job sofort ausführen
+ *  3. den Nachbau der Public API von Lexware Office (`tests/support/fake-lexware.ts`);
+ *  4. eine kleine Steuerschnittstelle für die Tests: E-Mail in den Posteingang zustellen, einen Job sofort ausführen
  *     lassen (statt auf seinen Zeitplan zu warten), Fehler und Verzögerungen bei Graph einspeisen, Gesendetes ansehen.
  *
  * Start durch Playwright (`webServer`); der Worker wird erst gestartet, wenn das Zurücksetzen der Datenbank
@@ -17,6 +18,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { Queue, QueueEvents } from "bullmq";
 import { QUEUE_NAME, redisConnection } from "../../../src/worker/queue";
 import { FakeGraph, type DeliverInput } from "../../support/fake-graph";
+import { FakeLexware, type FakeContact } from "../../support/fake-lexware";
 import { appEnv, E2E, mailEnv } from "./config";
 
 const JOB_NAMES = new Set(["outbox.dispatch", "mail.sync", "mail.send", "followups.process", "due-dates.process", "sla.scan", "tickets.auto-close", "housekeeping"]);
@@ -27,6 +29,7 @@ type DeliverBody = Omit<DeliverInput, "attachments" | "receivedAt"> & {
 };
 
 const fake = new FakeGraph(E2E.mailbox);
+const lexware = new FakeLexware();
 const connection = redisConnection(E2E.redisUrl);
 const queue = new Queue(QUEUE_NAME, { connection });
 const queueEvents = new QueueEvents(QUEUE_NAME, { connection });
@@ -158,11 +161,23 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     return send(res, 200, { ok: true });
   }
   if (route === "GET /sent") return send(res, 200, fake.sent);
+
+  if (route === "POST /lexware/contacts") {
+    const body = await readJson<{ contacts: FakeContact[] }>(req);
+    lexware.contacts = body.contacts;
+    return send(res, 200, { ok: true });
+  }
+  if (route === "POST /lexware/reset") {
+    lexware.reset();
+    return send(res, 200, { ok: true });
+  }
+  if (route === "GET /lexware/state") return send(res, 200, { apiKey: lexware.apiKey, requests: lexware.requests });
   return send(res, 404, { error: `Unbekannte Route ${route}` });
 }
 
 async function main(): Promise<void> {
   await fake.start(E2E.graphPort);
+  await lexware.start(E2E.lexwarePort);
   const control = createServer((req, res) => {
     handle(req, res).catch((err: unknown) => send(res, 500, { error: err instanceof Error ? err.message : String(err) }));
   });
@@ -181,6 +196,7 @@ async function main(): Promise<void> {
     worker?.kill("SIGTERM");
     control.close();
     await fake.stop().catch(() => undefined);
+    await lexware.stop().catch(() => undefined);
     await queueEvents.close().catch(() => undefined);
     await queue.close().catch(() => undefined);
     process.exit(0);

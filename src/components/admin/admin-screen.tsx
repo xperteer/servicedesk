@@ -21,6 +21,7 @@ import { cn, type Serialized } from "@/lib/utils";
 import { CATEGORY_COLORS } from "@/modules/catalog/schemas";
 import type { CategoryItem, ServiceTypeItem, SlaPolicyItem } from "@/modules/catalog/service";
 import type { AuditLogList, UserItem } from "@/modules/users/service";
+import { LexwareTab } from "./lexware-admin";
 import { MailTab } from "./mail-admin";
 import { bodyRow, headRow, Panel, th, useAdminList, useSave } from "./shared";
 
@@ -467,6 +468,7 @@ function AuditTab() {
           <option value="export.">Exporte</option>
           <option value="attachment.">Anhänge</option>
           <option value="mail.">E-Mail</option>
+          <option value="lexware.">Lexware Office</option>
           <option value="reply_template.">Antwortvorlagen</option>
           <option value="organization.">Kunden</option>
           <option value="contract.">Verträge</option>
@@ -518,6 +520,7 @@ const TABS = [
   { key: "service-types", label: "Leistungsarten", component: ServiceTypesTab },
   { key: "sla", label: "SLA-Richtlinien", component: SlaTab },
   { key: "mail", label: "E-Mail", component: MailTab },
+  { key: "lexware", label: "Lexware Office", component: LexwareTab },
   { key: "audit", label: "Audit-Log", component: AuditTab },
 ] as const;
 
