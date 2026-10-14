@@ -629,6 +629,12 @@ elif cmd == "postgres flexible-server db create":
         fail("unrecognized arguments: " + " ".join(k for k in options if k.startswith("--") and k not in ("--output",)), 2)
     put("pgdb", opt(accepted))
 
+elif cmd == "postgres flexible-server parameter set":
+    require("pg", opt("-s", "--server-name"), "Server")
+    if opt("--name", "-n") != "azure.extensions" or "VECTOR" not in (opt("--value", "-v") or "").upper().split(","):
+        fail("parameter set: erwartet azure.extensions mit VECTOR")
+    put("pgparam", "azure.extensions", opt("--value", "-v"))
+
 # ───────────── Entra ID ─────────────
 elif cmd == "ad signed-in-user show":
     out(os.environ.get("MOCK_SIGNED_IN_UPN", "Stefan.Test@Xperteer.Example"))

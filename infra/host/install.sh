@@ -445,6 +445,12 @@ install_packages() {
   export DEBIAN_FRONTEND=noninteractive
   quiet apt_update
   quiet apt_get install -y --no-install-recommends ca-certificates curl gnupg git postgresql redis-server caddy ufw unattended-upgrades
+  # pgvector (KI-Suchindex, Phase 3) passend zur installierten PostgreSQL-Version – unter Ubuntu 24.04
+  # „postgresql-16-pgvector“ aus dem Bereich „universe“.
+  local pg_major
+  pg_major="$(find /usr/lib/postgresql -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort -V | tail -n 1)"
+  [[ -n "$pg_major" ]] || die "PostgreSQL wurde nicht unter /usr/lib/postgresql gefunden."
+  quiet apt_get install -y --no-install-recommends "postgresql-${pg_major}-pgvector"
   # Node.js 22 aus dem Paketarchiv von NodeSource (Ubuntu 24.04 liefert Node.js 18).
   local major=""
   if command -v node >/dev/null 2>&1; then
@@ -744,8 +750,20 @@ migration_url() {
   fi
 }
 
+# pgvector: Eine Erweiterung anzulegen erfordert einen Superuser – der Anwendungsbenutzer, mit dem die Migrationen
+# laufen, darf das nicht. Deshalb legt sie das Skript als Benutzer „postgres“ an, bevor die Migrationen laufen
+# (idempotent; die Migration selbst enthält nur CREATE EXTENSION IF NOT EXISTS und ist dann wirkungslos).
+ensure_vector_extension() {
+  if ! runuser -u postgres -- psql -v ON_ERROR_STOP=1 -qAt -d "$DB_NAME" -c "CREATE EXTENSION IF NOT EXISTS vector" >>"$LOG_FILE" 2>&1; then
+    show_log_tail 8
+    die "Die Datenbankerweiterung pgvector konnte nicht angelegt werden. Ist das Paket postgresql-<Version>-pgvector installiert?"
+  fi
+  info "Datenbankerweiterung pgvector ist vorhanden"
+}
+
 migrate_database() {
   step "Datenbankmigrationen"
+  ensure_vector_extension
   local url
   url="$(migration_url)"
   if [[ -n "$url" ]]; then

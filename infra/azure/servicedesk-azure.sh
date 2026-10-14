@@ -266,6 +266,9 @@ ensure_database() {
       die "Die Datenbank „$PG_DATABASE“ konnte nicht angelegt werden: $err"
     fi
   fi
+  # pgvector (KI-Suchindex, Phase 3): Azure lässt nur ausdrücklich zugelassene Erweiterungen zu. Danach legt die
+  # Migration sie mit dem Administrator der Datenbank an (CREATE EXTENSION IF NOT EXISTS vector). Wiederholbar.
+  az postgres flexible-server parameter set -g "$RG" -s "$PG_NAME" --name azure.extensions --value VECTOR -o none
 }
 
 set_pending_database_password() {

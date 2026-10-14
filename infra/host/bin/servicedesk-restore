@@ -96,6 +96,7 @@ on_exit() {
   trap - EXIT
   trap '' HUP INT TERM PIPE
   rm -rf "$WORK"
+  [[ -z "${TOC:-}" ]] || rm -f "$TOC"
   if [[ "$DONE" != "1" ]]; then
     [[ "$code" != "0" ]] || code=1
     if [[ "$SWAPPED" == "1" ]]; then
@@ -151,8 +152,19 @@ fi
 # ── Vorbereiten, während der Betrieb weiterläuft ──
 log "Datenbank in eine zweite Datenbank einspielen"
 psql_admin -c "DROP DATABASE IF EXISTS \"$STAGING_DB\" WITH (FORCE)" -c "CREATE DATABASE \"$STAGING_DB\" OWNER \"$DB_ROLE\""
-runuser -u postgres -- pg_restore --no-owner --role="$DB_ROLE" --exit-on-error -d "$STAGING_DB" <"$DUMP" ||
+# pgvector (ab Phase 3): Eine Erweiterung legt nur ein Superuser an. Sie entsteht deshalb vorab als „postgres“ in der
+# zweiten Datenbank; ihre Einträge im Abzug (Erweiterung und Kommentar) überspringt pg_restore – mit der Rolle der
+# Anwendung scheiterte das Einspielen sonst an „must be owner of extension vector“. Für Sicherungen älterer
+# Versionen ohne pgvector ist das unschädlich (die Migrationen unten legen sie ohnehin an).
+runuser -u postgres -- psql -v ON_ERROR_STOP=1 -q -d "$STAGING_DB" -c "CREATE EXTENSION IF NOT EXISTS vector" ||
+  die "Die Datenbankerweiterung pgvector konnte nicht angelegt werden (Paket postgresql-<Version>-pgvector installiert?)."
+TOC="$(mktemp /tmp/servicedesk-restore-toc.XXXXXX)"
+chown postgres "$TOC"
+runuser -u postgres -- pg_restore -l <"$DUMP" | grep -vE '^[0-9]+; [0-9]+ [0-9]+ (EXTENSION - vector|COMMENT - EXTENSION vector)( |$)' >"$TOC" ||
+  die "Das Inhaltsverzeichnis der Datenbanksicherung ließ sich nicht lesen."
+runuser -u postgres -- pg_restore --no-owner --role="$DB_ROLE" --exit-on-error -L "$TOC" -d "$STAGING_DB" <"$DUMP" ||
   die "Die Datenbanksicherung ließ sich nicht einspielen."
+rm -f "$TOC"
 
 if [[ "$HAS_STORAGE" == "1" ]]; then
   log "Anhänge in einen zweiten Ordner entpacken"

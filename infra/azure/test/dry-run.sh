@@ -110,6 +110,8 @@ ok "keine Geheimnisse in der Ausgabe"
 [[ "$(line_of '"containerapp", "create", "-g", "rg-servicedesk", "-n", "sd-app"')" -lt "$(line_of '"containerapp", "create", "-g", "rg-servicedesk", "-n", "sd-worker"')" ]] || fail "Worker muss nach der Web-App starten"
 [[ "$(app_state sd-app ready)" == "1" && "$(app_state sd-worker ready)" == "1" && "$(app_state sd-redis ready)" == "1" ]] || fail "Revisionen nicht bereit"
 ok "Worker startet erst, wenn die Revision der Web-App (und damit die Migration) bereit ist"
+[[ "$(calls '"flexible-server", "parameter", "set"')" == "1" && "$(line_of '"azure.extensions"')" -lt "$(line_of '"containerapp", "create", "-g", "rg-servicedesk", "-n", "sd-app"')" ]] || fail "pgvector muss vor dem ersten Start (Migration) zugelassen sein"
+ok "lässt die Erweiterung pgvector zu, bevor die Migration läuft"
 
 echo "Wiederholter Lauf"
 reset_log
