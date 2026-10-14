@@ -81,6 +81,8 @@ export async function getOrganization(ctx: Ctx, id: string) {
     isActive: org.isActive,
     createdAt: org.createdAt,
     logo: organizationLogoInfo(org),
+    /** Verknüpfung mit Lexware Office: Name, Anschrift und Telefon werden dort gepflegt (docs/LEXWARE.md). */
+    lexware: org.lexwareId ? { customerNumber: org.lexwareCustomerNumber, syncedAt: org.lexwareSyncedAt, archived: org.lexwareArchived } : null,
     contacts: org.contacts.map((c) => ({
       id: c.id,
       firstName: c.firstName,

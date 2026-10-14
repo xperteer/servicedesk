@@ -23,6 +23,7 @@ describe("Audit-Log: lesbare Darstellung", () => {
       "category.create", "category.update", "service_type.create", "service_type.update",
       "sla_policy.create", "sla_policy.update", "sla_policy.delete",
       "user.create", "user.update", "view.create", "view.update", "view.delete",
+      "lexware.settings_update", "lexware.test", "lexware.sync",
     ];
     expect(written.filter((a) => !AUDIT_ACTION_LABEL[a])).toEqual([]);
   });
@@ -90,5 +91,21 @@ describe("Audit-Log: lesbare Darstellung", () => {
     expect(text.length).toBeLessThan(130);
     expect(describeAuditEntry({ action: "category.update", metadata: { name: "EDI", isActive: false, description: "Elektronischer Datenaustausch" } })).toBe("Name: EDI; Aktiv: nein; Beschreibung: Elektronischer Datenaustausch");
     expect(describeAuditEntry({ action: "zukunft.aktion", metadata: { hinweis: "bleibt sichtbar", fremdId: "cm123" } })).toBe("hinweis: bleibt sichtbar");
+  });
+
+  it("beschreibt Einstellungen, Verbindungstest und Abgleich mit Lexware Office – ohne den Schlüssel", () => {
+    expect(describeAuditEntry({ action: "lexware.settings_update", metadata: { apiKey: "set", enabled: true } })).toBe("API-Schlüssel hinterlegt; Abgleich eingeschaltet");
+    expect(describeAuditEntry({ action: "lexware.settings_update", metadata: { apiKey: "removed", enabled: false } })).toBe("API-Schlüssel entfernt; Abgleich ausgeschaltet");
+    expect(describeAuditEntry({ action: "lexware.test", metadata: { ok: false, failedStep: "Anmeldung" } })).toBe("fehlgeschlagen im Schritt „Anmeldung“");
+    expect(describeAuditEntry({ action: "lexware.sync", metadata: { trigger: "manual", ok: true, created: 2, updated: 1, skipped: 3, errors: 0, contactsCreated: 4, contactsUpdated: 0, archived: 1, conflicts: 2 } })).toBe(
+      "von Hand gestartet; Kunden: 2 neu, 1 aktualisiert, 3 übersprungen, 0 Fehler; Ansprechpartner: 4 neu, 0 aktualisiert; 1 Kunde archiviert; 2 Konflikte",
+    );
+    expect(describeAuditEntry({ action: "lexware.sync", metadata: { trigger: "schedule", ok: false, created: 0, updated: 0, skipped: 0, errors: 0, error: "API-Schlüssel ungültig" } })).toBe(
+      "stündlicher Lauf; Kunden: 0 neu, 0 aktualisiert, 0 übersprungen, 0 Fehler; abgebrochen: API-Schlüssel ungültig",
+    );
+    expect(describeAuditEntry({ action: "organization.create", metadata: { name: "Muster GmbH", source: "lexware", lexwareCustomerNumber: "10001" } })).toBe("Name: Muster GmbH; aus Lexware Office");
+    expect(describeAuditEntry({ action: "organization.update", changes: { isActive: { from: true, to: false } }, metadata: { source: "lexware", linked: true, lexwareCustomerNumber: "10001", archived: true } })).toBe(
+      "Aktiv: ja → nein; aus Lexware Office; mit Lexware-Kunde 10001 verknüpft; in Lexware archiviert – deaktiviert",
+    );
   });
 });

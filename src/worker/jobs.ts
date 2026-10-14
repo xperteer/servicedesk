@@ -7,6 +7,7 @@ import { logger } from "@/lib/logger";
 import { cleanupOrphanAttachments } from "@/modules/attachments/service";
 import { audit } from "@/modules/audit/audit";
 import { deleteExpiredSessions } from "@/modules/auth/session";
+import { runLexwareSync } from "@/modules/lexware/sync";
 import { processLogoQueue } from "@/modules/logos/service";
 import type { DomainEvent, DomainEventType } from "@/modules/events/outbox";
 import { syncMailbox } from "@/modules/mail/inbound";
@@ -201,6 +202,13 @@ export async function housekeeping(now = new Date()): Promise<Record<string, num
   return { attachments, sessions, outbox: outbox.count, notifications: notifications.count };
 }
 
+/** Stündlicher Kundenabgleich mit Lexware Office; liefert die Zähler (ausgeschaltet oder belegt: leer). */
+export async function scheduledLexwareSync(): Promise<Record<string, number>> {
+  const outcome = await runLexwareSync(workerCtx(), "schedule");
+  if (outcome.state === "ok" || outcome.state === "failed") return { ...outcome.result.counts, failed: outcome.state === "failed" ? 1 : 0 };
+  return {};
+}
+
 export const JOBS = {
   "outbox.dispatch": { everyMs: 5_000, run: () => dispatchOutbox() },
   // E-Mail: Ohne konfiguriertes Postfach (MAIL_MAILBOX) tun beide Jobs nichts.
@@ -219,6 +227,8 @@ export const JOBS = {
   "tickets.purge-trash": { everyMs: 60 * 60_000, run: () => purgeExpiredTickets() },
   // Kundenlogos: angeforderte Suchen (neue Domain) und Nachholen für Kunden ohne Logo; je Lauf höchstens 20 s.
   "logos.fetch": { everyMs: 2 * 60_000, run: () => processLogoQueue() },
+  // Kunden aus Lexware Office: stündlich, nur wenn eingeschaltet und ein API-Schlüssel hinterlegt ist.
+  "lexware.sync": { everyMs: 60 * 60_000, run: () => scheduledLexwareSync() },
   housekeeping: { everyMs: 60 * 60_000, run: () => housekeeping() },
 } satisfies Record<string, { everyMs: number; run: () => Promise<unknown> }>;
 

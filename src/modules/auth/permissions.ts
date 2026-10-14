@@ -23,6 +23,8 @@ export const PERMISSIONS = [
   "audit.read",
   /** Postfach-Einstellungen (Signatur, Anzeigename) und Verbindungstest. */
   "mail.manage",
+  /** Lexware Office: API-Schlüssel, Ein/Aus, Verbindungstest und Kundenabgleich (nur Administratoren). */
+  "lexware.manage",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];

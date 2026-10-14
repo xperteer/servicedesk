@@ -82,6 +82,9 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   "reply_template.create": "Antwortvorlage angelegt",
   "reply_template.update": "Antwortvorlage geändert",
   "reply_template.delete": "Antwortvorlage gelöscht",
+  "lexware.settings_update": "Lexware-Einstellungen geändert",
+  "lexware.test": "Verbindungstest Lexware Office",
+  "lexware.sync": "Kundenabgleich mit Lexware Office",
 };
 
 export function auditActionLabel(action: string): string {
@@ -158,12 +161,27 @@ function describeChanges(entry: AuditEntryLike): string[] {
   });
 }
 
+/** Angaben des Lexware-Abgleichs, die eine eigene Formulierung haben (siehe `describeLexwareSource`). */
+const LEXWARE_METADATA = new Set(["source", "linked", "archived", "lexwareCustomerNumber"]);
+
 /** Metadaten ohne eigene Formulierung: beschriftete Werte, interne Kennungen ausgeblendet. */
 function describePlainMetadata(entry: AuditEntryLike): string[] {
+  const lexware = entry.metadata?.source === "lexware";
   return Object.entries(entry.metadata ?? {})
-    .filter(([key, value]) => value !== null && value !== undefined && typeof value !== "object" && !/Ids?$/.test(key))
+    .filter(([key, value]) => value !== null && value !== undefined && typeof value !== "object" && !/Ids?$/.test(key) && !(lexware && LEXWARE_METADATA.has(key)))
     .map(([key, value]) => `${fieldLabel(key, entry.action)}: ${auditValue(key, value)}`);
 }
+
+/** Änderungen durch den Abgleich mit Lexware Office an Kunden und Ansprechpartnern. */
+function describeLexwareSource(m: Record<string, unknown>): string[] {
+  if (m.source !== "lexware") return [];
+  const parts = ["aus Lexware Office"];
+  if (m.linked) parts.push(m.lexwareCustomerNumber ? `mit Lexware-Kunde ${String(m.lexwareCustomerNumber)} verknüpft` : "mit Lexware verknüpft");
+  if (m.archived) parts.push("in Lexware archiviert – deaktiviert");
+  return parts;
+}
+
+const LEXWARE_KEY_CHANGE: Record<string, string> = { set: "API-Schlüssel hinterlegt", replaced: "API-Schlüssel ersetzt", removed: "API-Schlüssel entfernt" };
 
 /** Lesbare Details eines Audit-Eintrags, z. B. „Status: Zurückgestellt → Offen“. */
 export function describeAuditEntry(entry: AuditEntryLike): string {
@@ -260,6 +278,24 @@ export function describeAuditEntry(entry: AuditEntryLike): string {
     case "mail.test":
       parts.push(m.ok ? "erfolgreich" : `fehlgeschlagen im Schritt „${text("failedStep")}“`);
       break;
+    case "lexware.settings_update": {
+      if (m.apiKey) parts.push(LEXWARE_KEY_CHANGE[text("apiKey")] ?? text("apiKey"));
+      if (m.enabled !== undefined) parts.push(m.enabled ? "Abgleich eingeschaltet" : "Abgleich ausgeschaltet");
+      break;
+    }
+    case "lexware.test":
+      parts.push(m.ok ? "erfolgreich" : `fehlgeschlagen im Schritt „${text("failedStep")}“`);
+      break;
+    case "lexware.sync": {
+      parts.push(m.trigger === "manual" ? "von Hand gestartet" : "stündlicher Lauf");
+      const n = (key: string) => Number(m[key] ?? 0);
+      parts.push(`Kunden: ${n("created")} neu, ${n("updated")} aktualisiert, ${n("skipped")} übersprungen, ${n("errors")} Fehler`);
+      if (n("contactsCreated") + n("contactsUpdated") > 0) parts.push(`Ansprechpartner: ${n("contactsCreated")} neu, ${n("contactsUpdated")} aktualisiert`);
+      if (n("archived") > 0) parts.push(`${plural(n("archived"), "Kunde", "Kunden")} archiviert`);
+      if (n("conflicts") > 0) parts.push(plural(n("conflicts"), "Konflikt", "Konflikte"));
+      if (!m.ok) parts.push(`abgebrochen: ${shorten(text("error"))}`);
+      break;
+    }
     case "organization.logo_fetch":
       if (m.found) parts.push(`gefunden auf ${text("domain")}`, shorten(text("sourceUrl")), [text("format"), m.width ? `${text("width")} × ${text("height")} px` : ""].filter(Boolean).join(", "));
       else parts.push(`kein Logo gefunden: ${shorten(text("reason"))}`);
@@ -305,7 +341,7 @@ export function describeAuditEntry(entry: AuditEntryLike): string {
       break;
     default:
       // Änderungen an Tickets, Kunden, Verträgen, Zeitbuchungen …; sonst beschriftete Metadaten.
-      parts.push(...describeChanges(entry), ...describePlainMetadata(entry));
+      parts.push(...describeChanges(entry), ...describePlainMetadata(entry), ...describeLexwareSource(m));
   }
   return parts.filter(Boolean).join("; ");
 }
