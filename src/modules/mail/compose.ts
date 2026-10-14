@@ -1,0 +1,258 @@
+import type { Prisma } from "@/generated/prisma/client";
+import type { Ctx, SessionUser } from "@/lib/context";
+import { prisma, type Db } from "@/lib/db";
+import { env } from "@/lib/env";
+import { MailDisabledError, NotFoundError, ValidationError } from "@/lib/errors";
+import { escapeHtml, htmlToText, replaceInlineImages, sanitizeRichText } from "@/lib/html";
+import { assertCan, orgScopeWhere } from "@/modules/auth/permissions";
+import { normalizeAddress, parseStoredRecipients, type MailAddress } from "./addresses";
+import { ensureMailbox, findConfiguredMailbox, MAIL_PAUSED_MESSAGE, mailConfig } from "./mailbox";
+import { buildOutboundSubject } from "./subject";
+
+/**
+ * Ausgehende E-Mails zusammenstellen: Empfänger prüfen, Betreff und Signatur bilden und die Nachricht
+ * in derselben Transaktion wie die öffentliche Antwort zum Versand vormerken. Der eigentliche Versand
+ * läuft asynchron im Worker (siehe `outbound.ts`).
+ */
+
+type Tx = Prisma.TransactionClient;
+
+export const MAX_TO_RECIPIENTS = 10;
+export const MAX_CC_RECIPIENTS = 20;
+
+export type MailRecipients = { to: string[]; cc: string[] };
+
+/**
+ * Prüft die vom Mitarbeiter bestätigten Empfänger: gültige Adressen, klein geschrieben, ohne Duplikate,
+ * mindestens ein Empfänger, nie das Support-Postfach selbst (die Antwort käme als Eingang zurück).
+ */
+export function normalizeRecipients(input: { to: readonly string[]; cc: readonly string[] }, mailboxAddress: string): MailRecipients {
+  const clean = (list: readonly string[], label: string): string[] => {
+    const result: string[] = [];
+    for (const raw of list) {
+      const address = normalizeAddress(raw);
+      if (!address) throw new ValidationError(`„${String(raw).slice(0, 100)}“ ist keine gültige E-Mail-Adresse (${label}).`);
+      if (address === mailboxAddress) throw new ValidationError("Das Support-Postfach selbst kann nicht Empfänger einer Antwort sein.");
+      if (!result.includes(address)) result.push(address);
+    }
+    return result;
+  };
+  const to = clean(input.to, "An");
+  const cc = clean(input.cc, "CC").filter((address) => !to.includes(address));
+  if (to.length === 0) throw new ValidationError("Für den E-Mail-Versand muss mindestens ein Empfänger angegeben sein.");
+  if (to.length > MAX_TO_RECIPIENTS) throw new ValidationError(`Höchstens ${MAX_TO_RECIPIENTS} Empfänger im Feld „An“.`);
+  if (cc.length > MAX_CC_RECIPIENTS) throw new ValidationError(`Höchstens ${MAX_CC_RECIPIENTS} Empfänger im Feld „CC“.`);
+  return { to, cc };
+}
+
+/**
+ * Setzt die Platzhalter `{{agent.name}}` und `{{agent.email}}` in die Signatur ein. Die Werte werden
+ * HTML-maskiert, das Ergebnis zusätzlich bereinigt – ein Benutzername kann kein Markup einschleusen.
+ * Bilder gibt es in der Signatur nicht: Interne Bildadressen funktionieren beim Empfänger nicht, fremde werden nie geladen.
+ */
+export function renderSignature(signatureHtml: string | null | undefined, agent: { name: string; email: string }): string {
+  if (!signatureHtml) return "";
+  const values: Record<string, string> = { "agent.name": escapeHtml(agent.name), "agent.email": escapeHtml(agent.email) };
+  const rendered = signatureHtml.replace(/\{\{\s*(agent\.name|agent\.email)\s*\}\}/g, (_match, key: string) => values[key] ?? "");
+  return replaceInlineImages(rendered);
+}
+
+/** Inhalt der E-Mail: die öffentliche Antwort, darunter die Signatur. Eingebettete Bilder des Systems werden durch ihren Alternativtext ersetzt. */
+export function composeMailHtml(commentHtml: string, signature: string): string {
+  const body = replaceInlineImages(commentHtml);
+  return sanitizeRichText(signature ? `${body}<br><div>${signature}</div>` : body);
+}
+
+/** Vollständiges HTML-Dokument für den Versand (der gespeicherte Inhalt ist das Fragment im `body`). */
+export function wrapMailDocument(fragmentHtml: string): string {
+  return `<!DOCTYPE html><html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"></head><body style="font-family:Segoe UI,Arial,sans-serif;font-size:11pt;color:#1f2933">${fragmentHtml}</body></html>`;
+}
+
+/** Jüngste E-Mail des Tickets, die zum Verlauf mit dem Kunden gehört (keine Zustellberichte, keine aussortierten Nachrichten). */
+export function threadMessagesWhere(ticketId: string): Prisma.MailMessageWhereInput {
+  return { ticketId, OR: [{ direction: "OUTBOUND" }, { direction: "INBOUND", status: "PROCESSED" }] };
+}
+
+async function threadSubject(db: Db, ticketId: string, excludeId?: string): Promise<string | null> {
+  const latest = await db.mailMessage.findFirst({
+    where: { ...threadMessagesWhere(ticketId), ...(excludeId ? { id: { not: excludeId } } : {}) },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: { subject: true },
+  });
+  return latest?.subject ?? null;
+}
+
+async function recipientNames(db: Db, organizationId: string, addresses: string[]): Promise<MailAddress[]> {
+  if (addresses.length === 0) return [];
+  const contacts = await db.contact.findMany({ where: { organizationId, email: { in: addresses, mode: "insensitive" } }, select: { email: true, firstName: true, lastName: true } });
+  const names = new Map(contacts.map((c) => [c.email!.toLowerCase(), [c.firstName, c.lastName].filter(Boolean).join(" ")]));
+  return addresses.map((address) => ({ address, name: names.get(address) ?? null }));
+}
+
+/**
+ * Merkt die E-Mail zu einer öffentlichen Antwort vor – in der Transaktion der Antwort. Gespeichert wird genau
+ * das, was der Mitarbeiter gesehen und bestätigt hat: Empfänger, Betreff und Inhalt samt Signatur.
+ * Die Datenbank lässt eine ausgehende E-Mail nur zu einer öffentlichen Nachricht desselben Tickets zu.
+ */
+export async function queueOutboundMail(
+  tx: Tx,
+  input: {
+    ticket: { id: string; number: number; subject: string; organizationId: string };
+    comment: { id: string; visibility: "PUBLIC" | "INTERNAL"; bodyHtml: string };
+    author: SessionUser;
+    recipients: { to: readonly string[]; cc: readonly string[] };
+    now: Date;
+  },
+): Promise<{ id: string; recipients: MailRecipients; subject: string }> {
+  const config = mailConfig();
+  if (!config) throw new MailDisabledError("Die Antwort kann nicht per E-Mail gesendet werden: Die E-Mail-Anbindung ist nicht eingerichtet (MAIL_MAILBOX ist nicht gesetzt).");
+  if (input.comment.visibility !== "PUBLIC") throw new ValidationError("Interne Notizen können nicht per E-Mail versendet werden.");
+  const recipients = normalizeRecipients(input.recipients, config.mailbox);
+
+  const attachments = await tx.attachment.aggregate({ where: { commentId: input.comment.id }, _sum: { sizeBytes: true }, _count: { _all: true } });
+  const totalBytes = attachments._sum.sizeBytes ?? 0;
+  const maxMb = env().MAIL_MAX_ATTACHMENTS_MB;
+  if (totalBytes > maxMb * 1024 * 1024) {
+    throw new ValidationError(
+      `Die Anhänge sind zusammen ${(totalBytes / 1024 / 1024).toFixed(1).replace(".", ",")} MB groß; per E-Mail lassen sich höchstens ${maxMb} MB senden. ` +
+        "Senden Sie die Antwort ohne E-Mail oder mit weniger Anhängen.",
+    );
+  }
+
+  const mailbox = await ensureMailbox(tx, input.now);
+  if (!mailbox.isActive) throw new MailDisabledError(`Die Antwort kann nicht per E-Mail gesendet werden: ${MAIL_PAUSED_MESSAGE}`);
+  const subject = await outboundSubject(tx, input.ticket);
+  const bodyHtml = composeMailHtml(input.comment.bodyHtml, renderSignature(mailbox.signatureHtml, input.author));
+  const message = await insertOutboundMessage(tx, {
+    mailbox,
+    ticket: input.ticket,
+    commentId: input.comment.id,
+    recipients,
+    subject,
+    bodyHtml,
+    hasAttachments: attachments._count._all > 0,
+    now: input.now,
+  });
+  return { id: message.id, recipients, subject };
+}
+
+/** Betreff der nächsten ausgehenden E-Mail eines Tickets: Betreff des Verlaufs (mit „AW:“) bzw. des Tickets, immer mit Ticketkennung. */
+export async function outboundSubject(db: Db, ticket: { id: string; number: number; subject: string }): Promise<string> {
+  return buildOutboundSubject({ ticketSubject: ticket.subject, ticketNumber: ticket.number, threadSubject: await threadSubject(db, ticket.id), tag: env().MAIL_TICKET_TAG });
+}
+
+/**
+ * Legt die ausgehende E-Mail an (Status QUEUED). Der Datenbank-Trigger `MailMessage_guard` lässt sie nur zu einer
+ * öffentlichen Nachricht desselben Tickets zu.
+ */
+export async function insertOutboundMessage(
+  tx: Tx,
+  input: {
+    mailbox: { id: string; address: string; displayName: string | null };
+    ticket: { id: string; organizationId: string };
+    commentId: string;
+    recipients: MailRecipients;
+    subject: string;
+    bodyHtml: string;
+    hasAttachments: boolean;
+    now: Date;
+    isAcknowledgement?: boolean;
+  },
+): Promise<{ id: string }> {
+  return tx.mailMessage.create({
+    data: {
+      mailboxId: input.mailbox.id,
+      direction: "OUTBOUND",
+      status: "QUEUED",
+      fromAddress: input.mailbox.address,
+      fromName: input.mailbox.displayName,
+      toRecipients: (await recipientNames(tx, input.ticket.organizationId, input.recipients.to)) as Prisma.InputJsonValue,
+      ccRecipients: (await recipientNames(tx, input.ticket.organizationId, input.recipients.cc)) as Prisma.InputJsonValue,
+      subject: input.subject,
+      bodyHtml: input.bodyHtml,
+      bodyText: htmlToText(input.bodyHtml),
+      hasAttachments: input.hasAttachments,
+      organizationId: input.ticket.organizationId,
+      ticketId: input.ticket.id,
+      commentId: input.commentId,
+      nextAttemptAt: input.now,
+      ...(input.isAcknowledgement ? { isAcknowledgement: true, createdAt: input.now } : {}),
+    },
+    select: { id: true },
+  });
+}
+
+/** Vorschau der Signatur für den angemeldeten Benutzer (leer, wenn keine Signatur hinterlegt ist). */
+export async function signaturePreview(ctx: Ctx): Promise<string> {
+  if (!ctx.user) return "";
+  const mailbox = await findConfiguredMailbox();
+  return renderSignature(mailbox?.signatureHtml, ctx.user);
+}
+
+/** Angaben für den Antwort-Editor eines Tickets: Empfängervorschläge, CC, Signatur- und Betreffvorschau. */
+export async function getTicketMailInfo(ctx: Ctx, ref: string) {
+  assertCan(ctx, "ticket.read");
+  const ticket = await prisma.ticket.findFirst({
+    where: { AND: [/^\d{1,9}$/.test(ref) ? { number: Number(ref) } : { id: ref }, orgScopeWhere(ctx)] },
+    select: { id: true, number: true, subject: true, organizationId: true, ccEmails: true, contact: { select: { email: true, firstName: true, lastName: true, isActive: true } } },
+  });
+  if (!ticket) throw new NotFoundError("Ticket");
+  const config = mailConfig();
+  const own = config?.mailbox ?? null;
+  const mailbox = await findConfiguredMailbox();
+
+  const [contacts, thread, signaturePreviewHtml] = await Promise.all([
+    prisma.contact.findMany({
+      where: { organizationId: ticket.organizationId, isActive: true, email: { not: null } },
+      orderBy: [{ isPrimary: "desc" }, { lastName: "asc" }],
+      select: { email: true, firstName: true, lastName: true },
+      take: 200,
+    }),
+    prisma.mailMessage.findMany({
+      where: threadMessagesWhere(ticket.id),
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 50,
+      select: { direction: true, fromAddress: true, fromName: true, replyToAddress: true, toRecipients: true, ccRecipients: true, subject: true },
+    }),
+    signaturePreview(ctx),
+  ]);
+
+  const seen = new Set<string>(own ? [own] : []);
+  const suggestions: MailAddress[] = [];
+  const add = (address: string | null | undefined, name?: string | null) => {
+    const normalized = normalizeAddress(address);
+    if (!normalized || seen.has(normalized)) return;
+    seen.add(normalized);
+    suggestions.push({ address: normalized, name: name || null });
+  };
+  for (const c of contacts) add(c.email, [c.firstName, c.lastName].filter(Boolean).join(" "));
+  for (const m of thread) {
+    if (m.direction === "INBOUND") add(m.fromAddress, m.fromName);
+    for (const r of [...parseStoredRecipients(m.toRecipients), ...parseStoredRecipients(m.ccRecipients)]) add(r.address, r.name);
+  }
+
+  // Standardempfänger: der Ansprechpartner des Tickets; ohne ihn der Absender der jüngsten Kundennachricht.
+  const defaultTo: MailAddress[] = [];
+  const contactAddress = normalizeAddress(ticket.contact?.email);
+  if (contactAddress && contactAddress !== own) {
+    defaultTo.push({ address: contactAddress, name: [ticket.contact!.firstName, ticket.contact!.lastName].filter(Boolean).join(" ") || null });
+  } else {
+    const lastInbound = thread.find((m) => m.direction === "INBOUND");
+    const address = normalizeAddress(lastInbound?.replyToAddress) ?? normalizeAddress(lastInbound?.fromAddress);
+    if (address && address !== own) defaultTo.push({ address, name: lastInbound?.replyToAddress ? null : (lastInbound?.fromName ?? null) });
+  }
+
+  return {
+    /** Kann die Antwort jetzt per E-Mail gesendet werden? false: Anbindung nicht eingerichtet oder vom Administrator pausiert. */
+    enabled: config !== null && (mailbox?.isActive ?? true),
+    /** Absenderadresse der Antworten (das Support-Postfach). */
+    mailbox: own,
+    defaultTo,
+    ccEmails: ticket.ccEmails.filter((address) => address !== own && !defaultTo.some((t) => t.address === address)),
+    suggestions,
+    signaturePreviewHtml,
+    subjectPreview: buildOutboundSubject({ ticketSubject: ticket.subject, ticketNumber: ticket.number, threadSubject: thread[0]?.subject ?? null, tag: env().MAIL_TICKET_TAG }),
+    limits: { to: MAX_TO_RECIPIENTS, cc: MAX_CC_RECIPIENTS, attachmentsMb: env().MAIL_MAX_ATTACHMENTS_MB },
+  };
+}
+export type TicketMailInfo = Awaited<ReturnType<typeof getTicketMailInfo>>;

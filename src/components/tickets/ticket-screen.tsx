@@ -11,6 +11,7 @@ import { EmptyState, Skeleton } from "@/components/ui/misc";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/overlays";
 import { ApiError } from "@/lib/client/api";
 import { useHotkeys } from "@/lib/client/hotkeys";
+import { useTicketMail } from "@/lib/client/mail";
 import { useMeta, useTicket, useTimeline, useUpdateTicket, type TicketDto } from "@/lib/client/queries";
 import { useWorkspace } from "@/lib/client/store";
 import { cn } from "@/lib/utils";
@@ -67,6 +68,8 @@ export function TicketScreen({ number }: { number: number }) {
   const router = useRouter();
   const ticket = useTicket(number);
   const timeline = useTimeline(number);
+  // Versandangaben des Antwort-Editors parallel zum Ticket laden: Der Editor weiß dann sofort, ob eine E-Mail hinausgeht.
+  useTicketMail(number);
   const meta = useMeta();
   const update = useUpdateTicket(number);
   const openTab = useWorkspace((s) => s.openTab);
@@ -190,7 +193,7 @@ export function TicketScreen({ number }: { number: number }) {
 
           {/* Mitte: Verlauf und Editor */}
           <section className="flex min-w-0 flex-1 flex-col max-md:h-[76dvh] max-md:flex-none" aria-label="Unterhaltung">
-            <Timeline timeline={timeline.data} loading={timeline.isLoading} />
+            <Timeline timeline={timeline.data} loading={timeline.isLoading} ticketNumber={data.number} />
             <Composer ref={composerRef} ticket={data} />
           </section>
         </div>

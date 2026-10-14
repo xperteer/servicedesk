@@ -1,14 +1,19 @@
 import { defineConfig, devices } from "@playwright/test";
+import { appEnv, E2E, mailEnv } from "./tests/e2e/support/config";
 
 /**
  * End-to-End-Tests gegen den Produktions-Build (`npm run build` vorher ausführen).
  * Eigene Datenbank, deren Name auf „_e2e“ enden muss – sie wird vor jedem Lauf geleert und mit Demo-Daten befüllt.
+ *
+ * Gestartet werden:
+ *  - der Hilfsprozess `tests/e2e/support/mail-stack.ts`: Nachbau von Microsoft Graph (nur für Tests) und der echte
+ *    Worker, der wie im Betrieb über Redis (E2E_REDIS_URL) abruft und sendet;
+ *  - die Anwendung mit E-Mail-Anbindung (Projekt „chromium“);
+ *  - dieselbe Anwendung ohne `MAIL_MAILBOX` (Projekt „ohne-e-mail“): Dort verhält sie sich wie vor Phase 2.
  */
-const PORT = Number(process.env.E2E_PORT ?? 3200);
-const DATABASE_URL = process.env.E2E_DATABASE_URL ?? "postgresql://servicedesk:servicedesk@localhost:5432/servicedesk_e2e";
-const baseURL = `http://127.0.0.1:${PORT}`;
+process.env.E2E_DATABASE_URL = E2E.databaseUrl;
 
-process.env.E2E_DATABASE_URL = DATABASE_URL;
+const desktop = { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } };
 
 export default defineConfig({
   testDir: "tests/e2e",
@@ -20,20 +25,33 @@ export default defineConfig({
   timeout: 45_000,
   expect: { timeout: 8_000 },
   reporter: [["list"]],
-  use: { baseURL, locale: "de-DE", timezoneId: "Europe/Berlin", trace: "retain-on-failure", screenshot: "only-on-failure" },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } } }],
-  webServer: {
-    command: `npx next start -p ${PORT}`,
-    url: `${baseURL}/api/health`,
-    reuseExistingServer: false,
-    timeout: 60_000,
-    env: {
-      APP_ENV: "test",
-      APP_URL: baseURL,
-      DATABASE_URL,
-      AUTH_DEV_LOGIN: "true",
-      STORAGE_DIR: process.env.E2E_STORAGE_DIR ?? "./storage/e2e",
-      LOG_LEVEL: "warn",
+  use: { baseURL: E2E.baseURL, locale: "de-DE", timezoneId: "Europe/Berlin", trace: "retain-on-failure", screenshot: "only-on-failure" },
+  projects: [
+    // Zuerst, solange die Datenbank noch keine E-Mails enthält.
+    { name: "ohne-e-mail", testMatch: /mail-disabled\.spec\.ts$/, use: { ...desktop, baseURL: E2E.baseURLNoMail } },
+    { name: "chromium", testIgnore: /mail-disabled\.spec\.ts$/, use: desktop },
+  ],
+  webServer: [
+    {
+      command: "node --import tsx tests/e2e/support/mail-stack.ts",
+      url: `${E2E.controlURL}/health`,
+      reuseExistingServer: false,
+      timeout: 60_000,
+      gracefulShutdown: { signal: "SIGTERM", timeout: 5_000 },
     },
-  },
+    {
+      command: `npx next start -p ${E2E.port}`,
+      url: `${E2E.baseURL}/api/health`,
+      reuseExistingServer: false,
+      timeout: 60_000,
+      env: { ...appEnv(), ...mailEnv(), APP_URL: E2E.baseURL },
+    },
+    {
+      command: `npx next start -p ${E2E.portNoMail}`,
+      url: `${E2E.baseURLNoMail}/api/health`,
+      reuseExistingServer: false,
+      timeout: 60_000,
+      env: { ...appEnv(), APP_URL: E2E.baseURLNoMail },
+    },
+  ],
 });

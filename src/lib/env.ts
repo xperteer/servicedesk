@@ -34,13 +34,45 @@ const schema = z.object({
   MAX_UPLOAD_MB: z.coerce.number().int().min(1).max(200).default(25),
 
   AUTO_CLOSE_SOLVED_AFTER_DAYS: z.coerce.number().int().min(0).max(365).default(14),
+
+  // ── E-Mail über Microsoft Graph (Phase 2) ──
+  /** Adresse des gemeinsamen Support-Postfachs. Leer = E-Mail-Anbindung ausgeschaltet. */
+  MAIL_MAILBOX: z.email("MAIL_MAILBOX muss eine gültige E-Mail-Adresse sein").optional(),
+  /** Zugangsdaten der App-Registrierung für Graph; Standard sind die Werte der Anmeldung (ENTRA_…). */
+  MAIL_GRAPH_TENANT_ID: z.string().optional(),
+  MAIL_GRAPH_CLIENT_ID: z.string().optional(),
+  MAIL_GRAPH_CLIENT_SECRET: z.string().optional(),
+  MAIL_SYNC_INTERVAL_SECONDS: z.coerce.number().int().min(30, "mindestens 30 Sekunden").max(3600).default(60),
+  /** Kürzel der Ticketkennung im Betreff, z. B. „[SD-1042]“. */
+  MAIL_TICKET_TAG: z
+    .string()
+    .regex(/^[A-Z0-9]{2,8}$/, "2 bis 8 Zeichen aus A–Z und 0–9")
+    .default("SD"),
+  /** Obergrenze für die Summe der Anhänge einer ausgehenden E-Mail (Exchange Online erlaubt standardmäßig 35 MB je Nachricht einschließlich Kodierung). */
+  MAIL_MAX_ATTACHMENTS_MB: z.coerce.number().int().min(1).max(100).default(20),
+  /** Nur für Tests abweichend: Basisadressen von Microsoft Graph und der Microsoft-Anmeldung. */
+  MAIL_GRAPH_BASE_URL: z.url().default("https://graph.microsoft.com/v1.0"),
+  MAIL_LOGIN_BASE_URL: z.url().default("https://login.microsoftonline.com"),
 });
+
+/** Aufgelöste Konfiguration der E-Mail-Anbindung (nur vorhanden, wenn `MAIL_MAILBOX` gesetzt ist). */
+export type MailConfig = {
+  /** Adresse des Support-Postfachs in Kleinbuchstaben. */
+  mailbox: string;
+  tenantId: string;
+  clientId: string;
+  clientSecret: string;
+  graphBaseUrl: string;
+  loginBaseUrl: string;
+};
 
 export type Env = Omit<z.infer<typeof schema>, "APP_ENV" | "INITIAL_ADMIN_EMAILS"> & {
   APP_ENV: "development" | "test" | "production";
   INITIAL_ADMIN_EMAILS: string[];
   entraConfigured: boolean;
   devLoginEnabled: boolean;
+  /** null = E-Mail-Anbindung ausgeschaltet (das System verhält sich wie ohne Phase 2). */
+  mail: MailConfig | null;
 };
 
 export function parseEnv(source: Record<string, string | undefined>): Env {
@@ -79,6 +111,38 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
     }
   }
 
+  let mail: MailConfig | null = null;
+  if (raw.MAIL_MAILBOX) {
+    const tenantId = raw.MAIL_GRAPH_TENANT_ID ?? raw.ENTRA_TENANT_ID;
+    const clientId = raw.MAIL_GRAPH_CLIENT_ID ?? raw.ENTRA_CLIENT_ID;
+    const clientSecret = raw.MAIL_GRAPH_CLIENT_SECRET ?? raw.ENTRA_CLIENT_SECRET;
+    const missing = [
+      tenantId ? null : "MAIL_GRAPH_TENANT_ID (oder ENTRA_TENANT_ID)",
+      clientId ? null : "MAIL_GRAPH_CLIENT_ID (oder ENTRA_CLIENT_ID)",
+      clientSecret ? null : "MAIL_GRAPH_CLIENT_SECRET (oder ENTRA_CLIENT_SECRET)",
+    ].filter((name): name is string => name !== null);
+    if (!tenantId || !clientId || !clientSecret) {
+      throw new Error(
+        `MAIL_MAILBOX ist gesetzt, aber die Zugangsdaten für Microsoft Graph sind unvollständig. Es fehlt: ${missing.join(", ")}. ` +
+          "Setzen Sie die Werte oder entfernen Sie MAIL_MAILBOX, um die E-Mail-Anbindung auszuschalten.",
+      );
+    }
+    if (APP_ENV === "production") {
+      // Token und Postfachinhalte dürfen in Produktion nie unverschlüsselt übertragen werden.
+      for (const name of ["MAIL_GRAPH_BASE_URL", "MAIL_LOGIN_BASE_URL"] as const) {
+        if (new URL(raw[name]).protocol !== "https:") throw new Error(`In Produktion muss ${name} mit https:// beginnen.`);
+      }
+    }
+    mail = {
+      mailbox: raw.MAIL_MAILBOX.trim().toLowerCase(),
+      tenantId,
+      clientId,
+      clientSecret,
+      graphBaseUrl: raw.MAIL_GRAPH_BASE_URL.replace(/\/+$/, ""),
+      loginBaseUrl: raw.MAIL_LOGIN_BASE_URL.replace(/\/+$/, ""),
+    };
+  }
+
   return {
     ...raw,
     APP_ENV,
@@ -88,6 +152,7 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
       .filter(Boolean),
     entraConfigured,
     devLoginEnabled: raw.AUTH_DEV_LOGIN,
+    mail,
   };
 }
 

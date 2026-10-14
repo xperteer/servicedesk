@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { BillingStatus, LinkType, TicketChannel, TicketPriority, TicketStatus } from "@/generated/prisma/enums";
+import { normalizeAddress } from "@/modules/mail/addresses";
 
 /** Eingabe- und Filterschemata des Ticketmoduls – gemeinsam für API, Services und Oberfläche. */
 
@@ -12,6 +13,24 @@ const tagName = z
   .min(1)
   .max(40)
   .regex(/^[\p{L}\p{N}][\p{L}\p{N}_\-.]*$/u, "Tags dürfen nur Buchstaben, Ziffern, Punkt, Binde- und Unterstrich enthalten.");
+
+/** E-Mail-Adresse: syntaktisch geprüft und klein geschrieben. */
+const emailAddress = z
+  .string()
+  .max(254)
+  .transform((value, ctx) => {
+    const address = normalizeAddress(value);
+    if (!address) {
+      ctx.addIssue({ code: "custom", message: `„${value.slice(0, 100)}“ ist keine gültige E-Mail-Adresse.` });
+      return z.NEVER;
+    }
+    return address;
+  });
+const emailList = (max: number) =>
+  z
+    .array(emailAddress)
+    .max(max)
+    .transform((list) => [...new Set(list)]);
 
 export const ticketStatusSchema = z.enum(TicketStatus);
 export const ticketPrioritySchema = z.enum(TicketPriority);
@@ -48,6 +67,8 @@ export const updateTicketSchema = z
     followUpAt: isoDate.nullable(),
     followUpNote: z.string().trim().max(500).nullable(),
     tags: z.array(tagName).max(20),
+    /** Standard-CC-Empfänger für E-Mail-Antworten. */
+    ccEmails: emailList(20),
   })
   .partial();
 export type UpdateTicketInput = z.input<typeof updateTicketSchema>;
@@ -63,6 +84,17 @@ export const createCommentSchema = z.object({
   setStatus: ticketStatusSchema.optional(),
   /** Nur bei CUSTOMER_MESSAGE: von welchem Ansprechpartner die Nachricht stammt. */
   contactId: id.optional(),
+  /**
+   * Nur bei PUBLIC_REPLY: Antwort zusätzlich per E-Mail senden. `to` und `cc` sind genau die Empfänger,
+   * die der Mitarbeiter im Editor sieht und bestätigt. Für interne Notizen wird `send: true` abgelehnt.
+   */
+  email: z
+    .object({
+      send: z.boolean(),
+      to: emailList(10).default([]),
+      cc: emailList(20).default([]),
+    })
+    .optional(),
 });
 export type CreateCommentInput = z.input<typeof createCommentSchema>;
 

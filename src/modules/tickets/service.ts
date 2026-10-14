@@ -9,13 +9,18 @@ import { audit, type FieldChanges } from "@/modules/audit/audit";
 import { assertCan, assertOrgAccess, hasOrgAccess, orgScopeWhere, requireUser } from "@/modules/auth/permissions";
 import { currentContractWhere } from "@/modules/contracts/validity";
 import { emit } from "@/modules/events/outbox";
+import { parseStoredRecipients } from "@/modules/mail/addresses";
+import { queueOutboundMail } from "@/modules/mail/compose";
 import { indexDocument, parseTicketNumber, searchTicketHits } from "@/modules/search/service";
 import { recomputeBillingStatus } from "@/modules/time/billing-status";
 import { buildTicketOrderBy, buildTicketWhere } from "./filters";
-import type { bulkUpdateSchema, createCommentSchema, createTicketSchema, TicketFilter, TicketSortField, updateTicketSchema } from "./schemas";
+import type { bulkUpdateSchema, CommentKind, createCommentSchema, createTicketSchema, TicketFilter, TicketSortField, updateTicketSchema } from "./schemas";
 import { addBusinessMinutes, businessMinutesBetween, slaState, type SlaPolicyLike } from "./sla";
 
 type Tx = Prisma.TransactionClient;
+
+/** Höchstzahl der am Ticket gemerkten CC-Empfänger. */
+export const MAX_TICKET_CC_EMAILS = 20;
 
 /** In diesen Status ruht die Lösungsfrist (es wird auf den Kunden oder auf Dritte gewartet). */
 const SLA_PAUSING_STATUSES: TicketStatus[] = ["PENDING", "ON_HOLD"];
@@ -96,6 +101,50 @@ async function loadSlaPolicy(db: Db, contractId: string | null): Promise<SlaPoli
   }
   return db.slaPolicy.findFirst({ where: { isDefault: true }, include: { targets: true } });
 }
+
+const timelineMailSelect = {
+  id: true,
+  direction: true,
+  status: true,
+  statusReason: true,
+  fromAddress: true,
+  fromName: true,
+  toRecipients: true,
+  ccRecipients: true,
+  subject: true,
+  receivedAt: true,
+  sentAt: true,
+  attempts: true,
+  lastError: true,
+  nextAttemptAt: true,
+  isAcknowledgement: true,
+} satisfies Prisma.MailMessageSelect;
+
+/** E-Mail-Angaben zu einer Nachricht im Verlauf. `messageId` führt zu „Original anzeigen“ (`GET /mail/messages/:id`). */
+function toTimelineMail(m: Prisma.MailMessageGetPayload<{ select: typeof timelineMailSelect }>) {
+  const to = parseStoredRecipients(m.toRecipients);
+  const cc = parseStoredRecipients(m.ccRecipients);
+  if (m.direction === "INBOUND") {
+    return { direction: "INBOUND" as const, messageId: m.id, subject: m.subject, from: { address: m.fromAddress, name: m.fromName }, to, cc, receivedAt: m.receivedAt };
+  }
+  return {
+    direction: "OUTBOUND" as const,
+    messageId: m.id,
+    subject: m.subject,
+    /** QUEUED, SENDING, SENT oder FAILED */
+    status: m.status,
+    /** Automatische Eingangsbestätigung (Nachricht des Systems) statt Antwort eines Mitarbeiters. */
+    acknowledgement: m.isAcknowledgement,
+    statusReason: m.statusReason,
+    to,
+    cc,
+    sentAt: m.sentAt,
+    attempts: m.attempts,
+    lastError: m.lastError,
+    nextAttemptAt: m.nextAttemptAt,
+  };
+}
+export type TimelineMail = ReturnType<typeof toTimelineMail>;
 
 // ───────────────────────────── Liste & Detail ─────────────────────────────
 
@@ -198,6 +247,8 @@ export async function getTicket(ctx: Ctx, ref: string) {
     dueAt: t.dueAt,
     followUpAt: t.followUpAt,
     followUpNote: t.followUpNote,
+    /** Standard-CC-Empfänger für E-Mail-Antworten. */
+    ccEmails: t.ccEmails,
     mergedInto: t.mergedInto,
     mergedFrom: t.mergedFrom,
     links,
@@ -226,25 +277,36 @@ export async function getTimeline(ctx: Ctx, ref: string) {
         authorUser: { select: { id: true, name: true } },
         authorContact: { select: { id: true, firstName: true, lastName: true } },
         attachments: { select: { id: true, fileName: true, mimeType: true, sizeBytes: true }, orderBy: { createdAt: "asc" } },
+        mailMessages: { select: timelineMailSelect, take: 1 },
       },
     }),
     prisma.auditLog.findMany({
-      where: { ticketId: ticket.id, action: { in: ["ticket.create", "ticket.update", "ticket.merge", "ticket.link", "ticket.unlink", "ticket.followup_due", "ticket.auto_close", "time_entry.create", "time_entry.approve"] } },
+      where: {
+        ticketId: ticket.id,
+        action: { in: ["ticket.create", "ticket.update", "ticket.merge", "ticket.link", "ticket.unlink", "ticket.followup_due", "ticket.auto_close", "time_entry.create", "time_entry.approve", "mail.assign", "mail.retry", "mail.delivery_failed"] },
+      },
       orderBy: { at: "asc" },
       include: { actor: { select: { id: true, name: true } } },
     }),
   ]);
   return {
-    comments: comments.map((c) => ({
-      id: c.id,
-      visibility: c.visibility,
-      authorType: c.authorType,
-      authorName: c.authorType === "SYSTEM" ? "System" : c.authorType === "CONTACT" ? (contactName(c.authorContact) ?? "Kunde") : (c.authorUser?.name ?? "Unbekannt"),
-      authorUserId: c.authorUserId,
-      bodyHtml: c.bodyHtml,
-      attachments: c.attachments,
-      createdAt: c.createdAt,
-    })),
+    comments: comments.map((c) => {
+      const mail = c.mailMessages[0] ? toTimelineMail(c.mailMessages[0]) : null;
+      // Kundennachricht per E-Mail von einem Absender ohne Ansprechpartner: Name bzw. Adresse aus der E-Mail.
+      const mailSender = mail?.direction === "INBOUND" ? (mail.from.name ?? mail.from.address) : null;
+      return {
+        id: c.id,
+        visibility: c.visibility,
+        authorType: c.authorType,
+        authorName: c.authorType === "SYSTEM" ? "System" : c.authorType === "CONTACT" ? (contactName(c.authorContact) ?? mailSender ?? "Kunde") : (c.authorUser?.name ?? "Unbekannt"),
+        authorUserId: c.authorUserId,
+        bodyHtml: c.bodyHtml,
+        attachments: c.attachments,
+        /** E-Mail zu dieser Nachricht (eingegangen bzw. als Antwort versendet); `null` ohne E-Mail. */
+        mail,
+        createdAt: c.createdAt,
+      };
+    }),
     events: events.flatMap((e) => {
       const metadata = e.metadata as Record<string, unknown> | null;
       // Verknüpfungen zu Tickets nicht zugänglicher Kunden erscheinen nicht im Verlauf
@@ -341,11 +403,20 @@ async function insertComment(
   return comment;
 }
 
-export async function createTicket(ctx: Ctx, input: CreateTicketData, now = new Date()) {
+/**
+ * Interne Optionen für den E-Mail-Eingang (nicht über die API erreichbar):
+ *  - `db`: läuft in der Transaktion des Aufrufers;
+ *  - `fromCustomer`: Die erste Nachricht stammt vom Kunden, auch wenn (noch) kein Ansprechpartner bekannt ist;
+ *  - `ccEmails`: CC-Empfänger der E-Mail als Vorgabe für Antworten.
+ */
+export type CreateTicketInternal = { db?: Db; fromCustomer?: boolean; ccEmails?: string[] };
+
+export async function createTicket(ctx: Ctx, input: CreateTicketData, now = new Date(), internal: CreateTicketInternal = {}) {
   assertCan(ctx, "ticket.write");
   assertOrgAccess(ctx, input.organizationId, "Kunde");
+  const fromCustomer = Boolean(input.contactId) || internal.fromCustomer === true;
 
-  return inTransaction(prisma, async (tx) => {
+  return inTransaction(internal.db ?? prisma, async (tx) => {
     const organization = await tx.organization.findUnique({ where: { id: input.organizationId } });
     if (!organization) throw new NotFoundError("Kunde");
     if (!organization.isActive) throw new ValidationError("Für deaktivierte Kunden können keine Tickets angelegt werden.");
@@ -391,7 +462,8 @@ export async function createTicket(ctx: Ctx, input: CreateTicketData, now = new 
         firstResponseDueAt: policy && target ? addBusinessMinutes(now, target.firstResponseMinutes, policy) : null,
         resolutionDueAt: policy && target ? addBusinessMinutes(now, target.resolutionMinutes, policy) : null,
         dueAt: input.dueAt ? new Date(input.dueAt) : null,
-        lastCustomerMessageAt: input.contactId ? now : null,
+        lastCustomerMessageAt: fromCustomer ? now : null,
+        ccEmails: internal.ccEmails ?? [],
         createdAt: now,
       },
     });
@@ -402,9 +474,9 @@ export async function createTicket(ctx: Ctx, input: CreateTicketData, now = new 
     // Die Anfrage ist zugleich die erste Nachricht im Verlauf.
     const firstComment = await insertComment(tx, ticket, {
       visibility: "PUBLIC",
-      authorType: input.contactId ? "CONTACT" : "AGENT",
+      authorType: fromCustomer ? "CONTACT" : "AGENT",
       authorContactId: input.contactId ?? null,
-      authorUserId: input.contactId ? null : (ctx.user?.id ?? null),
+      authorUserId: fromCustomer ? null : (ctx.user?.id ?? null),
       bodyHtml: descriptionHtml,
       createdAt: now,
     });
@@ -512,6 +584,14 @@ async function applyTicketPatch(tx: Tx, ctx: Ctx, ticket: CoreTicket, patch: Tic
   if (patch.followUpNote !== undefined && (patch.followUpNote || null) !== ticket.followUpNote) {
     data.followUpNote = patch.followUpNote || null;
     changes.followUpNote = { from: ticket.followUpNote, to: patch.followUpNote || null };
+  }
+
+  if (patch.ccEmails !== undefined) {
+    const next = [...new Set(patch.ccEmails.map((address) => address.toLowerCase()))];
+    if (JSON.stringify(next) !== JSON.stringify(ticket.ccEmails)) {
+      data.ccEmails = next;
+      changes.ccEmails = { from: ticket.ccEmails, to: next };
+    }
   }
 
   if (patch.priority !== undefined && patch.priority !== ticket.priority) {
@@ -653,18 +733,116 @@ export async function bulkUpdateTickets(ctx: Ctx, input: BulkData) {
 
 // ───────────────────────────── Nachrichten ─────────────────────────────
 
+type CommentCoreInput = {
+  kind: CommentKind;
+  bodyHtml: string;
+  setStatus?: TicketStatus;
+  authorUserId: string | null;
+  authorContactId: string | null;
+  /** Vorab hochgeladene, noch nicht zugeordnete Anhänge des Verfassers. */
+  attachmentIds?: string[];
+  /** Anzahl der Anhänge für das Protokoll, wenn sie der Aufrufer selbst anlegt (E-Mail-Eingang). */
+  attachmentCount?: number;
+  /** Öffentliche Antwort zusätzlich per E-Mail senden (Empfänger wie vom Mitarbeiter bestätigt). */
+  email?: { to: string[]; cc: string[] };
+  /** Weitere Ticketänderungen in derselben Protokollzeile (z. B. CC-Empfänger aus einer eingegangenen E-Mail). */
+  extraPatch?: TicketPatch;
+};
+
+/**
+ * Kern für alle Nachrichten – öffentliche Antwort, interne Notiz und Kundennachricht, egal ob ein Mitarbeiter
+ * sie erfasst oder der E-Mail-Eingang sie liefert: Statusregeln, SLA, Zeitstempel, Suchindex, Audit und
+ * Ereignisse gelten einheitlich.
+ */
+async function addCommentCore(tx: Tx, ctx: Ctx, ticket: CoreTicket, input: CommentCoreInput, now: Date) {
+  const isNote = input.kind === "INTERNAL_NOTE";
+  if (ticket.status === "CLOSED" && !isNote) {
+    throw new ConflictError("Geschlossene Tickets können nicht mehr beantwortet werden. Legen Sie ein Folgeticket an.");
+  }
+  if (ticket.status === "CLOSED" && input.setStatus) {
+    throw new ConflictError("Der Status eines geschlossenen Tickets kann nicht geändert werden.");
+  }
+  if (input.email && input.kind !== "PUBLIC_REPLY") {
+    // Zweite Sicherung neben der Datenbank (Trigger "MailMessage_guard"): Nur öffentliche Antworten verlassen das System.
+    throw new ValidationError(isNote ? "Interne Notizen können nicht per E-Mail versendet werden." : "Nur öffentliche Antworten können per E-Mail versendet werden.");
+  }
+
+  const comment = await insertComment(tx, ticket, {
+    visibility: isNote ? "INTERNAL" : "PUBLIC",
+    authorType: input.kind === "CUSTOMER_MESSAGE" ? "CONTACT" : "AGENT",
+    authorUserId: input.kind === "CUSTOMER_MESSAGE" ? null : input.authorUserId,
+    authorContactId: input.authorContactId,
+    bodyHtml: input.bodyHtml,
+    createdAt: now,
+  });
+
+  const attachmentIds = input.attachmentIds ?? [];
+  if (attachmentIds.length) {
+    // Nur eigene, noch nicht zugeordnete Uploads dieses Tickets dürfen angehängt werden.
+    const result = await tx.attachment.updateMany({
+      where: { id: { in: attachmentIds }, ticketId: ticket.id, commentId: null, uploadedById: input.authorUserId },
+      data: { commentId: comment.id },
+    });
+    if (result.count !== new Set(attachmentIds).size) {
+      throw new ValidationError("Mindestens ein Anhang konnte nicht zugeordnet werden.");
+    }
+  }
+
+  // E-Mail in derselben Transaktion vormerken: Was hier gespeichert wird, ist genau das, was der Mitarbeiter bestätigt hat.
+  const mail = input.email ? await queueOutboundMail(tx, { ticket, comment, author: requireUser(ctx), recipients: input.email, now }) : null;
+
+  // Zeitstempel und Folgeänderungen
+  const stamps: Prisma.TicketUncheckedUpdateInput = { updatedAt: now };
+  const patch: TicketPatch = { ...input.extraPatch };
+  if (input.setStatus) patch.status = input.setStatus;
+  if (input.kind === "PUBLIC_REPLY") {
+    stamps.lastAgentReplyAt = now;
+    if (!ticket.firstRespondedAt) stamps.firstRespondedAt = now;
+    if (!ticket.assigneeId && input.authorUserId) patch.assigneeId = input.authorUserId; // Wer antwortet, übernimmt.
+    if (!input.setStatus && ticket.status === "NEW") patch.status = "OPEN";
+    // Die verwendeten CC-Empfänger sind die Vorgabe für die nächste Antwort.
+    if (mail) patch.ccEmails = mail.recipients.cc;
+  }
+  if (input.kind === "CUSTOMER_MESSAGE") {
+    stamps.lastCustomerMessageAt = now;
+    if (!input.setStatus && (ticket.status === "PENDING" || ticket.status === "ON_HOLD" || ticket.status === "SOLVED")) patch.status = "OPEN";
+  }
+  await tx.ticket.update({ where: { id: ticket.id }, data: stamps });
+
+  await audit(tx, ctx, {
+    action: "comment.create",
+    entityType: "comment",
+    entityId: comment.id,
+    organizationId: ticket.organizationId,
+    ticketId: ticket.id,
+    metadata: {
+      kind: input.kind,
+      visibility: comment.visibility,
+      attachments: input.attachmentCount ?? attachmentIds.length,
+      ...(mail ? { mailTo: mail.recipients.to, mailCc: mail.recipients.cc } : {}),
+    },
+  });
+  await emit(tx, {
+    type: "comment.created",
+    ticketId: ticket.id,
+    organizationId: ticket.organizationId,
+    commentId: comment.id,
+    visibility: comment.visibility,
+    authorType: comment.authorType,
+  });
+
+  if (Object.keys(patch).length) {
+    const fresh = await loadTicket(tx, ctx, ticket.id);
+    await applyTicketPatch(tx, ctx, fresh, patch, now);
+  }
+  return { comment, mailMessageId: mail?.id ?? null };
+}
+
 export async function addComment(ctx: Ctx, ref: string, input: CommentData, now = new Date()) {
   assertCan(ctx, "ticket.write");
   const user = requireUser(ctx);
   return inTransaction(prisma, async (tx) => {
     const ticket = await loadTicket(tx, ctx, ref);
-    const isNote = input.kind === "INTERNAL_NOTE";
-    if (ticket.status === "CLOSED" && !isNote) {
-      throw new ConflictError("Geschlossene Tickets können nicht mehr beantwortet werden. Legen Sie ein Folgeticket an.");
-    }
-    if (ticket.status === "CLOSED" && input.setStatus) {
-      throw new ConflictError("Der Status eines geschlossenen Tickets kann nicht geändert werden.");
-    }
 
     let authorContactId: string | null = null;
     if (input.kind === "CUSTOMER_MESSAGE") {
@@ -674,71 +852,79 @@ export async function addComment(ctx: Ctx, ref: string, input: CommentData, now 
       if (!contact) throw new ValidationError("Der Ansprechpartner gehört nicht zu diesem Kunden.");
     }
 
-    const comment = await insertComment(tx, ticket, {
-      visibility: isNote ? "INTERNAL" : "PUBLIC",
-      authorType: input.kind === "CUSTOMER_MESSAGE" ? "CONTACT" : "AGENT",
-      authorUserId: input.kind === "CUSTOMER_MESSAGE" ? null : user.id,
-      authorContactId,
-      bodyHtml: input.bodyHtml,
-      createdAt: now,
-    });
+    const { comment, mailMessageId } = await addCommentCore(
+      tx,
+      ctx,
+      ticket,
+      {
+        kind: input.kind,
+        bodyHtml: input.bodyHtml,
+        setStatus: input.setStatus,
+        authorUserId: user.id,
+        authorContactId,
+        attachmentIds: input.attachmentIds,
+        email: input.email?.send ? { to: input.email.to, cc: input.email.cc } : undefined,
+      },
+      now,
+    );
+    return { id: comment.id, visibility: comment.visibility, mailMessageId };
+  });
+}
 
-    if (input.attachmentIds.length) {
-      // Nur eigene, noch nicht zugeordnete Uploads dieses Tickets dürfen angehängt werden.
-      const result = await tx.attachment.updateMany({
-        where: { id: { in: input.attachmentIds }, ticketId: ticket.id, commentId: null, uploadedById: user.id },
-        data: { commentId: comment.id },
-      });
-      if (result.count !== new Set(input.attachmentIds).size) {
-        throw new ValidationError("Mindestens ein Anhang konnte nicht zugeordnet werden.");
-      }
-    }
+/**
+ * E-Mail-Eingang: Kundennachricht zu einem bestehenden Ticket – in der Transaktion des Aufrufers und mit dessen
+ * Kontext (Worker bei der Synchronisation, Mitarbeiter bei der manuellen Zuordnung). Anders als bei der manuellen
+ * Erfassung darf der Verfasser unbekannt sein (`authorContactId: null`); die Absenderangaben stehen dann an der E-Mail.
+ */
+export async function addInboundCustomerMessage(
+  tx: Tx,
+  ctx: Ctx,
+  ticketId: string,
+  input: { bodyHtml: string; authorContactId: string | null; attachmentCount: number; addCcEmails?: string[] },
+  now: Date,
+) {
+  assertCan(ctx, "ticket.write");
+  const ticket = await loadTicket(tx, ctx, ticketId);
+  if (input.authorContactId && !(await tx.contact.findFirst({ where: { id: input.authorContactId, organizationId: ticket.organizationId }, select: { id: true } }))) {
+    throw new ValidationError("Der Ansprechpartner gehört nicht zu diesem Kunden.");
+  }
+  const ccEmails = input.addCcEmails?.length ? [...new Set([...ticket.ccEmails, ...input.addCcEmails])].slice(0, MAX_TICKET_CC_EMAILS) : undefined;
+  const { comment } = await addCommentCore(
+    tx,
+    ctx,
+    ticket,
+    { kind: "CUSTOMER_MESSAGE", bodyHtml: input.bodyHtml, authorUserId: null, authorContactId: input.authorContactId, attachmentCount: input.attachmentCount, extraPatch: ccEmails ? { ccEmails } : undefined },
+    now,
+  );
+  return { commentId: comment.id, ticket: { id: ticket.id, number: ticket.number, subject: ticket.subject, organizationId: ticket.organizationId, assigneeId: ticket.assigneeId } };
+}
 
-    // Zeitstempel und Folgeänderungen
-    const stamps: Prisma.TicketUncheckedUpdateInput = { updatedAt: now };
-    const patch: TicketPatch = {};
-    if (input.setStatus) patch.status = input.setStatus;
-    if (input.kind === "PUBLIC_REPLY") {
-      stamps.lastAgentReplyAt = now;
-      if (!ticket.firstRespondedAt) stamps.firstRespondedAt = now;
-      if (!ticket.assigneeId) patch.assigneeId = user.id; // Wer antwortet, übernimmt.
-      if (!input.setStatus && ticket.status === "NEW") patch.status = "OPEN";
-    }
-    if (input.kind === "CUSTOMER_MESSAGE") {
-      stamps.lastCustomerMessageAt = now;
-      if (!input.setStatus && (ticket.status === "PENDING" || ticket.status === "ON_HOLD" || ticket.status === "SOLVED")) patch.status = "OPEN";
-    }
-    await tx.ticket.update({ where: { id: ticket.id }, data: stamps });
+/** Interne Systemnotiz (z. B. „E-Mail konnte nicht zugestellt werden“) – in der Transaktion des Aufrufers. */
+export async function addSystemNote(tx: Tx, ticket: { id: string; subject: string; organizationId: string }, text: string, now = new Date(), options: { createdAt?: Date } = {}) {
+  const comment = await systemNote(tx, ticket, text, options.createdAt);
+  await tx.ticket.update({ where: { id: ticket.id }, data: { updatedAt: now } });
+  return { commentId: comment.id };
+}
 
-    await audit(tx, ctx, {
-      action: "comment.create",
-      entityType: "comment",
-      entityId: comment.id,
-      organizationId: ticket.organizationId,
-      ticketId: ticket.id,
-      metadata: { kind: input.kind, visibility: comment.visibility, attachments: input.attachmentIds.length },
-    });
-    await emit(tx, {
-      type: "comment.created",
-      ticketId: ticket.id,
-      organizationId: ticket.organizationId,
-      commentId: comment.id,
-      visibility: comment.visibility,
-      authorType: comment.authorType,
-    });
-
-    if (Object.keys(patch).length) {
-      const fresh = await loadTicket(tx, ctx, ticket.id);
-      await applyTicketPatch(tx, ctx, fresh, patch, now);
-    }
-    return { id: comment.id, visibility: comment.visibility };
+/**
+ * Automatische Eingangsbestätigung als öffentliche Nachricht des Systems – in der Transaktion des E-Mail-Eingangs.
+ * Sie ist keine Antwort eines Mitarbeiters: Erste Reaktion (SLA), letzte Antwort, Status und Bearbeiter bleiben
+ * unverändert. Der Standardtext kommt nicht in den Suchindex – er stünde sonst in jedem Ticket.
+ */
+export async function addAcknowledgementComment(tx: Tx, ticket: { id: string; organizationId: string }, bodyHtml: string, now: Date) {
+  const clean = sanitizeRichText(bodyHtml);
+  const bodyText = htmlToText(clean);
+  if (!bodyText) throw new ValidationError("Der Text der Eingangsbestätigung ist leer.");
+  return tx.comment.create({
+    data: { ticketId: ticket.id, organizationId: ticket.organizationId, visibility: "PUBLIC", authorType: "SYSTEM", bodyHtml: clean, bodyText, createdAt: now },
+    select: { id: true, bodyHtml: true },
   });
 }
 
 // ───────────────────────────── Zusammenführen & Verknüpfen ─────────────────────────────
 
-async function systemNote(tx: Tx, ticket: { id: string; subject: string; organizationId: string }, text: string) {
-  await insertComment(tx, ticket, { visibility: "INTERNAL", authorType: "SYSTEM", bodyHtml: `<p>${text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</p>` });
+async function systemNote(tx: Tx, ticket: { id: string; subject: string; organizationId: string }, text: string, createdAt?: Date) {
+  return insertComment(tx, ticket, { visibility: "INTERNAL", authorType: "SYSTEM", bodyHtml: `<p>${text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</p>`, createdAt });
 }
 
 /**
@@ -761,6 +947,8 @@ export async function mergeTickets(ctx: Ctx, sourceRef: string, targetRef: strin
 
     // Nachrichten umhängen; Anhänge an Nachrichten folgen über den zusammengesetzten Fremdschlüssel.
     await tx.comment.updateMany({ where: { ticketId: source.id }, data: { ticketId: target.id } });
+    // E-Mails folgen ihrer Nachricht über den zusammengesetzten Fremdschlüssel; das Update erfasst die übrigen.
+    await tx.mailMessage.updateMany({ where: { ticketId: source.id }, data: { ticketId: target.id } });
     await tx.attachment.updateMany({ where: { ticketId: source.id }, data: { ticketId: target.id } });
     await tx.timeEntry.updateMany({ where: { ticketId: source.id }, data: { ticketId: target.id } });
     await tx.searchDocument.updateMany({ where: { ticketId: source.id, sourceType: "COMMENT" }, data: { ticketId: target.id, title: target.subject } });
@@ -772,7 +960,8 @@ export async function mergeTickets(ctx: Ctx, sourceRef: string, targetRef: strin
       where: { id: source.id },
       data: { status: "CLOSED", mergedIntoId: target.id, closedAt: now, solvedAt: source.solvedAt ?? now, followUpAt: null, followUpNote: null, slaPausedAt: null },
     });
-    await tx.ticket.update({ where: { id: target.id }, data: { updatedAt: now } });
+    const ccEmails = [...new Set([...target.ccEmails, ...source.ccEmails])].slice(0, MAX_TICKET_CC_EMAILS);
+    await tx.ticket.update({ where: { id: target.id }, data: { updatedAt: now, ccEmails } });
 
     await systemNote(tx, source, `Dieses Ticket wurde in Ticket #${target.number} zusammengeführt.`);
     await systemNote(tx, target, `Ticket #${source.number} „${source.subject}“ wurde in dieses Ticket zusammengeführt.`);

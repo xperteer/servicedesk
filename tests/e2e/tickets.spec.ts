@@ -121,6 +121,8 @@ test.describe("Tickets", () => {
     await page.goto(`/tickets?q=${encodeURIComponent(`E2E Masse ${stamp}`)}`);
     const views = page.getByRole("navigation", { name: "Ticketansichten" });
     await views.getByRole("button", { name: /Alle Tickets/ }).click();
+    // Erst nach dem Wechsel der Ansicht suchen – der Wechsel setzt das Suchfeld zurück.
+    await expect(page.getByRole("heading", { name: "Alle Tickets" })).toBeVisible();
     await page.getByLabel("In dieser Ansicht suchen").fill(`E2E Masse ${stamp}`);
     await expect(page.locator("tbody tr")).toHaveCount(2);
 

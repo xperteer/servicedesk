@@ -36,6 +36,45 @@ row "Sicherungszeitplan:" "$(systemctl is-active servicedesk-backup.timer 2>/dev
 
 if [[ -n "$(value ENTRA_CLIENT_SECRET)" ]]; then secret="vorhanden"; else secret="FEHLT"; fi
 row "Anmeldung:" "App-Registrierung $(value ENTRA_CLIENT_ID), Clientschlüssel $secret"
+
+# E-Mail-Anbindung: was eingestellt ist und was der Worker zuletzt festgehalten hat. Microsoft Graph wird hier
+# nicht aufgerufen – den Zugriff auf das Postfach prüft der Verbindungstest der Anwendung (docs/MAIL.md).
+mailbox="$(value MAIL_MAILBOX)"
+if [[ -z "$mailbox" ]]; then
+  row "E-Mail:" "ausgeschaltet (MAIL_MAILBOX nicht gesetzt)"
+else
+  mail_client="$(value MAIL_GRAPH_CLIENT_ID)"
+  if [[ -z "$mail_client" ]]; then
+    mail_app="App-Registrierung der Anmeldung"
+  elif [[ -n "$(value MAIL_GRAPH_CLIENT_SECRET)" ]]; then
+    mail_app="eigene App-Registrierung $mail_client, Clientschlüssel vorhanden"
+  else
+    mail_app="eigene App-Registrierung $mail_client, Clientschlüssel FEHLT"
+  fi
+  row "E-Mail:" "Postfach $mailbox ($mail_app), Abruf alle $(value MAIL_SYNC_INTERVAL_SECONDS) s"
+  # Stand der Synchronisation aus der Datenbank (Tabelle "Mailbox", Zeiten dort in UTC). Ist die Datenbank nicht
+  # erreichbar, entfällt die Zeile – das meldet bereits die Zeile „Anwendung“.
+  if sync="$(runuser -u postgres -- psql -d servicedesk -qAt -F '|' -c "
+    select case when \"isActive\" then 'aktiv' else 'pausiert' end,
+           coalesce(to_char(\"lastSyncAt\", 'YYYY-MM-DD HH24:MI'), ''),
+           coalesce(to_char(\"lastSyncErrorAt\", 'YYYY-MM-DD HH24:MI'), ''),
+           coalesce(left(regexp_replace(\"lastSyncError\", '[[:cntrl:]|]+', ' ', 'g'), 160), '')
+      from \"Mailbox\" where \"address\" = lower('${mailbox//\'/}')" 2>/dev/null)"; then
+    if [[ -z "$sync" ]]; then
+      row "E-Mail-Abruf:" "noch kein Stand (der Worker richtet das Postfach bei seinem ersten Lauf ein)"
+    else
+      IFS='|' read -r mail_state mail_synced mail_error_at mail_error <<<"$sync"
+      last="letzter vollständiger Abruf: ${mail_synced:-noch keiner}${mail_synced:+ UTC}"
+      if [[ "$mail_state" == "pausiert" ]]; then
+        row "E-Mail-Abruf:" "PAUSIERT (in der Anwendung von einem Administrator angehalten) – $last"
+      elif [[ -n "$mail_error" ]]; then
+        row "E-Mail-Abruf:" "FEHLER (zuletzt ${mail_error_at} UTC): ${mail_error} – $last"
+      else
+        row "E-Mail-Abruf:" "$last"
+      fi
+    fi
+  fi
+fi
 row "Speicherplatz:" "$(df -h --output=pcent / | tail -1 | tr -d ' ') belegt"
 if [[ -f /var/run/reboot-required ]]; then
   row "Neustart offen:" "ja (wird nachts automatisch ausgeführt)"

@@ -8,6 +8,8 @@ import { cleanupOrphanAttachments } from "@/modules/attachments/service";
 import { audit } from "@/modules/audit/audit";
 import { deleteExpiredSessions } from "@/modules/auth/session";
 import type { DomainEvent, DomainEventType } from "@/modules/events/outbox";
+import { syncMailbox } from "@/modules/mail/inbound";
+import { sendMailForComment, sendQueuedMail } from "@/modules/mail/outbound";
 import { notify } from "@/modules/notifications/service";
 import { systemUpdateTicket } from "@/modules/tickets/service";
 import { slaState } from "@/modules/tickets/sla";
@@ -25,7 +27,7 @@ type Handler<T extends DomainEventType> = (event: EventOf<T>) => Promise<void>;
 /**
  * Ereignis-Handler. Erweiterungspunkte der späteren Phasen:
  *  - `ticket.created`      → KI-Intake-Pipeline (Phase 3)
- *  - `comment.created`     → E-Mail-Versand öffentlicher Antworten (Phase 2), Wissensindex (Phase 3)
+ *  - `comment.created`     → Wissensindex (Phase 3)
  *  - `time_entry.created`  → Aktivitätsdaten für Zeitbuchungsvorschläge (Phase 4)
  */
 const handlers: { [T in DomainEventType]?: Handler<T> } = {
@@ -36,6 +38,16 @@ const handlers: { [T in DomainEventType]?: Handler<T> } = {
     if (!ticket || ticket.assigneeId !== event.assigneeId) return;
     // Die Outbox-ID macht die Benachrichtigung idempotent, falls das Ereignis erneut verarbeitet wird.
     await notify(prisma, { userId: event.assigneeId, type: "TICKET_ASSIGNED", title: "Ihnen wurde ein Ticket zugewiesen", ticketId: event.ticketId, dedupeKey: `assigned:${event.eventId}` });
+  },
+  // E-Mail-Versand: Die E-Mail wurde bereits zusammen mit der öffentlichen Antwort vorgemerkt; hier wird sie nur
+  // sofort angestoßen. Interne Notizen erreichen den Versand nie – für sie existiert keine vorgemerkte E-Mail
+  // (Service und Datenbank-Trigger verhindern das). Fehlversuche wiederholt der Job `mail.send`.
+  "comment.created": async (event) => {
+    if (event.visibility !== "PUBLIC" || event.authorType !== "AGENT") return;
+    await sendMailForComment(event.commentId);
+  },
+  "mail.queued": async (event) => {
+    await sendQueuedMail({ onlyMessageId: event.mailMessageId });
   },
 };
 
@@ -189,6 +201,14 @@ export async function housekeeping(now = new Date()): Promise<Record<string, num
 
 export const JOBS = {
   "outbox.dispatch": { everyMs: 5_000, run: () => dispatchOutbox() },
+  // E-Mail: Ohne konfiguriertes Postfach (MAIL_MAILBOX) tun beide Jobs nichts.
+  "mail.sync": {
+    get everyMs() {
+      return env().MAIL_SYNC_INTERVAL_SECONDS * 1000;
+    },
+    run: async () => (await syncMailbox()).counts,
+  },
+  "mail.send": { everyMs: 60_000, run: async () => (await sendQueuedMail()).counts },
   "followups.process": { everyMs: 60_000, run: () => processFollowUps() },
   "due-dates.process": { everyMs: 60_000, run: () => processDueDates() },
   "sla.scan": { everyMs: 5 * 60_000, run: () => scanSla() },

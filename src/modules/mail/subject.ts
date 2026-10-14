@@ -1,0 +1,75 @@
+/**
+ * Betreffzeilen: Ticketkennung „[TAG-<Nummer>]“ lesen und schreiben, Antwort-/Weiterleitungspräfixe entfernen.
+ */
+
+/** Übliche Präfixe deutscher und englischer Programme, auch mit Zähler („Re[2]:“, „AW (3):“). */
+const REPLY_PREFIX = /^\s*(?:re|aw|antw|antwort|wg|wtr|fw|fwd|tr|sv|vs)\s*(?:\[\d+\]|\(\d+\))?\s*[:：]\s*/i;
+
+const MAX_SUBJECT_LENGTH = 250;
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function tokenPattern(tag: string, flags: string): RegExp {
+  // Großzügig beim Lesen (Groß-/Kleinschreibung, Leerzeichen), streng beim Schreiben.
+  return new RegExp(`\\[\\s*${escapeRegExp(tag)}\\s*-\\s*(\\d{1,9})\\s*\\]`, flags);
+}
+
+export function ticketToken(tag: string, ticketNumber: number): string {
+  return `[${tag}-${ticketNumber}]`;
+}
+
+/** Alle im Betreff genannten Ticketnummern (in Reihenfolge des Auftretens, ohne Duplikate). */
+export function findTicketNumbers(subject: string, tag: string): number[] {
+  const numbers: number[] = [];
+  for (const match of subject.matchAll(tokenPattern(tag, "gi"))) {
+    const n = Number(match[1]);
+    if (Number.isSafeInteger(n) && n > 0 && !numbers.includes(n)) numbers.push(n);
+  }
+  return numbers;
+}
+
+export function stripTicketTokens(subject: string, tag: string): string {
+  return subject.replace(tokenPattern(tag, "gi"), " ").replace(/\s+/g, " ").trim();
+}
+
+/** Entfernt alle führenden Antwort- und Weiterleitungspräfixe („AW: RE: Fwd: …“). */
+export function stripReplyPrefixes(subject: string): string {
+  let current = subject.replace(/\s+/g, " ").trim();
+  for (let i = 0; i < 50 && REPLY_PREFIX.test(current); i++) current = current.replace(REPLY_PREFIX, "").trim();
+  return current;
+}
+
+function baseSubject(subject: string, tag: string): string {
+  // Kennungen können vor oder zwischen Präfixen stehen („[SD-1] AW: …“): abwechselnd entfernen, bis nichts mehr übrig ist.
+  let current = subject;
+  for (let i = 0; i < 5; i++) {
+    const next = stripReplyPrefixes(stripTicketTokens(current, tag));
+    if (next === current) break;
+    current = next;
+  }
+  return current;
+}
+
+function truncate(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, Math.max(0, max - 1)).trimEnd()}…`;
+}
+
+/** Betreff für ein neues Ticket aus einer E-Mail: ohne Präfixe und Kennungen, in der Länge begrenzt, nie leer. */
+export function ticketSubjectFromMail(subject: string | null | undefined, tag: string): string {
+  const cleaned = truncate(baseSubject((subject ?? "").replace(/[\u0000-\u001f\u007f]/g, " "), tag), MAX_SUBJECT_LENGTH);
+  if (cleaned.length >= 3) return cleaned;
+  return cleaned ? `E-Mail: ${cleaned}` : "(Kein Betreff)";
+}
+
+/**
+ * Betreff einer ausgehenden Antwort. Mit E-Mail-Verlauf: „AW: <Betreff des Verlaufs> [TAG-Nr]“ – Präfixe werden
+ * nicht gestapelt. Ohne Verlauf: „<Ticketbetreff> [TAG-Nr]“. Die Kennung steht immer genau einmal im Betreff.
+ */
+export function buildOutboundSubject(input: { ticketSubject: string; ticketNumber: number; threadSubject?: string | null; tag: string }): string {
+  const token = ticketToken(input.tag, input.ticketNumber);
+  const prefix = input.threadSubject != null ? "AW: " : "";
+  const base = baseSubject(input.threadSubject ?? input.ticketSubject, input.tag) || baseSubject(input.ticketSubject, input.tag) || "Ihre Anfrage";
+  return `${prefix}${truncate(base, MAX_SUBJECT_LENGTH - prefix.length - token.length - 1)} ${token}`;
+}

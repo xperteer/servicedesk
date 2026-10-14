@@ -1,19 +1,24 @@
 "use client";
 
-import { ChevronDown, Lock, MessageSquareReply, PhoneIncoming } from "lucide-react";
+import { ChevronDown, ChevronRight, FileText, Lock, MailCheck, MessageSquareReply, PhoneIncoming } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
 import { RichTextEditor, type RichTextEditorHandle } from "@/components/common/editor";
+import { MailMessageDialog } from "@/components/mail/mail-message";
+import { RecipientField, type RecipientFieldHandle } from "@/components/mail/recipient-field";
+import { InboundMailLine, OutboundMailLine } from "@/components/mail/timeline-mail";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/input";
-import { Avatar, Skeleton } from "@/components/ui/misc";
+import { Avatar, ErrorNote, Skeleton } from "@/components/ui/misc";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/overlays";
 import type { TicketStatus } from "@/generated/prisma/enums";
-import { apiFetch } from "@/lib/client/api";
-import { useAddComment, type TicketDto, type TimelineDto } from "@/lib/client/queries";
-import { useWorkspace } from "@/lib/client/store";
-import { formatDateTime, formatMinutes, formatRelative } from "@/lib/format";
+import { ApiError, apiFetch } from "@/lib/client/api";
+import { useReplyTemplates, useTicketMail } from "@/lib/client/mail";
+import { useAddComment, useCan, type TicketDto, type TimelineDto } from "@/lib/client/queries";
+import { useWorkspace, type MailDraft } from "@/lib/client/store";
+import { formatBytes, formatDateTime, formatMinutes, formatRelative } from "@/lib/format";
 import { AUDIT_FIELD_LABEL, LINK_LABEL, PRIORITY_LABEL, STATUS_LABEL, CHANNEL_LABEL } from "@/lib/labels";
+import { formatMegabytes, summarizeRecipients, validateRecipients } from "@/lib/mail-ui";
 import { cn } from "@/lib/utils";
 import type { CommentKind } from "@/modules/tickets/schemas";
 import { AttachButton, AttachmentList, PendingFileChips, type PendingFile } from "./attachments";
@@ -23,12 +28,63 @@ type EventDto = TimelineDto["events"][number];
 
 // ───────────────────────────── Verlauf ─────────────────────────────
 
-function Message({ comment }: { comment: CommentDto }) {
+/** Systemnotiz zu einer eingegangenen E-Mail (Unzustellbarkeitsbericht): Der Bericht selbst lässt sich ansehen. */
+function SystemMailLink({ messageId }: { messageId: string }) {
+  const [open, setOpen] = React.useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} className="shrink-0 rounded font-medium text-accent hover:underline">
+        Bericht anzeigen
+      </button>
+      <MailMessageDialog messageId={messageId} open={open} onOpenChange={setOpen} />
+    </>
+  );
+}
+
+/**
+ * Automatische Eingangsbestätigung: eine öffentliche Nachricht des Systems, die per E-Mail an den Absender ging.
+ * Kompakt dargestellt – der Text ist ein Standardtext und lässt sich bei Bedarf aufklappen.
+ */
+function AcknowledgementMessage({ comment, ticketNumber, canWrite }: { comment: CommentDto; ticketNumber: number; canWrite: boolean }) {
+  const mail = comment.mail;
+  const [open, setOpen] = React.useState(false);
+  return (
+    <li className="flex gap-3" data-visibility="PUBLIC" data-delivery="acknowledgement">
+      <span className="mt-0.5 flex size-[30px] shrink-0 items-center justify-center rounded-full bg-surface-2 text-ink-3" aria-hidden>
+        <MailCheck className="size-4" />
+      </span>
+      <article className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-3.5 py-2" aria-label="Eingangsbestätigung">
+        <header className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span className="font-semibold">Eingangsbestätigung</span>
+          <span className="text-[12px] text-ink-3" title="Automatisch gesendet, weil aus der E-Mail des Kunden ein neues Ticket entstanden ist. Zählt nicht als Antwort.">
+            automatisch per E-Mail
+          </span>
+          <time className="ml-auto text-[12px] text-ink-3" dateTime={comment.createdAt} title={formatDateTime(comment.createdAt)}>
+            {formatRelative(comment.createdAt)}
+          </time>
+        </header>
+        {mail?.direction === "OUTBOUND" ? <OutboundMailLine mail={mail} ticketNumber={ticketNumber} canRetry={canWrite} /> : null}
+        <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="inline-flex items-center gap-0.5 rounded text-[12px] text-ink-2 hover:text-ink">
+          {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />} Text der Bestätigung
+        </button>
+        {/* Das HTML wurde beim Speichern serverseitig bereinigt (sanitizeRichText). */}
+        {open ? <div className="rich-text mt-1.5 text-ink-2" dangerouslySetInnerHTML={{ __html: comment.bodyHtml }} /> : null}
+      </article>
+    </li>
+  );
+}
+
+function Message({ comment, ticketNumber, canWrite }: { comment: CommentDto; ticketNumber: number; canWrite: boolean }) {
+  const mail = comment.mail;
+  if (comment.authorType === "SYSTEM" && comment.visibility === "PUBLIC") {
+    return <AcknowledgementMessage comment={comment} ticketNumber={ticketNumber} canWrite={canWrite} />;
+  }
   if (comment.authorType === "SYSTEM") {
     return (
       <li className="flex items-center gap-3 py-1 text-[12px] text-ink-3">
         <span className="h-px flex-1 bg-line" />
         <span dangerouslySetInnerHTML={{ __html: comment.bodyHtml.replace(/<\/?p>/g, "") }} />
+        {mail?.direction === "INBOUND" ? <SystemMailLink messageId={mail.messageId} /> : null}
         <span className="shrink-0">{formatRelative(comment.createdAt)}</span>
         <span className="h-px flex-1 bg-line" />
       </li>
@@ -36,10 +92,14 @@ function Message({ comment }: { comment: CommentDto }) {
   }
   const internal = comment.visibility === "INTERNAL";
   const fromCustomer = comment.authorType === "CONTACT";
+  const byMail = mail?.direction === "INBOUND";
+  // Öffentliche Antwort eines Mitarbeiters ohne E-Mail: steht nur im Ticket, der Kunde hat sie nicht erhalten.
+  const documentedOnly = !internal && !fromCustomer && !mail;
+  const kindLabel = internal ? "Interne Notiz" : fromCustomer ? "Nachricht vom Kunden" : "Öffentliche Antwort";
   return (
-    <li className="flex gap-3" data-visibility={comment.visibility}>
+    <li className="flex gap-3" data-visibility={comment.visibility} data-delivery={internal ? undefined : fromCustomer ? (byMail ? "mail" : "manual") : mail ? "mail" : "documented"}>
       <Avatar name={comment.authorName} size={30} className="mt-0.5" />
-      <article className={cn("min-w-0 flex-1 rounded-lg border px-3.5 py-2.5", internal ? "border-note-line bg-note" : "border-line bg-surface")} aria-label={`${internal ? "Interne Notiz" : fromCustomer ? "Nachricht vom Kunden" : "Öffentliche Antwort"} von ${comment.authorName}`}>
+      <article className={cn("min-w-0 flex-1 rounded-lg border px-3.5 py-2.5", internal ? "border-note-line bg-note" : "border-line bg-surface")} aria-label={`${kindLabel} von ${comment.authorName}`}>
         <header className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <span className="font-semibold">{comment.authorName}</span>
           {internal ? (
@@ -47,15 +107,24 @@ function Message({ comment }: { comment: CommentDto }) {
               <Lock className="size-3" /> Interne Notiz
             </span>
           ) : fromCustomer ? (
-            <span className="text-[12px] text-ink-3">Kunde</span>
+            <span className="text-[12px] text-ink-3">{byMail ? "Kunde · per E-Mail" : "Kunde"}</span>
           ) : (
-            <span className="text-[12px] text-ink-3">Öffentliche Antwort</span>
+            <span className="text-[12px] text-ink-3">
+              Öffentliche Antwort
+              {documentedOnly ? (
+                <span title="Diese Antwort steht nur im Ticket. Sie wurde nicht per E-Mail an den Kunden gesendet.">{" · nur dokumentiert"}</span>
+              ) : (
+                " · per E-Mail"
+              )}
+            </span>
           )}
           <time className="ml-auto text-[12px] text-ink-3" dateTime={comment.createdAt} title={formatDateTime(comment.createdAt)}>
             {formatRelative(comment.createdAt)}
           </time>
         </header>
-        {/* Das HTML wurde beim Speichern serverseitig bereinigt (sanitizeRichText). */}
+        {!internal && mail?.direction === "INBOUND" ? <InboundMailLine mail={mail} /> : null}
+        {!internal && mail?.direction === "OUTBOUND" ? <OutboundMailLine mail={mail} ticketNumber={ticketNumber} canRetry={canWrite} /> : null}
+        {/* Das HTML wurde beim Speichern serverseitig bereinigt (sanitizeRichText bzw. sanitizeEmailHtml). */}
         <div className="rich-text" dangerouslySetInnerHTML={{ __html: comment.bodyHtml }} />
         <AttachmentList attachments={comment.attachments} className="mt-2.5" />
       </article>
@@ -94,6 +163,12 @@ function describeEvent(e: EventDto): string[] {
       return [`hat ${formatMinutes(Number(m.durationMinutes))} gebucht (${String(m.serviceType)})`];
     case "time_entry.approve":
       return [`hat eine Zeitbuchung über ${formatMinutes(Number(m.durationMinutes))} freigegeben`];
+    case "mail.assign":
+      return [`hat eine E-Mail von ${String(m.from ?? "unbekanntem Absender")} zugeordnet${m.result === "Neues Ticket" ? " (neues Ticket)" : ""}`];
+    case "mail.retry":
+      return [`hat eine E-Mail erneut in den Versand gestellt${m.recipients ? ` (an ${String(m.recipients)})` : ""}`];
+    case "mail.delivery_failed":
+      return [m.report ? `E-Mail nicht zugestellt (${String(m.report)})` : `E-Mail nicht gesendet${m.reason ? `: ${String(m.reason)}` : ""}`];
     default:
       return [e.action];
   }
@@ -105,7 +180,7 @@ function EventLine({ event }: { event: EventDto }) {
   return (
     <li className="ml-[42px] flex gap-2 text-[12px] text-ink-3">
       <span className="mt-[7px] size-1.5 shrink-0 rounded-full bg-line-strong" aria-hidden />
-      <span className="min-w-0 flex-1">
+      <span className="min-w-0 flex-1 wrap-anywhere">
         <span className="font-medium text-ink-2">{event.actorName}</span>{" "}
         {event.action === "ticket.update" ? "hat geändert: " : ""}
         {lines.join("; ")}
@@ -117,13 +192,22 @@ function EventLine({ event }: { event: EventDto }) {
   );
 }
 
-export function Timeline({ timeline, loading }: { timeline: TimelineDto | undefined; loading: boolean }) {
+export function Timeline({ timeline, loading, ticketNumber }: { timeline: TimelineDto | undefined; loading: boolean; ticketNumber: number }) {
   const [showEvents, setShowEvents] = React.useState(false);
+  const canWrite = useCan("ticket.write");
   const endRef = React.useRef<HTMLDivElement>(null);
   const count = timeline?.comments.length ?? 0;
   React.useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
   }, [count, showEvents]);
+  // Ändert sich der Versandstand der jüngsten Antwort (z. B. „wird gesendet“ → „Gesendet“), wächst oder schrumpft
+  // sie um eine Zeile: am Ende bleiben – aber nur, wenn der Verlauf dort steht, nicht beim Lesen älterer Nachrichten.
+  const atEnd = React.useRef(true);
+  const lastMail = timeline?.comments.at(-1)?.mail;
+  const lastMailState = lastMail?.direction === "OUTBOUND" ? `${lastMail.status}/${lastMail.attempts}` : "";
+  React.useEffect(() => {
+    if (atEnd.current) endRef.current?.scrollIntoView({ block: "end" });
+  }, [lastMailState]);
 
   const entries = React.useMemo(() => {
     if (!timeline) return [];
@@ -133,7 +217,14 @@ export function Timeline({ timeline, loading }: { timeline: TimelineDto | undefi
   }, [timeline, showEvents]);
 
   return (
-    <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 py-4" aria-label="Verlauf">
+    <div
+      className="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 py-4"
+      aria-label="Verlauf"
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+      }}
+    >
       {loading ? (
         <div className="space-y-4">
           <Skeleton className="h-24" />
@@ -146,7 +237,11 @@ export function Timeline({ timeline, loading }: { timeline: TimelineDto | undefi
               <Checkbox checked={showEvents} onChange={(e) => setShowEvents(e.target.checked)} /> Änderungen anzeigen
             </label>
           </div>
-          <ol className="space-y-3.5">{entries.map((entry) => (entry.kind === "comment" ? <Message key={entry.comment.id} comment={entry.comment} /> : <EventLine key={entry.event.id} event={entry.event} />))}</ol>
+          <ol className="space-y-3.5">
+            {entries.map((entry) =>
+              entry.kind === "comment" ? <Message key={entry.comment.id} comment={entry.comment} ticketNumber={ticketNumber} canWrite={canWrite} /> : <EventLine key={entry.event.id} event={entry.event} />,
+            )}
+          </ol>
         </>
       )}
       <div ref={endRef} />
@@ -166,30 +261,98 @@ const SUBMIT_AS: TicketStatus[] = ["OPEN", "PENDING", "ON_HOLD", "SOLVED"];
 
 export type ComposerHandle = { focus: (kind: CommentKind) => void };
 
+/** Menü „Vorlage“ in der Werkzeugleiste: fügt den Text einer Antwortvorlage an der Schreibmarke ein. */
+function TemplateMenu({ templates, onInsert }: { templates: { id: string; name: string; bodyHtml: string }[]; onInsert: (html: string) => void }) {
+  // Erst einfügen, wenn das Menü geschlossen ist – sonst holt das Menü den Fokus aus dem Editor zurück.
+  const pending = React.useRef<string | null>(null);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" title="Antwortvorlage einfügen" className="ml-1 flex h-7 items-center gap-1 rounded px-1.5 text-[12px] text-ink-2 hover:bg-black/5 hover:text-ink data-[state=open]:bg-black/5 dark:hover:bg-white/10 dark:data-[state=open]:bg-white/10">
+          <FileText className="size-3.5" /> Vorlage <ChevronDown className="size-3" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        className="max-h-72 w-64 overflow-y-auto"
+        onCloseAutoFocus={(e) => {
+          if (pending.current === null) return;
+          e.preventDefault();
+          onInsert(pending.current);
+          pending.current = null;
+        }}
+      >
+        <DropdownMenuLabel>Antwortvorlage einfügen</DropdownMenuLabel>
+        {templates.map((t) => (
+          <DropdownMenuItem key={t.id} onSelect={() => (pending.current = t.bodyHtml)}>
+            <span className="truncate">{t.name}</span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 /**
  * Integrierter Editor für Antworten und Notizen. Der Modus bestimmt die Sichtbarkeit;
  * interne Notizen sind farblich klar abgesetzt, damit nichts versehentlich an den Kunden geht.
+ * Für öffentliche Antworten zeigt er vor dem Senden, ob und an wen eine E-Mail hinausgeht.
  */
 export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto }>(function Composer({ ticket }, ref) {
   const closed = ticket.status === "CLOSED";
   const draft = useWorkspace((s) => s.drafts[ticket.number]);
   const setDraft = useWorkspace((s) => s.setDraft);
+  const mailDraft = useWorkspace((s) => s.mailDrafts[ticket.number]);
+  const setMailDraft = useWorkspace((s) => s.setMailDraft);
   const [kindState, setKindState] = React.useState<CommentKind>(draft?.kind ?? "PUBLIC_REPLY");
   // An geschlossenen Tickets sind nur interne Notizen möglich – unabhängig vom zuletzt gewählten Modus.
   const kind: CommentKind = closed ? "INTERNAL_NOTE" : kindState;
   const [html, setHtml] = React.useState(draft?.html ?? "");
   const [files, setFiles] = React.useState<PendingFile[]>([]);
+  const [error, setError] = React.useState<string | null>(null);
+  const [ccOpen, setCcOpen] = React.useState(false);
+  const [signatureOpen, setSignatureOpen] = React.useState(false);
   const editorRef = React.useRef<RichTextEditorHandle>(null);
+  const toRef = React.useRef<RecipientFieldHandle>(null);
+  const ccRef = React.useRef<RecipientFieldHandle>(null);
   const addComment = useAddComment(ticket.number);
   const mode = MODES.find((m) => m.kind === kind)!;
   const internal = kind === "INTERNAL_NOTE";
+  const isPublic = kind === "PUBLIC_REPLY";
+
+  // ── E-Mail-Versand (nur öffentliche Antworten) ──
+  const mailInfo = useTicketMail(ticket.number, !closed);
+  const templates = useReplyTemplates(!closed);
+  const info = mailInfo.data;
+  const mailEnabled = info?.enabled ?? false;
+  // Empfänger folgen den Vorgaben des Tickets, bis der Mitarbeiter sie ändert.
+  const to = React.useMemo(() => mailDraft?.to ?? info?.defaultTo.map((a) => a.address) ?? [], [mailDraft?.to, info?.defaultTo]);
+  const cc = React.useMemo(() => (mailDraft?.cc ?? info?.ccEmails ?? []).filter((a) => !to.includes(a)), [mailDraft?.cc, info?.ccEmails, to]);
+  const wantsMail = mailDraft?.send ?? to.length > 0;
+  const sendMail = isPublic && mailEnabled && wantsMail;
+  const suggestions = React.useMemo(() => {
+    const known = new Map((info?.suggestions ?? []).map((s) => [s.address, s]));
+    for (const a of info?.defaultTo ?? []) if (!known.has(a.address)) known.set(a.address, a);
+    return [...known.values()];
+  }, [info?.suggestions, info?.defaultTo]);
+  const showCc = ccOpen || cc.length > 0;
+
+  const updateMail = (patch: MailDraft) => {
+    setError(null);
+    setMailDraft(ticket.number, { ...mailDraft, ...patch });
+  };
+  // Wer Empfänger ändert, hat sich für den Versand entschieden: Die Wahl bleibt bestehen, auch wenn „An“ kurz leer ist.
+  const setTo = (next: string[]) => updateMail({ to: next, send: wantsMail });
+  const setCc = (next: string[]) => updateMail({ cc: next, send: wantsMail });
 
   const setKind = (next: CommentKind) => {
     setKindState(next);
+    setError(null);
     if (html) setDraft(ticket.number, { kind: next, html });
   };
   const onChange = (next: string) => {
     setHtml(next);
+    setError(null);
     setDraft(ticket.number, next ? { kind, html: next } : null);
   };
 
@@ -203,6 +366,7 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto }>(
   }));
 
   async function upload(added: File[]) {
+    setError(null);
     for (const file of added) {
       const key = `${file.name}-${file.size}-${Date.now()}-${Math.random()}`;
       setFiles((prev) => [...prev, { key, name: file.name, size: file.size, status: "uploading" }]);
@@ -219,30 +383,61 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto }>(
   }
 
   function removeFile(file: PendingFile) {
+    setError(null);
     setFiles((prev) => prev.filter((f) => f.key !== file.key));
     if (file.id) void apiFetch(`/api/v1/attachments/${file.id}`, { method: "DELETE" }).catch(() => undefined);
   }
 
   const uploading = files.some((f) => f.status === "uploading");
-  const canSend = html.trim().length > 0 && !uploading && !addComment.isPending;
+  const attachedBytes = files.filter((f) => f.status !== "error").reduce((sum, f) => sum + f.size, 0);
+  const attachmentLimitBytes = (info?.limits.attachmentsMb ?? 0) * 1024 * 1024;
+  // Zu groß für eine E-Mail: Der Server würde die Antwort ablehnen – hier schon vor dem Senden sichtbar.
+  const attachmentsTooLarge = sendMail && attachedBytes > attachmentLimitBytes;
+  // Solange nicht feststeht, ob eine E-Mail hinausgeht, wird keine öffentliche Antwort abgeschickt.
+  const mailUndecided = isPublic && mailInfo.isLoading;
+  const canSend = html.trim().length > 0 && !uploading && !addComment.isPending && !mailUndecided && !attachmentsTooLarge;
 
   function send(setStatus?: TicketStatus) {
     if (!canSend) return;
+    setError(null);
+    let email: { send: true; to: string[]; cc: string[] } | undefined;
+    if (sendMail && info) {
+      // Noch nicht bestätigten Text der Empfängerfelder übernehmen; Ungültiges meldet das Feld selbst.
+      const toNow = toRef.current ? toRef.current.commitPending() : to;
+      const ccNow = ccRef.current ? ccRef.current.commitPending() : cc;
+      if (!toNow || !ccNow) return;
+      const problem = validateRecipients({ to: toNow, cc: ccNow }, { mailbox: info.mailbox, limits: info.limits });
+      if (problem) {
+        setError(problem);
+        toRef.current?.focus();
+        return;
+      }
+      email = { send: true, to: toNow, cc: ccNow.filter((a) => !toNow.includes(a)) };
+    }
     addComment.mutate(
-      { kind, bodyHtml: html, attachmentIds: files.filter((f) => f.status === "done" && f.id).map((f) => f.id!), ...(setStatus ? { setStatus } : {}) },
+      { kind, bodyHtml: html, attachmentIds: files.filter((f) => f.status === "done" && f.id).map((f) => f.id!), ...(setStatus ? { setStatus } : {}), ...(email ? { email } : {}) },
       {
         onSuccess: () => {
           editorRef.current?.clear();
           setHtml("");
           setFiles([]);
           setDraft(ticket.number, null);
-          toast.success(internal ? "Notiz gespeichert" : kind === "CUSTOMER_MESSAGE" ? "Kundennachricht erfasst" : "Antwort gespeichert");
+          setMailDraft(ticket.number, null);
+          setCcOpen(false);
+          toast.success(internal ? "Notiz gespeichert" : kind === "CUSTOMER_MESSAGE" ? "Kundennachricht erfasst" : email ? `Antwort gespeichert – E-Mail an ${summarizeRecipients(email.to)} wird gesendet` : "Antwort im Ticket dokumentiert");
+        },
+        onError: (err) => {
+          setError(err instanceof Error ? err.message : "Die Nachricht konnte nicht gespeichert werden.");
+          // Anbindung inzwischen pausiert oder ausgeschaltet: Die Anzeige folgt dem tatsächlichen Zustand.
+          if (err instanceof ApiError && err.code === "mail_disabled") void mailInfo.refetch();
         },
       },
     );
   }
 
-  const submitLabel = internal ? "Notiz speichern" : kind === "CUSTOMER_MESSAGE" ? "Nachricht erfassen" : "Antwort senden";
+  const submitLabel = internal ? "Notiz speichern" : kind === "CUSTOMER_MESSAGE" ? "Nachricht erfassen" : sendMail ? "Antwort senden" : "Antwort dokumentieren";
+  const submitTitle = sendMail ? `Im Ticket speichern und per E-Mail an ${summarizeRecipients(to) || "die Empfänger"} senden (Strg+Enter)` : isPublic ? "Im Ticket dokumentieren, ohne E-Mail (Strg+Enter)" : "Strg+Enter";
+  const hasSignature = Boolean(info?.signaturePreviewHtml);
 
   return (
     <div className="shrink-0 border-t border-line bg-surface px-4 pt-2.5 pb-3">
@@ -270,6 +465,81 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto }>(
         })}
       </div>
       <div className={cn("rounded-lg border transition-colors focus-within:ring-2", internal ? "border-note-line bg-note focus-within:ring-note-line" : "border-line-strong bg-surface focus-within:border-accent focus-within:ring-accent/25")}>
+        {/* Versandangaben: nur für öffentliche Antworten und nur mit eingerichteter Anbindung. */}
+        {isPublic && info && mailEnabled ? (
+          <section aria-label="E-Mail-Versand" className="border-b border-line px-3 py-1.5">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+              <label className="flex shrink-0 items-center gap-1.5 font-medium">
+                <Checkbox
+                  checked={sendMail}
+                  onChange={(e) => {
+                    updateMail({ send: e.target.checked });
+                    if (e.target.checked && to.length === 0) requestAnimationFrame(() => toRef.current?.focus());
+                  }}
+                />
+                Per E-Mail senden
+              </label>
+              {sendMail ? (
+                <span className="ml-auto min-w-0 truncate text-[12px] text-ink-3" title={`Absender der E-Mail: ${info.mailbox}`}>
+                  Absender {info.mailbox}
+                </span>
+              ) : (
+                <span className="min-w-0 text-[12px] text-ink-3">
+                  {mailDraft?.send === undefined && to.length === 0
+                    ? "Kein Empfänger bekannt: Am Ticket ist kein Ansprechpartner mit E-Mail-Adresse hinterlegt. Die Antwort wird nur im Ticket dokumentiert."
+                    : "Die Antwort wird nur im Ticket dokumentiert – der Kunde erhält keine E-Mail."}
+                </span>
+              )}
+            </div>
+            {sendMail ? (
+              <div className="mt-0.5 grid grid-cols-[3.25rem_minmax(0,1fr)] items-start gap-x-2">
+                <span className="pt-1.5 text-[12px] text-ink-3">An</span>
+                {/* Auf schmalen Bildschirmen rückt „CC hinzufügen“ unter das Feld, damit die Adresse lesbar bleibt. */}
+                <div className="flex min-w-0 flex-wrap items-start gap-x-2">
+                  <RecipientField ref={toRef} label="An" value={to} onChange={setTo} suggestions={suggestions} exclude={cc} mailbox={info.mailbox} max={info.limits.to} placeholder="E-Mail-Adresse des Empfängers" onSubmit={() => send()} className="flex-[1_1_16rem]" />
+                  {!showCc ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCcOpen(true);
+                        requestAnimationFrame(() => ccRef.current?.focus());
+                      }}
+                      className="my-1.5 shrink-0 rounded text-[12px] font-medium text-accent hover:underline"
+                    >
+                      CC hinzufügen
+                    </button>
+                  ) : null}
+                </div>
+                {showCc ? (
+                  <>
+                    <span className="pt-1.5 text-[12px] text-ink-3">CC</span>
+                    <RecipientField ref={ccRef} label="CC" value={cc} onChange={setCc} suggestions={suggestions} exclude={to} mailbox={info.mailbox} max={info.limits.cc} placeholder="Weitere Empfänger in Kopie" onSubmit={() => send()} />
+                  </>
+                ) : null}
+                <span className="pt-0.5 text-[12px] text-ink-3">Betreff</span>
+                <div className="flex min-w-0 flex-wrap items-center gap-x-3 pt-0.5 text-[12px]">
+                  <span className="min-w-0 flex-[1_1_12rem] truncate text-ink-2" title={info.subjectPreview}>
+                    {info.subjectPreview}
+                  </span>
+                  {hasSignature ? (
+                    <button type="button" onClick={() => setSignatureOpen((o) => !o)} aria-expanded={signatureOpen} className="inline-flex shrink-0 items-center gap-0.5 rounded text-ink-2 hover:text-ink">
+                      <ChevronRight className={cn("size-3 transition-transform", signatureOpen && "rotate-90")} /> Signatur wird angehängt
+                    </button>
+                  ) : (
+                    <span className="shrink-0 text-ink-3">ohne Signatur</span>
+                  )}
+                </div>
+                {hasSignature && signatureOpen ? (
+                  <div className="col-span-2 mt-1.5 mb-1 rounded-md border border-dashed border-line-strong px-2.5 py-2" role="region" aria-label="Vorschau der Signatur">
+                    <p className="mb-1 text-[11px] text-ink-3">Diese Signatur setzt der ServiceDesk beim Senden unter Ihren Text:</p>
+                    {/* Vom Server bereinigt (Signatur des Postfachs mit den Angaben des angemeldeten Benutzers). */}
+                    <div className="rich-text scroll-thin max-h-32 overflow-y-auto text-[12px] text-ink-2" dangerouslySetInnerHTML={{ __html: info.signaturePreviewHtml }} />
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </section>
+        ) : null}
         <RichTextEditor
           ref={editorRef}
           ariaLabel={mode.label}
@@ -278,11 +548,12 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto }>(
           onChange={onChange}
           onSubmit={() => send()}
           minHeight={84}
+          toolbarExtra={isPublic && templates.data?.length ? <TemplateMenu templates={templates.data} onInsert={(templateHtml) => editorRef.current?.insertHtml(templateHtml)} /> : null}
           footer={
             <>
               <AttachButton onFiles={upload} />
               <div className="flex">
-                <Button variant={internal ? "note" : "primary"} size="sm" disabled={!canSend} onClick={() => send()} className={cn(!closed && "rounded-r-none")} title="Strg+Enter">
+                <Button variant={internal ? "note" : "primary"} size="sm" disabled={!canSend} onClick={() => send()} className={cn(!closed && "rounded-r-none")} title={submitTitle}>
                   {addComment.isPending ? "Wird gespeichert …" : submitLabel}
                 </Button>
                 {!closed ? (
@@ -308,8 +579,30 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto }>(
         />
         <PendingFileChips files={files} onRemove={removeFile} />
       </div>
-      {kind === "PUBLIC_REPLY" ? (
-        <p className="mt-1.5 text-[11px] text-ink-3">Der E-Mail-Versand ist noch nicht angebunden (Phase 2). Die Antwort wird im Ticket dokumentiert, aber nicht an den Kunden gesendet.</p>
+      {error ? <ErrorNote error={error} className="mt-1.5" /> : null}
+      {isPublic ? (
+        attachmentsTooLarge ? (
+          <p role="alert" className="mt-1.5 text-[12px] text-danger">
+            Die Anhänge sind zusammen {formatMegabytes(attachedBytes)} groß; per E-Mail lassen sich höchstens {info?.limits.attachmentsMb} MB senden. Entfernen Sie Anhänge oder schalten Sie „Per E-Mail senden“ aus.
+          </p>
+        ) : sendMail && files.length > 0 ? (
+          <p className="mt-1.5 text-[11px] text-ink-3">
+            Die Anhänge werden mit der E-Mail gesendet ({formatBytes(attachedBytes)} von höchstens {info?.limits.attachmentsMb} MB).
+          </p>
+        ) : mailInfo.error ? (
+          <p className="mt-1.5 text-[11px] text-ink-3">
+            Die Angaben zum E-Mail-Versand konnten nicht geladen werden ({mailInfo.error.message}). Die Antwort wird nur im Ticket dokumentiert.{" "}
+            <button type="button" className="font-medium text-accent hover:underline" onClick={() => void mailInfo.refetch()}>
+              Erneut laden
+            </button>
+          </p>
+        ) : info && !mailEnabled ? (
+          <p className="mt-1.5 text-[11px] text-ink-3">
+            {info.mailbox
+              ? "Die E-Mail-Anbindung ist pausiert. Die Antwort wird im Ticket dokumentiert, aber nicht an den Kunden gesendet."
+              : "Die E-Mail-Anbindung ist nicht eingerichtet. Die Antwort wird im Ticket dokumentiert, aber nicht an den Kunden gesendet."}
+          </p>
+        ) : null
       ) : null}
     </div>
   );

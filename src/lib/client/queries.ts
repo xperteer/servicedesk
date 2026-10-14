@@ -2,6 +2,7 @@
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { pendingMailPollInterval } from "@/lib/mail-ui";
 import type { Serialized } from "@/lib/utils";
 import type { Meta } from "@/modules/catalog/service";
 import type { NotificationList } from "@/modules/notifications/service";
@@ -54,9 +55,12 @@ export function invalidateTicket(qc: QueryClient, ref?: string | number): void {
   if (ref !== undefined) {
     void qc.invalidateQueries({ queryKey: qk.ticket(ref) });
     void qc.invalidateQueries({ queryKey: qk.timeline(ref) });
+    // Empfängervorschläge und CC des Antwort-Editors hängen an Ansprechpartner und CC-Liste des Tickets.
+    void qc.invalidateQueries({ queryKey: ["ticket-mail", String(ref)] });
   } else {
     void qc.invalidateQueries({ queryKey: ["ticket"] });
     void qc.invalidateQueries({ queryKey: ["timeline"] });
+    void qc.invalidateQueries({ queryKey: ["ticket-mail"] });
   }
 }
 
@@ -89,7 +93,13 @@ export function useTicket(ref: string | number) {
 }
 
 export function useTimeline(ref: string | number) {
-  return useQuery({ queryKey: qk.timeline(ref), queryFn: () => apiFetch<TimelineDto>(`/api/v1/tickets/${ref}/timeline`), refetchInterval: 60_000 });
+  return useQuery({
+    queryKey: qk.timeline(ref),
+    queryFn: () => apiFetch<TimelineDto>(`/api/v1/tickets/${ref}/timeline`),
+    // Solange eine E-Mail auf den Versand wartet oder gerade gesendet wird, in kurzen, wachsenden Abständen nachsehen,
+    // bis ihr Zustand feststeht. Bei verborgenem Tab ruht die Aktualisierung (Standard von React Query).
+    refetchInterval: (query) => (query.state.data ? pendingMailPollInterval(query.state.data.comments) : null) ?? 60_000,
+  });
 }
 
 export function useUpdateTicket(ref: string | number) {
@@ -101,12 +111,16 @@ export function useUpdateTicket(ref: string | number) {
   });
 }
 
+/** Nachricht anlegen. Fehler zeigt der Editor selbst an (unmittelbar an der Eingabe statt als flüchtige Meldung). */
 export function useAddComment(ref: string | number) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: CreateCommentInput) => apiFetch<{ id: string }>(`/api/v1/tickets/${ref}/comments`, { method: "POST", body: input }),
-    onSuccess: () => invalidateTicket(qc, ref),
-    onError: showError,
+    mutationFn: (input: CreateCommentInput) => apiFetch<{ id: string; visibility: "PUBLIC" | "INTERNAL"; mailMessageId: string | null }>(`/api/v1/tickets/${ref}/comments`, { method: "POST", body: input }),
+    onSuccess: (result) => {
+      invalidateTicket(qc, ref);
+      // Zähler der wartenden E-Mails (Navigation, Ausgang) folgen dem Versand.
+      if (result.mailMessageId) void qc.invalidateQueries({ queryKey: ["mail"] });
+    },
   });
 }
 

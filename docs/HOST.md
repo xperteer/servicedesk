@@ -11,6 +11,7 @@ Für Azure legt `infra/azure/servicedesk-vm.sh` den Host an und ruft dieses Skri
 > - Zurückrollen bei fehlgeschlagenem Build, fehlgeschlagener Migration, nicht startender Version, Abbruch durch ein Signal und bei einer scheiternden Erstinstallation – jeweils mit Kontrolle, dass danach die vorherige Version mit ihren Einstellungen läuft
 > - Sicherung lokal und in ein nachgebildetes Blob-Ziel (in Teilen), Verhalten bei falscher Berechtigung und nicht erreichbarer Datenbank; Wiederherstellung aus beiden Formen, auch auf einem zweiten Host; Erkennen einer abgeschnittenen Sicherung
 > - Stichproben der Prozessliste während einer Installation: keine Zugangsdaten in Befehlszeilen
+> - E-Mail-Anbindung: Einrichten mit Postfach und eigener App-Registrierung, Ändern der Angaben mit und ohne erneute Angabe des Clientschlüssels, reine Aktualisierung, Zurückrollen einer gescheiterten Umstellung und Ablehnen ungültiger Angaben – jeweils mit Kontrolle der Einstellungen des Hosts, der Protokolle und der Befehlszeilen. Der Abruf selbst war dort nicht prüfbar: Microsoft Graph ist aus der Entwicklungsumgebung nicht erreichbar; der Worker meldete das wie vorgesehen, die Anwendung lief unberührt weiter (siehe [MAIL.md](MAIL.md))
 >
 > Dort **nicht** prüfbar waren: die Einrichtung von Node.js aus dem Paketarchiv von NodeSource (gesperrt – Node.js 22 war vorab vorhanden), ein öffentliches Zertifikat von Let's Encrypt (geprüft wurde TLS mit der eigenen Zertifizierungsstelle von Caddy; die Konfiguration für das öffentliche Zertifikat ist nur von Caddy validiert), das Einschalten der Firewall (nur die Regeln im Probelauf), die Auslagerungsdatei, das Warten auf eine belegte Paketverwaltung direkt nach dem ersten Start eines Cloud-Hosts und `prisma migrate deploy` über die Prisma-CLI (dort gesperrt; angewendet wurden die Migrationen mit der WebAssembly-Variante derselben Engine).
 
@@ -77,6 +78,9 @@ Eingespielt wird der **eingecheckte Stand** des Repositorys. Die Konfigurationsd
 | `TLS_MODE` | `auto` | `auto`: öffentliches Zertifikat (Let's Encrypt). `internal`: Zertifikat einer eigenen Zertifizierungsstelle des Hosts – nur für Tests ohne öffentlichen DNS-Namen |
 | `ACME_EMAIL` | – | Kontaktadresse für die Zertifizierungsstelle (empfohlen) |
 | `MAX_UPLOAD_MB`, `SESSION_TTL_HOURS`, `SESSION_MAX_HOURS`, `AUTO_CLOSE_SOLVED_AFTER_DAYS`, `LOG_LEVEL` | wie `.env.example` | Einstellungen der Anwendung |
+| `MAIL_MAILBOX` | – (E-Mail-Anbindung aus) | Adresse des Support-Postfachs in Exchange Online. Schaltet die E-Mail-Anbindung ein – Voraussetzungen, Berechtigung für das Postfach und erster Test: [MAIL.md](MAIL.md). **Fehlt die Zeile bei einem späteren Lauf mit `--config`, wird die Anbindung wieder ausgeschaltet** |
+| `MAIL_TICKET_TAG`, `MAIL_SYNC_INTERVAL_SECONDS`, `MAIL_MAX_ATTACHMENTS_MB` | `SD`, `60`, `20` | Kürzel der Ticketkennung im Betreff (2–8 Zeichen, A–Z und 0–9; nach der Inbetriebnahme nicht mehr ändern), Abstand des Abrufs in Sekunden (30–3600), Obergrenze für die Anhänge einer ausgehenden E-Mail in MB (1–100). Nur wirksam mit `MAIL_MAILBOX` |
+| `MAIL_GRAPH_CLIENT_ID`, `MAIL_GRAPH_CLIENT_SECRET`, `MAIL_GRAPH_TENANT_ID` | App-Registrierung und Mandant der Anmeldung | eigene App-Registrierung (und gegebenenfalls anderer Mandant) für den Zugriff auf das Postfach. Für den Clientschlüssel gilt dasselbe wie bei `ENTRA_CLIENT_SECRET`: Pflicht beim ersten Lauf mit dieser Anwendungs-ID; danach bleibt der gespeicherte erhalten, solange hier keiner steht |
 | `BACKUP_URL`, `BACKUP_SAS`, `BACKUP_PREFIX` | – | Ziel der Sicherung außerhalb des Hosts, siehe Abschnitt 5 |
 | `BACKUP_KEEP_LOCAL_DAYS` | `7` | etwa so viele Tage bleiben Sicherungen auf dem Host liegen |
 | `ROTATE_DB_PASSWORD` | `0` | `1`: bei diesem Lauf ein neues Datenbankkennwort setzen |
@@ -86,14 +90,14 @@ Schalter für besondere Fälle, anzugeben hinter `sudo` (z. B. `sudo SD_SKIP_FIR
 ## 4. Betrieb
 
 ```bash
-sudo servicedesk-status                                        # Zustand auf einen Blick
+sudo servicedesk-status                                        # Zustand auf einen Blick (auch: E-Mail-Postfach und letzter Abruf)
 sudo journalctl -u servicedesk-web -u servicedesk-worker -f    # Protokolle
 git pull && sudo infra/host/install.sh --keep-config           # neue Version einspielen
 sudo infra/host/install.sh --config /root/servicedesk.conf     # Einstellungen ändern
 ```
 
 - `--keep-config` baut die neue Version, wendet die Datenbankmigrationen an und schaltet um. Einstellungen und Zugangsdaten bleiben unverändert. Die Anwendung ist dabei für wenige Sekunden nicht erreichbar. Voraussetzung ist ein vollständig eingerichteter Host (ein erfolgreicher Lauf mit `--config`).
-- `--config` wendet zusätzlich die Einstellungen aus der Datei an. Angaben, die dort fehlen, fallen auf den Standard zurück – Ausnahmen: Clientschlüssel, Datenbankkennwort, die Liste der ersten Administratoren und ein bereits eingerichtetes Sicherungsziel bleiben erhalten.
+- `--config` wendet zusätzlich die Einstellungen aus der Datei an. Angaben, die dort fehlen, fallen auf den Standard zurück – Ausnahmen: Clientschlüssel, Datenbankkennwort, die Liste der ersten Administratoren und ein bereits eingerichtetes Sicherungsziel bleiben erhalten. Das gilt auch für die E-Mail-Anbindung: Ohne `MAIL_MAILBOX` in der Datei ist sie nach dem Lauf ausgeschaltet, und ein gespeicherter Clientschlüssel einer eigenen App-Registrierung für das Postfach wird vom Host entfernt.
 - **Scheitert ein Lauf, läuft die bisherige Version mit ihren Einstellungen weiter.** Der lange Teil (Pakete, Build) geschieht, bevor irgendetwas umgestellt wird. Danach gilt: Läuft die neue Version nicht stabil – oder bricht der Lauf ab, auch durch eine getrennte Verbindung –, stellt das Skript die vorherige Version, ihre Einstellungen, ihr Datenbankkennwort, ihr Sicherungsziel, ihre Dienstdefinitionen und die Konfiguration des Webservers wieder her. Ausnahme: Bereits angewendete Datenbankmigrationen bleiben angewendet.
 - Bricht eine Migration mittendrin ab, verweigert Prisma weitere Migrationen, bis der Zustand geklärt ist (`npx prisma migrate resolve`, siehe Prisma-Dokumentation). Dann bitte die Meldung aus `/var/log/servicedesk-install.log` weitergeben.
 - Zwei Läufe gleichzeitig sind ausgeschlossen; der zweite bricht sofort ab.
@@ -125,7 +129,7 @@ Eine Sicherung ist erst etwas wert, wenn die Wiederherstellung einmal geübt wur
 - **Eingänge:** Von außen erreichbar sind Caddy (80 für die Zertifikatsausstellung und die Umleitung auf HTTPS, 443 für die Anwendung) und der SSH-Dienst des Hosts. Die Web-Anwendung, PostgreSQL und Redis lauschen nur auf dem Host selbst.
 - **Dienste:** Web-Anwendung und Worker laufen ohne besondere Rechte unter einem eigenen Benutzer. systemd schottet sie ab: Sie können nur die Dateiablage und ihren Cache beschreiben; Programmdateien, Einstellungen und Systemverzeichnisse sind für sie schreibgeschützt, `/home` und `/root` unsichtbar.
 - **Build:** Abhängigkeiten werden unter dem Benutzer des Dienstes installiert und gebaut, nie als root. Die Dateien, die später als root laufen (Dienstdefinitionen, Sicherung), legt das Skript vorher beiseite – Code aus Abhängigkeiten kann sie nicht verändern.
-- **Zugangsdaten:** Das Datenbankkennwort wird zufällig erzeugt. Es steht mit dem Clientschlüssel in `/etc/servicedesk/servicedesk.env`, lesbar nur für root und die Gruppe des Dienstes. In Protokollen, Ausgaben und Befehlszeilen erscheinen keine Geheimnisse; die Datenbankmigrationen melden sich dafür über den lokalen Socket von PostgreSQL an, ohne Kennwort.
+- **Zugangsdaten:** Das Datenbankkennwort wird zufällig erzeugt. Es steht mit dem Clientschlüssel – und gegebenenfalls dem Clientschlüssel einer eigenen App-Registrierung für das Support-Postfach – in `/etc/servicedesk/servicedesk.env`, lesbar nur für root und die Gruppe des Dienstes. In Protokollen, Ausgaben und Befehlszeilen erscheinen keine Geheimnisse; die Datenbankmigrationen melden sich dafür über den lokalen Socket von PostgreSQL an, ohne Kennwort.
 - **Updates:** Sicherheitsupdates von Ubuntu und Node.js werden täglich eingespielt; ein nötiger Neustart erfolgt nachts. Neue Versionen der Anwendung spielen Sie selbst ein.
 - **SSH:** Das Skript ändert die Einstellungen des SSH-Dienstes nicht. Empfohlen: Anmeldung nur mit Schlüssel und der Zugriff nur aus dem eigenen Netz (Regel in der Firewall – das Skript lässt eine bestehende Einschränkung unangetastet).
 - **Datenträger:** Datenbank, Anhänge und lokale Sicherungen liegen auf dem Datenträger des Hosts. Ob er verschlüsselt ist, entscheidet der Anbieter bzw. die Einrichtung des Hosts.
@@ -136,10 +140,12 @@ Eine Sicherung ist erst etwas wert, wenn die Wiederherstellung einmal geübt wur
 |---|---|
 | `SERVICEDESK_INSTALL_FAILED: …` | Die Meldung nennt den Schritt; die letzten Zeilen des Protokolls stehen darüber, alles Weitere in `/var/log/servicedesk-install.log`. Nach der Korrektur erneut starten |
 | `SERVICEDESK_NEED_CLIENT_SECRET` | Auf dem Host liegt für die angegebene App-Registrierung kein Clientschlüssel: `ENTRA_CLIENT_SECRET` in die Konfigurationsdatei eintragen |
+| `SERVICEDESK_NEED_MAIL_CLIENT_SECRET` | Für die in `MAIL_GRAPH_CLIENT_ID` genannte App-Registrierung des Postfachs liegt auf dem Host kein Clientschlüssel: `MAIL_GRAPH_CLIENT_SECRET` in die Konfigurationsdatei eintragen |
 | „Dieser Host ist noch nicht vollständig eingerichtet“ | `--keep-config` setzt einen erfolgreichen Lauf mit `--config` voraus |
 | Der Browser meldet ein ungültiges Zertifikat oder keine Verbindung | `sudo journalctl -u caddy -n 50`: Meist zeigt der DNS-Name noch nicht auf den Host, oder Port 80/443 ist von außen gesperrt. Caddy versucht es selbstständig erneut |
 | „Die neue Version läuft nicht stabil“ | Das Skript hat zurückgeschaltet. Grund: `sudo journalctl -u servicedesk-web -u servicedesk-worker -n 50` aus der Zeit des Laufs (z. B. ungültige Einstellung) |
 | Login endet mit „Für dieses Konto ist kein Zugang eingerichtet“ | Der Anmeldename steht nicht in `INITIAL_ADMIN_EMAILS` und ist nicht als Benutzer angelegt |
+| E-Mails werden nicht abgerufen oder nicht gesendet | `sudo servicedesk-status` zeigt in den Zeilen „E-Mail“ und „E-Mail-Abruf“ das eingestellte Postfach und den letzten Fehler. Ursachen und Abhilfe: [MAIL.md](MAIL.md), Abschnitt 9 |
 | Hintergrundjobs laufen nicht | `sudo journalctl -u servicedesk-worker -n 50`. Erreicht der Worker Redis nicht, beendet er sich mit einer klaren Meldung und wird neu gestartet |
 | Sicherung fehlgeschlagen (`servicedesk-status`) | `sudo journalctl -u servicedesk-backup -n 30`: häufig eine abgelaufene oder falsche Zugriffssignatur (Status 403) |
 | Der Datenträger läuft voll | `sudo du -xh --max-depth=2 /var /opt | sort -h | tail`: meist Anhänge, lokale Sicherungen oder alte Ordner `storage.vor-wiederherstellung-…` |

@@ -8,7 +8,7 @@ export const logger = pino({
   level,
   base: { service: process.env.SD_SERVICE_NAME ?? "web" },
   redact: {
-    paths: ["*.password", "*.token", "*.secret", "*.authorization", "*.cookie", "req.headers.cookie", "req.headers.authorization"],
+    paths: ["*.password", "*.token", "*.secret", "*.clientSecret", "*.client_secret", "*.accessToken", "*.access_token", "*.authorization", "*.cookie", "req.headers.cookie", "req.headers.authorization"],
     censor: "[geschwärzt]",
   },
   ...(pretty ? { transport: { target: "pino-pretty", options: { colorize: true, translateTime: "HH:MM:ss.l", ignore: "pid,hostname,service" } } } : {}),

@@ -2,13 +2,13 @@ import { expect, type Page } from "@playwright/test";
 
 export type Role = "admin" | "agent";
 
-/** Meldet über den Entwicklungsadapter an (ohne Umweg über die Oberfläche). */
-export async function login(page: Page, role: Role = "admin"): Promise<void> {
+/** Meldet über den Entwicklungsadapter an (ohne Umweg über die Oberfläche). `role`: Demo-Benutzer oder Anfang einer E-Mail-Adresse. */
+export async function login(page: Page, role: Role | (string & {}) = "admin"): Promise<void> {
   const res = await page.request.get("/api/auth/dev-login");
   expect(res.ok()).toBeTruthy();
   const { users } = (await res.json()) as { users: { id: string; email: string }[] };
   const user = users.find((u) => u.email.startsWith(role));
-  expect(user, `Demo-Benutzer ${role}`).toBeTruthy();
+  expect(user, `Benutzer ${role}`).toBeTruthy();
   const login = await page.request.post("/api/auth/dev-login", { data: { userId: user!.id } });
   expect(login.ok()).toBeTruthy();
 }
@@ -33,3 +33,15 @@ export async function createTicket(page: Page, input: { customer: string; subjec
 }
 
 export const composer = (page: Page, name: "Öffentliche Antwort" | "Interne Notiz" | "Kundennachricht") => page.getByRole("textbox", { name });
+
+/** Sucht ein Ticket über einen eindeutigen Teil seines Betreffs und liefert seine Nummer (wartet, bis es existiert). */
+export async function ticketNumberBySubject(page: Page, text: string): Promise<number> {
+  let number = 0;
+  await expect(async () => {
+    const res = await page.request.get(`/api/v1/tickets?filter=${encodeURIComponent(JSON.stringify({ q: text }))}`);
+    const { items } = (await res.json()) as { items: { number: number }[] };
+    expect(items.length, `Ticket mit „${text}“ im Betreff`).toBeGreaterThan(0);
+    number = items[0]!.number;
+  }).toPass({ timeout: 15_000 });
+  return number;
+}

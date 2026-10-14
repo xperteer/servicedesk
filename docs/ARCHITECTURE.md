@@ -1,15 +1,15 @@
 # Architektur
 
-Stand: Phase 1 (Helpdesk-Kern). Dieses Dokument beschreibt, wie die Anwendung aufgebaut ist, welche Regeln wo durchgesetzt werden und an welchen Stellen die Phasen 2–5 andocken.
+Stand: Phase 2 (Helpdesk-Kern und E-Mail-Anbindung über Microsoft Graph). Dieses Dokument beschreibt, wie die Anwendung aufgebaut ist, welche Regeln wo durchgesetzt werden und an welchen Stellen die Phasen 3–5 andocken. Die E-Mail-Anbindung hat einen eigenen Abschnitt (9); ihre Einrichtung und ihr Betrieb stehen in [MAIL.md](MAIL.md).
 
 ## 1. Überblick
 
 Modularer Monolith in einem Repository, zwei Prozesse aus demselben Code:
 
 ```
-Browser ──► Next.js (Web)                         Worker (BullMQ)
-              │  Seiten (React)                      │  wiederkehrende Jobs
-              │  REST-API /api/v1 ──┐                │
+Browser ──► Next.js (Web)                         Worker (BullMQ) ◄──► Microsoft Graph
+              │  Seiten (React)                      │  wiederkehrende Jobs    (Support-Postfach,
+              │  REST-API /api/v1 ──┐                │  E-Mail-Abruf, -Versand  nur wenn eingerichtet)
               ▼                     ▼                ▼
         ┌──────────────────────────────────────────────────┐
         │ Services je Modul (src/modules/*)                │
@@ -22,7 +22,7 @@ Browser ──► Next.js (Web)                         Worker (BullMQ)
               └── Redis: nur Job-Planung des Workers
 ```
 
-Ein einziger Weg führt zu den Daten: **Oberfläche → REST-API → Service → Prisma**. Die Oberfläche greift nie direkt auf die Datenbank zu (per ESLint-Regel abgesichert). Dadurch gelten Berechtigungen, Kundentrennung, Audit und Ereignisse für jeden Aufrufer gleich – heute API und Worker, später E-Mail-Eingang und KI-Werkzeuge.
+Ein einziger Weg führt zu den Daten: **Oberfläche → REST-API → Service → Prisma**. Die Oberfläche greift nie direkt auf die Datenbank zu (per ESLint-Regel abgesichert). Dadurch gelten Berechtigungen, Kundentrennung, Audit und Ereignisse für jeden Aufrufer gleich – heute API, Worker und E-Mail-Eingang, später KI-Werkzeuge.
 
 ### Aufrufkontext
 
@@ -44,6 +44,7 @@ Jede Service-Funktion erhält als erstes Argument einen `Ctx` (`src/lib/context.
 | `events` | Transaktionale Outbox (fachliche Ereignisse) | `outbox.ts` |
 | `notifications` | Benachrichtigungen in der Anwendung | `service.ts` |
 | `users` | Benutzerverwaltung, Audit-Abfrage | `service.ts` |
+| `mail` | E-Mail-Anbindung: Adapter für Microsoft Graph, Eingang, Versand, manuelle Zuordnung, Postfach-Einstellungen, Antwortvorlagen (Abschnitt 9) | `graph.ts`, `inbound.ts`, `outbound.ts`, `compose.ts`, `triage.ts`, `admin.ts` |
 | `worker` | Hintergrundjobs | `jobs.ts`, `main.ts` |
 
 Eingabeschemata (Zod) liegen je Modul in `schemas.ts` und werden von API, Services und Oberfläche gemeinsam verwendet.
@@ -75,7 +76,7 @@ erDiagram
   User ||--o{ UserOrganizationAccess : Kundenzugriff
 ```
 
-Querschnittstabellen: `AuditLog`, `OutboxEvent`, `Notification`, `SearchDocument`, `TicketView`.
+Querschnittstabellen: `AuditLog`, `OutboxEvent`, `Notification`, `SearchDocument`, `TicketView`. Die Tabellen der E-Mail-Anbindung (`Mailbox`, `MailMessage`, `MailSyncState`, `ReplyTemplate`) zeigt Abschnitt 9.
 
 Geldbeträge werden in Cent, Zeiten in Minuten gespeichert. Zeitbuchungen halten den zum Buchungszeitpunkt gültigen Stundensatz als Momentaufnahme fest, damit spätere Vertragsänderungen bereits gebuchte Leistungen nicht verändern.
 
@@ -89,6 +90,7 @@ Fachliche Kernregeln sind doppelt abgesichert: in der Service-Schicht (mit verst
 | Nachrichten, Anhänge und Zeitbuchungen gehören zum Kunden ihres Tickets | `organizationId` wird vom Ticket übernommen | Zusammengesetzter Fremdschlüssel `(ticketId, organizationId)` |
 | Ein Ticket wechselt nie den Kunden | keine Funktion dafür | Trigger `Ticket_guard` |
 | Die Sichtbarkeit einer Nachricht (öffentlich/intern) ist unveränderlich | keine Funktion dafür | Trigger `Comment_guard` |
+| Interne Notizen werden nie per E-Mail versendet | Prüfung beim Vormerken und erneut vor dem Senden | Trigger `MailMessage_guard` (Abschnitt 9) |
 | Nachrichten von Kontakten sind immer öffentlich | Zuordnung im Service | CHECK-Constraint |
 | Exportierte Zeitbuchungen sind gesperrt (kein Ändern, kein Löschen) | Statusprüfung | Trigger `TimeEntry_guard` |
 | Ein Exportstapel ändert sich nach dem Befüllen nicht mehr | keine Funktion dafür | Trigger `ExportBatch_guard` |
@@ -96,7 +98,7 @@ Fachliche Kernregeln sind doppelt abgesichert: in der Service-Schicht (mit verst
 | Höchstens ein laufender Timer je Benutzer | laufender Timer wird pausiert | Partieller Unique-Index |
 | Höchstens ein Standardvertrag je Kunde, eine Standard-SLA-Richtlinie | Umschalten im Service | Partielle Unique-Indizes |
 
-Trigger, CHECK-Constraints und partielle Indizes stehen in der Migration `20261012170100_integrity_and_search`, weil sie sich im Prisma-Schema nicht ausdrücken lassen.
+Trigger, CHECK-Constraints und partielle Indizes stehen in der Migration `20261012170100_integrity_and_search`, die der E-Mail-Anbindung in `20261013160000_mail` – weil sie sich im Prisma-Schema nicht ausdrücken lassen.
 
 ### Ticketstatus
 
@@ -106,7 +108,7 @@ Status: Neu, Offen, Wartet auf Kunde, Zurückgestellt, Gelöst, Geschlossen. Zwi
 - „Geschlossen“ ist endgültig: keine Änderungen und keine öffentlichen Antworten mehr; interne Notizen und Zeitbuchungen bleiben möglich. Für neue Anliegen gibt es Folgetickets mit Verknüpfung. Die Oberfläche fragt vor dem Schließen nach.
 - Ein gelöstes Ticket lässt sich wieder öffnen, solange es nicht geschlossen ist.
 
-Automatik: Zuweisung oder öffentliche Antwort macht aus „Neu“ „Offen“. Wer antwortet oder ein nicht zugewiesenes Ticket löst, übernimmt es. Eine Kundennachricht öffnet wartende, zurückgestellte und gelöste Tickets wieder. Lösen oder Schließen entfernt eine offene Wiedervorlage. Gelöste Tickets schließt der Worker nach `AUTO_CLOSE_SOLVED_AFTER_DAYS` Tagen.
+Automatik: Zuweisung oder öffentliche Antwort macht aus „Neu“ „Offen“. Wer antwortet oder ein nicht zugewiesenes Ticket löst, übernimmt es. Eine Kundennachricht – von Hand erfasst oder per E-Mail eingegangen – öffnet wartende, zurückgestellte und gelöste Tickets wieder. Lösen oder Schließen entfernt eine offene Wiedervorlage. Gelöste Tickets schließt der Worker nach `AUTO_CLOSE_SOLVED_AFTER_DAYS` Tagen.
 
 ### SLA
 
@@ -143,31 +145,34 @@ Agenten bearbeiten Tickets, Kunden, Ansprechpartner und eigene Zeiten. Administr
 | Rücksprungziel nach der Anmeldung | Nur Pfade innerhalb der Anwendung; geprüft durch URL-Auflösung gegen den eigenen Ursprung (keine offenen Weiterleitungen). |
 | Rollen | Administrator und Agent; Berechtigungen zentral in `auth/permissions.ts`, geprüft im API-Wrapper und erneut im Service. |
 | Kundentrennung | Jede Abfrage wird über den Kundenumfang des Kontexts eingeschränkt; fremde Daten verhalten sich wie „nicht vorhanden“ (404 statt 403). Zusätzlich Fremdschlüssel und Trigger in der Datenbank. |
-| Öffentlich/intern | Sichtbarkeit je Nachricht, in der Datenbank unveränderlich; in der Oberfläche farblich getrennt. Der spätere E-Mail-Versand liest ausschließlich `visibility = PUBLIC`. |
+| Öffentlich/intern | Sichtbarkeit je Nachricht, in der Datenbank unveränderlich; in der Oberfläche farblich getrennt. Per E-Mail versendet werden ausschließlich öffentliche Antworten, deren Versand ein Mitarbeiter ausdrücklich gewählt hat – abgesichert in Service, Datenbank (Trigger) und Worker (Abschnitt 9). |
+| E-Mail-Inhalte | Eingehende E-Mails und ihre Anhänge gelten als nicht vertrauenswürdig: HTML wird auf die Positivliste reduziert, entfernte Inhalte werden nie geladen, Anhänge laufen durch die Upload-Verarbeitung, Kopfzeilen und Betreff entscheiden nie über Berechtigungen. Der Zugriff der App-Registrierung ist auf das eine Support-Postfach beschränkt (Einrichtung in Exchange Online, [MAIL.md](MAIL.md)). |
 | Cross-Site-Anfragen | `SameSite`-Cookies plus Ursprungsprüfung für alle schreibenden API-Aufrufe (in Produktion ausschließlich der Ursprung aus `APP_URL`). |
 | Anfragegröße | JSON-Anfragen sind auf 2 MB begrenzt, Uploads auf `MAX_UPLOAD_MB`; die Grenze wird beim Lesen des Datenstroms durchgesetzt, nicht erst danach. |
 | XSS | HTML aus dem Editor wird serverseitig auf eine kleine Positivliste reduziert. Zusätzlich Content-Security-Policy mit Nonce (`src/proxy.ts`): eingebettete Skripte ohne Nonce führt der Browser nicht aus. |
 | Uploads | Größenlimit, Typ-Erkennung aus dem Inhalt (nicht aus Dateiname oder Browserangabe), bereinigte Dateinamen, zufällige Speicherschlüssel, Schutz gegen Pfadausbruch. Auslieferung standardmäßig als Download mit `nosniff` und eigener CSP; nur Rasterbilder dürfen eingebettet angezeigt werden. |
 | CSV-Export | Zellen, die mit `= + - @` beginnen, werden entschärft (Formel-Injektion). |
 | Audit | Schreibende Vorgänge an Tickets, Nachrichten, Kunden, Verträgen, Zeiten, Stammdaten und Benutzern sowie Anmeldungen (auch abgelehnte), Uploads, Downloads von Exporten und Exporte werden mit Akteur, Zeit, IP und Änderungen protokolliert; Einträge lassen sich in der Datenbank weder ändern noch löschen. Die IP stammt aus dem letzten Eintrag von `X-Forwarded-For`, also vom eigenen Reverse Proxy – sie ist nur so verlässlich wie dessen Konfiguration. |
-| Geheimnisse | Ausschließlich über Umgebungsvariablen; nichts im Code, nichts in der Datenbank. Logs schwärzen Token, Cookies und Kennwörter. |
+| Geheimnisse | Ausschließlich über Umgebungsvariablen; nichts im Code, nichts in der Datenbank. Zugriffstoken für Microsoft Graph liegen nur im Arbeitsspeicher. Logs schwärzen Token, Cookies, Clientschlüssel und Kennwörter. |
 
 Noch nicht umgesetzt und für den Produktivbetrieb mit sensiblen Kundendaten zu entscheiden: Virenscan für Uploads (die Speicherschnittstelle ist dafür vorbereitet), konfigurierbare Aufbewahrungs- und Löschfristen (derzeit feste Aufräumfristen im Worker), Verschlüsselung der Dateiablage auf Anwendungsebene (derzeit Aufgabe des Hosts bzw. Volumes), Ratenbegrenzung der Anmeldung (bei Entra ID durch Microsoft, für die API sinnvoll am Reverse Proxy).
 
 ## 5. Ereignisse und Hintergrundjobs
 
-Fachliche Ereignisse (`ticket.created`, `ticket.updated`, `ticket.assigned`, `ticket.status_changed`, `ticket.merged`, `comment.created`, `time_entry.created`) werden **in derselben Transaktion** wie die Änderung in die Tabelle `OutboxEvent` geschrieben. Der Worker verarbeitet sie in Reihenfolge, beansprucht jedes Ereignis atomar und wiederholt fehlgeschlagene bis zu achtmal.
+Fachliche Ereignisse (`ticket.created`, `ticket.updated`, `ticket.assigned`, `ticket.status_changed`, `ticket.merged`, `comment.created`, `time_entry.created`, `mail.queued`) werden **in derselben Transaktion** wie die Änderung in die Tabelle `OutboxEvent` geschrieben. Der Worker verarbeitet sie in Reihenfolge, beansprucht jedes Ereignis atomar und wiederholt fehlgeschlagene bis zu achtmal.
 
 | Job | Intervall | Wirkung |
 |---|---|---|
-| `outbox.dispatch` | 5 s | Ereignisse an Handler verteilen (Phase 1: Benachrichtigung bei Zuweisung) |
+| `outbox.dispatch` | 5 s | Ereignisse an Handler verteilen: Benachrichtigung bei Zuweisung; E-Mail zu einer eben gespeicherten öffentlichen Antwort sofort senden |
+| `mail.sync` | `MAIL_SYNC_INTERVAL_SECONDS` (Standard 60 s) | Posteingang des Support-Postfachs abgleichen und E-Mails übernehmen (Abschnitt 9); ohne eingerichtetes Postfach ohne Wirkung |
+| `mail.send` | 1 min | Vorgemerkte E-Mails senden, Fehlversuche wiederholen (Abschnitt 9); ohne eingerichtetes Postfach ohne Wirkung |
 | `followups.process` | 1 min | Fällige Wiedervorlagen melden, wartende Tickets wieder öffnen |
 | `due-dates.process` | 1 min | Erreichte Fälligkeitstermine einmalig melden |
 | `sla.scan` | 5 min | Gefährdete und verletzte Fristen einmalig melden |
 | `tickets.auto-close` | 1 h | Gelöste Tickets nach Frist schließen |
 | `housekeeping` | 1 h | Verwaiste Uploads, abgelaufene Sitzungen, alte Outbox-Einträge und gelesene Benachrichtigungen entfernen |
 
-Alle Jobs sind idempotent und als einfache Funktionen testbar (`src/worker/jobs.ts`). Die Web-Anwendung benötigt Redis nicht; fällt der Worker aus, bleiben Ereignisse in der Outbox liegen und werden nachgeholt. Redis enthält nur die Zeitpläne: Gehen sie verloren (Neustart ohne Persistenz), legt der Worker sie bei seiner minütlichen Prüfung neu an (`src/worker/schedulers.ts`).
+Alle Jobs sind idempotent und als einfache Funktionen testbar (`src/worker/jobs.ts`). Die Web-Anwendung benötigt Redis nicht; fällt der Worker aus, bleiben Ereignisse in der Outbox liegen und werden nachgeholt. Redis enthält nur die Zeitpläne: Gehen sie verloren (Neustart ohne Persistenz), legt der Worker sie bei seiner minütlichen Prüfung neu an (`src/worker/schedulers.ts`); ein in den Einstellungen geändertes Intervall übernimmt er dabei.
 
 ## 6. Suche
 
@@ -187,14 +192,15 @@ Tabelle `SearchDocument`: ein Eintrag je Ticket und je Nachricht mit Kunde, Tick
 
 ## 8. Andockpunkte für die Phasen 2–5
 
-Phase 1 nutzt die folgenden Bausteine bereits produktiv; die späteren Phasen erweitern sie, statt sie zu ersetzen.
+Die Phasen 1 und 2 sind umgesetzt. Die späteren Phasen erweitern die vorhandenen Bausteine, statt sie zu ersetzen.
 
-### Phase 2 – Microsoft 365
+### Phase 2 – Microsoft 365 (umgesetzt)
 
-- Neues Modul `mail` mit einem Graph-Adapter (Shared Mailbox, Delta-Abfragen, Change Notifications).
-- Eingang: neue Tabellen `Mailbox`, `MailMessage` (Graph-ID, Internet-Message-ID, Conversation-ID, References – eindeutig indiziert für idempotente Synchronisation) und `MailSyncState` (Delta-Token). Eine eingehende Nachricht ruft `createTicket` bzw. `addComment` (Art „Kundennachricht“) auf; die Kundenzuordnung nutzt `Contact.email` und `Organization.domains` (beides in Phase 1 vorhanden).
-- Ausgang: Handler für `comment.created` mit `visibility = PUBLIC` in der Outbox. Interne Notizen können technisch nicht versendet werden, weil der Handler sie nie erhält und die Sichtbarkeit unveränderlich ist.
-- Oberfläche: Der Hinweis „E-Mail-Versand noch nicht angebunden“ im Editor entfällt; CC-Empfänger, Signaturen und Antwortvorlagen kommen hinzu.
+Die E-Mail-Anbindung ist als Modul `mail` umgesetzt und in Abschnitt 9 beschrieben. Sie nutzt die Bausteine aus Phase 1 so, wie es hier vorgesehen war: Eingehende E-Mails rufen `createTicket` bzw. den gemeinsamen Kern für Nachrichten auf (Art „Kundennachricht“), die Kundenzuordnung stützt sich auf `Contact.email` und `Organization.domains`, und Anhänge laufen durch die Upload-Verarbeitung. Gegenüber dem ursprünglichen Plan hat sich geändert:
+
+- **Abruf statt Benachrichtigung:** Der Posteingang wird per Delta-Abfrage im Minutentakt abgeglichen. Change Notifications von Microsoft Graph werden nicht verwendet – sie setzen einen Eingang voraus, den Microsoft aus dem Internet erreichen kann, und kämen ohne ergänzenden Abgleich nicht aus.
+- **Vormerken in der Transaktion der Antwort statt reiner Outbox-Handler:** Die ausgehende E-Mail wird zusammen mit der öffentlichen Antwort gespeichert (Empfänger, Betreff und Inhalt so, wie der Mitarbeiter sie bestätigt hat). Das Outbox-Ereignis `comment.created` stößt nur noch den sofortigen Versand an. Dass interne Notizen nicht versendet werden können, sichert zusätzlich ein Trigger in der Datenbank.
+- **Oberfläche:** Der Antwort-Editor zeigt vor dem Senden Empfänger, CC, Betreff und Signatur und benennt die Schaltfläche nach dem, was geschieht („Antwort senden“ bzw. „Antwort dokumentieren“); Antwortvorlagen fügt das Menü „Vorlage“ ein. Im Verlauf stehen der Stand des Versands (mit „Erneut senden“) und „Original anzeigen“. Der Arbeitsbereich „E-Mail-Eingang“ (`/mail`) bündelt nicht zugeordnete, aussortierte und fehlgeschlagene E-Mails sowie den Ausgang; „Verwaltung“ → „E-Mail“ zeigt den Zustand des Postfachs mit Verbindungstest und Pause und pflegt Signatur und Antwortvorlagen. Die Oberfläche (`src/components/mail`, `src/lib/client/mail.ts`) nutzt ausschließlich die REST-API; E-Mail-Inhalte stellt sie nur in der vom Server bereinigten Form dar.
 
 ### Phase 3 – KI-Kern
 
@@ -219,3 +225,166 @@ Phase 1 nutzt die folgenden Bausteine bereits produktiv; die späteren Phasen er
 ### Messbarer KI-Nutzen (Abschnitt 20 der Anforderung)
 
 Phase 1 erhebt die **Vergleichsbasis des manuellen Arbeitens**: Bearbeitungszeit je Ticket (Zeitbuchungen), Zeit bis zur ersten Antwort und bis zur Lösung, Anzahl der Statuswechsel und Nachrichten (Audit-Log). Die KI-Phasen ergänzen je Vorschlag Annahme, Überarbeitung und Bewertung (`AiFeedback`) sowie Kosten je Aufruf. Das Dashboard vergleicht dann Tickets mit und ohne KI-Unterstützung auf denselben Kennzahlen.
+
+## 9. E-Mail-Anbindung (Phase 2)
+
+Das Modul `src/modules/mail` bindet ein gemeinsames Support-Postfach in Exchange Online an. Es spricht Microsoft Graph ohne angemeldeten Benutzer an (Client-Credentials der App-Registrierung) und ist vollständig ausgeschaltet, solange `MAIL_MAILBOX` nicht gesetzt ist: Die Jobs tun dann nichts, die API meldet `enabled: false`, Graph wird nie aufgerufen. Eingang und Versand laufen im Worker; die Web-Anwendung ruft Graph nur für den Verbindungstest und bei der manuellen Bearbeitung einer E-Mail auf (zuordnen oder erneut verarbeiten: Nachricht und Anhänge holen).
+
+| Datei | Aufgabe |
+|---|---|
+| `graph.ts` | Adapter für Microsoft Graph: Token (im Arbeitsspeicher, kurz vor Ablauf erneuert), jede Anfrage mit `Prefer: IdType="ImmutableId"`, begrenzte Wiederholung bei Drosselung und Ausfällen (`Retry-After`), einmalige Erneuerung des Tokens bei 401, deutsche Fehlermeldungen (`GraphError`) |
+| `inbound.ts` | Abgleich des Posteingangs, Klassifikation, Übernahme in Tickets, Unzustellbarkeitsberichte |
+| `headers.ts`, `subject.ts`, `addresses.ts`, `content.ts` | Erkennen automatischer Nachrichten, Ticketkennung im Betreff, Adressen und öffentliche E-Mail-Domains, Bereinigen und Begrenzen des Inhalts |
+| `compose.ts` | Empfänger prüfen, Betreff und Signatur bilden, E-Mail in der Transaktion der Antwort vormerken |
+| `acknowledgement.ts` | Eingangsbestätigung für neue Tickets aus E-Mails: Text mit Platzhaltern, Begrenzung je Adresse, Vormerken in der Transaktion des Eingangs |
+| `outbound.ts` | Versand als wiederaufsetzbare Zustandsmaschine, erneutes Senden |
+| `triage.ts` | Manuelle Bearbeitung: zuordnen, aussortieren, erneut verarbeiten |
+| `admin.ts`, `mailbox.ts`, `templates.ts` | Zustand, Postfach-Einstellungen (Anzeigename, Signatur, Pause), Verbindungstest, Antwortvorlagen |
+
+### Datenmodell
+
+```mermaid
+erDiagram
+  Mailbox ||--o{ MailMessage : "E-Mails"
+  Mailbox ||--o{ MailSyncState : "Stand je Ordner"
+  Organization ||--o{ MailMessage : Kunde
+  Ticket ||--o{ MailMessage : "E-Mails des Tickets"
+  Comment ||--o| MailMessage : "höchstens eine"
+  MailMessage ||--o{ Notification : "ohne Zuordnung"
+  User ||--o{ ReplyTemplate : "angelegt von"
+```
+
+| Tabelle | Inhalt |
+|---|---|
+| `Mailbox` | Das angebundene Postfach: Adresse (eindeutig, klein geschrieben), Anzeigename, `isActive` (Pause durch einen Administrator), `syncFromAt` (Stichtag: ältere E-Mails werden nie importiert; gesetzt beim ersten Anlegen), Signatur, Eingangsbestätigung (`acknowledgementEnabled`, `acknowledgementHtml`), Stand des Abrufs (`lastSyncAt`, `lastSyncError`, `lastSyncErrorAt`) |
+| `MailSyncState` | Je Postfach und Ordner die Fortsetzungsadresse der Delta-Abfrage |
+| `MailMessage` | Jede ein- oder ausgehende E-Mail: Richtung, Status mit Grund, Kennungen (unveränderliche Graph-ID, Message-ID, Unterhaltung, `In-Reply-To`, `References`), Absender, Empfänger, Betreff, bereinigter Inhalt (HTML und Text), Auswahl der Kopfzeilen, Zeitpunkte, Zuordnung (Kunde, Ticket, Nachricht), der Stand von Wiederholungen (`attempts`, `lastError`, `nextAttemptAt`, `sendRequestedAt`) und `isAcknowledgement` (automatische Eingangsbestätigung) |
+| `ReplyTemplate` | Antwortvorlagen (Stammdaten) |
+| Erweiterungen | `Ticket.ccEmails` (CC-Vorgabe für Antworten), `Notification.mailMessageId` und vier weitere Benachrichtigungsarten (`TICKET_CREATED_BY_EMAIL`, `CUSTOMER_REPLY`, `MAIL_UNASSIGNED`, `MAIL_DELIVERY_FAILED`) |
+
+Eine eingegangene E-Mail hängt an der Nachricht (`Comment`), die aus ihr entstand; eine ausgehende an der öffentlichen Antwort, zu der sie gehört. Der Verlauf eines Tickets bleibt damit die Liste seiner Nachrichten – die E-Mail ist deren Transportbeleg.
+
+### Eingang
+
+```
+Job mail.sync (Datenbanksperre: nie zwei Läufe gleichzeitig)
+  1. Fehlgeschlagene Übernahmen wiederholen, deren Wartezeit abgelaufen ist
+  2. Delta-Abfrage des Posteingangs: Seiten sammeln
+       Kandidaten = nicht gelöscht, kein Entwurf, eingegangen ab dem Stichtag – älteste zuerst
+  3. Je Kandidat, in eigener Transaktion:
+       bereits gespeichert (Graph-ID oder Message-ID)? ──ja──► überspringen
+       Nachricht vollständig laden ──► klassifizieren ──► speichern
+  4. Erst danach die Fortsetzungsadresse speichern und lastSyncAt setzen
+     (bricht der Lauf vorher ab, beginnt der nächste an derselben Stelle)
+
+Klassifikation einer Nachricht
+  kein gültiger Absender ──────────────────────────────────────────────► IGNORED
+  eigene Nachricht (Absender = Postfach oder eigene Kennzeichnung) ────► IGNORED
+  automatische Nachricht
+     ├─ Unzustellbarkeitsbericht zu einer gesendeten E-Mail ───────────► diese: FAILED, interne Notiz,
+     │                                                                    Benachrichtigung; Bericht: IGNORED
+     └─ sonst (Abwesenheit, Newsletter, Systemabsender …) ─────────────► IGNORED
+  gehört zu einem Ticket?
+     (a) In-Reply-To/References nennen eine E-Mail des Tickets          – unabhängig vom Absender
+     (b) Ticketkennung im Betreff  UND  Absender gehört zum Kunden des Tickets
+     (c) dieselbe Unterhaltung     UND  Absender gehört zum Kunden des Tickets
+     ├─ Ticket zusammengeführt ──► weiter mit dem Zielticket
+     ├─ Ticket geschlossen ──────► neues, verknüpftes Ticket ──────────► PROCESSED
+     └─ sonst ───────────────────► Kundennachricht im Ticket ──────────► PROCESSED
+  kein Ticket
+     ├─ Absender zugeordnet (Ansprechpartner, sonst Kundendomain) ─────► neues Ticket, PROCESSED
+     └─ nicht zugeordnet ──────────────────────────────────────────────► UNASSIGNED, Benachrichtigung
+  Fehler bei der Verarbeitung ─────────────────────────────────────────► FAILED, neuer Versuch nach
+                                                                          2, 10, 30, 120 Minuten (höchstens 5)
+```
+
+Zustände einer eingegangenen E-Mail:
+
+```
+            ┌─► PROCESSED   (in einem Ticket; Endzustand)
+ (Abruf) ───┼─► UNASSIGNED ──zuordnen────────────► PROCESSED
+            │        └───────aussortieren────────► IGNORED
+            ├─► IGNORED ─────erneut verarbeiten──► Klassifikation ohne Prüfung auf automatische Nachrichten
+            └─► FAILED ──────Wiederholung durch den Worker oder „erneut verarbeiten“ ──► Klassifikation
+```
+
+Die Übernahme ruft dieselben Services auf wie die manuelle Erfassung (`createTicket` bzw. den Kern für Nachrichten): Statusregeln, SLA, Suchindex, Audit und Ereignisse gelten unverändert. Handelnder ist der Worker-Kontext, bei manueller Zuordnung der Mitarbeiter. In ein bestehendes Ticket kommt nur der neue Teil der E-Mail (`uniqueBody`), in ein neues die ganze Nachricht; das bereinigte Original liegt in `MailMessage.bodyHtml`. Anhänge durchlaufen die Upload-Verarbeitung; nicht übernommene Anhänge (zu groß, nicht unterstützt, nicht ladbar) führen zu einem sichtbaren Hinweis in der Nachricht, nie zum Scheitern der E-Mail. Im Postfach wird nichts gelöscht oder verschoben; übernommene E-Mails werden als gelesen markiert.
+
+### Versand
+
+```
+Öffentliche Antwort mit gewähltem Versand
+  └─ eine Transaktion: Comment (PUBLIC) + MailMessage (QUEUED: Empfänger, Betreff, Text mit Signatur)
+                       + Ticket.ccEmails + Outbox-Ereignis comment.created
+
+Neues Ticket aus einer E-Mail, Eingangsbestätigung eingeschaltet (acknowledgement.ts)
+  └─ in der Transaktion, die das Ticket anlegt: Comment (PUBLIC, authorType SYSTEM, nicht im Suchindex)
+                       + MailMessage (QUEUED, isAcknowledgement, nur an den Absender, ohne Signatur)
+                       + Outbox-Ereignis mail.queued
+     höchstens eine je Adresse in 60 Minuten (sonst interne Systemnotiz); keine Änderung an Status, SLA,
+     erster Antwort oder Bearbeiter; die E-Mail trägt zusätzlich X-Auto-Response-Suppress: All
+
+outbox.dispatch (5 s) ──► sofortiger Versand dieser einen E-Mail ─┐
+Job mail.send (1 min) ──► alle fälligen E-Mails ──────────────────┴─► Zustandsmaschine (Datenbanksperre)
+
+ QUEUED ──Entwurf im Postfach anlegen──────────────────────────────► SENDING   (Graph-ID sofort gespeichert)
+            Antwortentwurf auf die jüngste E-Mail des Tickets,
+            sonst neuer Entwurf
+ SENDING ─Betreff, Text, Empfänger ausdrücklich setzen;
+          vorhandene Anhänge entfernen, Anhänge der Antwort anfügen
+          (unter 3 MB direkt, sonst Upload-Sitzung);
+          Sendeanforderung festhalten; Entwurf senden ─────────────► SENT
+ SENT ────Nachbereitung: Message-ID, Unterhaltung und Sendezeit nachtragen (wiederholt bis zu 24 Stunden)
+
+ Fehler   vorübergehend ──► neuer Versuch nach 1, 5, 15, 60 Minuten; nach dem 5. Fehlversuch ──► FAILED
+          endgültig (Anfrage abgelehnt, kein Zugriff, zu groß) ───────────────────────────────► FAILED
+          FAILED: Benachrichtigung an den Verfasser, Eintrag im Audit-Log
+ FAILED ──„erneut senden“ durch einen Mitarbeiter ─────────────────► QUEUED
+ SENT ────Unzustellbarkeitsbericht geht ein ───────────────────────► FAILED („Unzustellbar: …“)
+
+ Wiederaufnahme nach einem Abbruch (Graph-ID bekannt): zuerst den Zustand im Postfach klären
+   Nachricht ist kein Entwurf mehr ──► bereits gesendet: nur festhalten, nie ein zweites Mal senden
+   Entwurf ist noch vorhanden ───────► denselben Entwurf weiterverwenden
+   Nachricht nicht auffindbar
+     ├─ ohne Sendeanforderung ───────► neuer Entwurf
+     └─ mit Sendeanforderung ────────► bis zu 15 Minuten warten, dann FAILED mit der Bitte um Prüfung
+                                        (im Zweifel kein erneutes Senden)
+```
+
+Gesendet wird ein Entwurf statt eines einzelnen Sendeaufrufs, weil sich so jeder Schritt festhalten und nach einem Absturz am Zustand der Nachricht im Postfach ablesen lässt, ob bereits gesendet wurde. Die unveränderliche Kennung bleibt dabei dieselbe, wenn der Entwurf nach dem Senden in „Gesendete Elemente“ wandert.
+
+### Regeln und wo sie durchgesetzt werden
+
+| Regel | Service | Datenbank |
+|---|---|---|
+| Interne Notizen können nicht per E-Mail versendet werden | Der Kern für Nachrichten lehnt den Versand für alles außer öffentlichen Antworten ab; das Vormerken prüft die Sichtbarkeit; der Worker prüft vor dem Senden erneut | Trigger `MailMessage_guard`: Eine ausgehende E-Mail braucht eine Nachricht mit `visibility = PUBLIC` desselben Tickets. Weil die Sichtbarkeit unveränderlich ist (`Comment_guard`), kann aus einer zulässigen Zuordnung keine unzulässige werden |
+| Die Richtung einer E-Mail ändert sich nie | keine Funktion dafür | Trigger `MailMessage_guard` |
+| Eingang und Ausgang haben getrennte Statuswerte | Zustandsmaschinen | CHECK-Constraint `MailMessage_status_matches_direction` |
+| Eine E-Mail gehört zum Kunden ihres Tickets | `organizationId` wird vom Ticket übernommen | Zusammengesetzte Fremdschlüssel `(ticketId, organizationId)` und `(commentId, ticketId)`; CHECK-Constraints, damit kein Teil davon fehlen kann |
+| Jede E-Mail wird genau einmal übernommen | Prüfung vor der Verarbeitung, Zeilensperre bei erneuter Verarbeitung | Eindeutige Indizes `(mailboxId, graphId)` und `(mailboxId, internetMessageId)`; höchstens eine E-Mail je Nachricht |
+| Nie zwei Abrufe oder Versandläufe gleichzeitig | Sitzungssperre in PostgreSQL je Job (`withAdvisoryLock`) | – |
+| Kennung im Betreff oder Unterhaltung allein ordnen nicht zu | Zuordnung nur, wenn der Absender zum Kunden des Tickets gehört | – |
+| CC-Empfänger werden nur von Absendern des Ticketkunden übernommen | Prüfung bei der Übernahme | – |
+| Die E-Mail-Adresse eines Ansprechpartners lenkt E-Mails zu seinem Kunden – sie wirkt kundenübergreifend | Benutzer mit eingeschränktem Kundenumfang können keine Adresse hinterlegen, die bereits zu einem anderen Kunden gehört (Ansprechpartner oder Domain) | – |
+| E-Mails ohne Ticket sehen und bearbeiten nur Benutzer mit vollem Kundenumfang | `canTriageMail` in Service und Benachrichtigungen | – |
+| Postfach-Einstellungen und Verbindungstest nur für Administratoren | Berechtigung `mail.manage` | – |
+
+Die Trigger und CHECK-Constraints stehen im handgeschriebenen Teil der Migration `20261013160000_mail`.
+
+### Nicht vertrauenswürdige Inhalte
+
+Eingehendes HTML läuft durch `sanitizeEmailHtml` (`src/lib/html.ts`): dieselbe Positivliste wie für den Editor, ohne `style`-Attribute, ohne Formulare, Rahmen und Skripte; Links nur mit vollständiger Adresse (`http`, `https`, `mailto`, `tel`). Vor der Bereinigung wird der Rohinhalt in der Länge begrenzt, eingebettete `data:`-Inhalte werden entfernt, und übermäßig tief verschachteltes HTML wird auf seinen Text reduziert – die Bereinigung bleibt so auch bei böswillig gebauten E-Mails schnell. Bilder mit fremder Adresse werden entfernt und durch ihren Alternativtext ersetzt; `cid:`-Bilder werden nur übernommen, wenn der Text sie verwendet und der gespeicherte Anhang seinem Inhalt nach ein Rasterbild ist – ausgeliefert über die angemeldete Anhang-Route. Reiner Text wird sicher in HTML umgewandelt, Steuerzeichen werden entfernt, Länge und Zahl der Anhänge sind begrenzt (Werte in [MAIL.md](MAIL.md), Abschnitt 7). Ausgehend ersetzt die Anwendung eingebettete Bilder durch ihren Alternativtext, weil interne Adressen beim Empfänger nicht funktionieren.
+
+### Schnittstelle und Benachrichtigungen
+
+Die Endpunkte (`/mail/status`, `/mail/test`, `/mail/inbox`, `/mail/outbox`, `/mail/messages/…`, `/tickets/:id/mail`, `/reply-templates`, `/admin/mail/settings`, `/admin/reply-templates`) beschreibt [API.md](API.md). Benachrichtigungen entstehen in der Transaktion der Übernahme: bei einem neuen Ticket für alle aktiven Benutzer mit Zugriff auf den Kunden, bei einer Antwort für den Bearbeiter (ohne ihn dieselbe Gruppe), bei einer nicht zugeordneten E-Mail für Benutzer mit vollem Kundenumfang, bei fehlgeschlagenem Versand oder Unzustellbarkeit für den Verfasser der Antwort bzw. den Bearbeiter.
+
+### Entscheidungen
+
+| Entscheidung | Begründung |
+|---|---|
+| Abruf per Delta-Abfrage statt Change Notifications | Kein von außen erreichbarer Eingang nötig; der Stand lässt sich in der Datenbank festhalten, ein Abbruch kostet nur Zeit, keine Nachrichten. |
+| Zuordnung nur über gepflegte Stammdaten | Eine E-Mail entscheidet nie selbst, zu welchem Kunden sie gehört. Unbekannte Absender landen bei einem Menschen. |
+| Entwurf anlegen und senden statt direktem Senden | Wiederaufsetzbar ohne doppelte E-Mails; große Anhänge über Upload-Sitzungen; die Antwort erscheint beim Empfänger im Verlauf. |
+| Berechtigung in Exchange Online statt in Entra ID | Zugriff nur auf das eine Postfach (siehe [MAIL.md](MAIL.md), Abschnitt 3). Die Bereitstellungsskripte erteilen deshalb keine Graph-Berechtigungen. |
+| E-Mail hängt an der Nachricht des Tickets | Ein Verlauf für alle Kanäle; Berechtigung, Suche und Audit gelten ohne Sonderweg. |

@@ -2,6 +2,9 @@ import type {
   BillingStatus,
   ContractStatus,
   LinkType,
+  MailDirection,
+  MailStatus,
+  NotificationType,
   QuotaPeriod,
   RoundingMode,
   TicketChannel,
@@ -87,6 +90,41 @@ export const ROUNDING_LABEL: Record<RoundingMode, string> = {
   NEAREST: "Kaufmännisch runden",
 };
 
+export const NOTIFICATION_TYPE_LABEL: Record<NotificationType, string> = {
+  TICKET_ASSIGNED: "Ticket zugewiesen",
+  FOLLOW_UP_DUE: "Wiedervorlage fällig",
+  DUE_DATE_REACHED: "Fälligkeit erreicht",
+  SLA_AT_RISK: "SLA gefährdet",
+  SLA_BREACHED: "SLA verletzt",
+  TICKET_CREATED_BY_EMAIL: "Neues Ticket per E-Mail",
+  CUSTOMER_REPLY: "Kundenantwort per E-Mail",
+  MAIL_UNASSIGNED: "E-Mail ohne Kundenzuordnung",
+  MAIL_DELIVERY_FAILED: "E-Mail nicht zugestellt",
+};
+
+/**
+ * Ziel einer Benachrichtigung in der Oberfläche: das Ticket – oder, bei E-Mails ohne Kundenzuordnung,
+ * die E-Mail in der Zuordnungsliste. `null`: kein Ziel.
+ */
+export function notificationTarget(n: { ticketNumber: number | null; mailMessageId?: string | null }): { kind: "ticket"; ticketNumber: number } | { kind: "mail"; mailMessageId: string } | null {
+  if (n.ticketNumber !== null) return { kind: "ticket", ticketNumber: n.ticketNumber };
+  if (n.mailMessageId) return { kind: "mail", mailMessageId: n.mailMessageId };
+  return null;
+}
+
+/** Status einer E-Mail. FAILED gibt es für Eingang (Verarbeitung) und Ausgang (Versand/Zustellung). */
+export const MAIL_STATUS_LABEL: Record<MailStatus, string> = {
+  PROCESSED: "Zugeordnet",
+  UNASSIGNED: "Nicht zugeordnet",
+  IGNORED: "Aussortiert",
+  FAILED: "Fehlgeschlagen",
+  QUEUED: "Wartet auf Versand",
+  SENDING: "Wird gesendet",
+  SENT: "Gesendet",
+};
+
+export const MAIL_DIRECTION_LABEL: Record<MailDirection, string> = { INBOUND: "Eingegangen", OUTBOUND: "Gesendet" };
+
 export const AUDIT_FIELD_LABEL: Record<string, string> = {
   subject: "Betreff",
   status: "Status",
@@ -100,6 +138,7 @@ export const AUDIT_FIELD_LABEL: Record<string, string> = {
   followUpNote: "Wiedervorlage-Notiz",
   tags: "Tags",
   channel: "Kanal",
+  ccEmails: "CC-Empfänger",
   // Kunden und Ansprechpartner
   name: "Name",
   customerNumber: "Kundennummer",
@@ -140,4 +179,15 @@ export const AUDIT_FIELD_LABEL: Record<string, string> = {
   code: "Code",
   billableByDefault: "Standardmäßig abrechenbar",
   sortOrder: "Reihenfolge",
+  // E-Mail
+  from: "Absender",
+  recipients: "Empfänger",
+  reason: "Grund",
+  result: "Ergebnis",
+  report: "Zustellbericht",
+  displayName: "Anzeigename",
+  signatureChanged: "Signatur geändert",
+  textChanged: "Text geändert",
+  domainAdded: "Domain hinterlegt",
+  source: "Quelle",
 };

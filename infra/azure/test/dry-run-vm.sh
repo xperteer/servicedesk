@@ -26,7 +26,8 @@ export MOCK_PLAIN_SECRET=1
 : >"$SCRATCH/leer.env"
 export SD_SETTINGS_FILE="$SCRATCH/leer.env"
 unset SD_APP_HOSTNAME SD_ADMIN_EMAILS SD_ENTRA_CLIENT_ID SD_ENTRA_CLIENT_SECRET SD_ROTATE_SECRETS SD_RESOURCE_GROUP SD_PREFIX SD_LOCATION \
-  SD_DNS_LABEL SD_SSH_SOURCE SD_VM_SIZE SD_VM_DISK_GB SD_TLS_MODE SD_ACME_EMAIL SD_BACKUP_RETENTION_DAYS SD_MAX_UPLOAD_MB SD_LOG_LEVEL
+  SD_DNS_LABEL SD_SSH_SOURCE SD_VM_SIZE SD_VM_DISK_GB SD_TLS_MODE SD_ACME_EMAIL SD_BACKUP_RETENTION_DAYS SD_MAX_UPLOAD_MB SD_LOG_LEVEL \
+  SD_MAIL_MAILBOX SD_MAIL_TICKET_TAG SD_MAIL_SYNC_INTERVAL_SECONDS SD_MAIL_MAX_ATTACHMENTS_MB SD_MAIL_GRAPH_TENANT_ID SD_MAIL_GRAPH_CLIENT_ID SD_MAIL_GRAPH_CLIENT_SECRET
 
 # Das Skript packt den eingecheckten Stand. Damit der Trockenlauf auch mit nicht eingecheckten Änderungen
 # den aktuellen Stand prüft, arbeitet er auf einer Kopie des Arbeitsverzeichnisses (ohne Git).
@@ -65,6 +66,8 @@ conf() { sed -n "s/^$1=//p" "$MOCK_AZ_STATE/host/install.conf"; }
 last_script() { cat "$MOCK_AZ_STATE/runcmd/$(cat "$MOCK_AZ_STATE/host/runs").sh"; }
 host_runs() { cat "$MOCK_AZ_STATE/host/runs" 2>/dev/null || echo 0; }
 entra() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(eval(sys.argv[2], {"d": d}))' "$MOCK_AZ_STATE/entra/app-$1" "$2"; }
+# Was der (nachgebildete) Host nach der letzten erfolgreichen Installation behalten hat, z. B. host_kept mail_secret.
+host_kept() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], ""))' "$MOCK_AZ_STATE/host/env" "$1"; }
 blobs_left() { find "$MOCK_AZ_STATE/blob/deploy" -type f 2>/dev/null | wc -l | tr -d ' '; }
 FQDN_PATTERN='^servicedesk-[0-9a-f]{8}\.germanywestcentral\.cloudapp\.azure\.com$'
 APP_1="99999999-8888-7777-6666-000000000001"
@@ -255,12 +258,65 @@ said "servicedesk.xperteer.example CNAME servicedesk-" || fail "nötiger DNS-Ein
 ok "eigene Domain: Host und Umleitungs-URI folgen ihr; der nötige DNS-Eintrag wird genannt"
 run deploy || fail "Rückkehr zur Azure-Adresse schlägt fehl"
 
+echo "E-Mail-Anbindung"
+MAIL_APP="abcdef01-2345-6789-abcd-ef0123456789"
+MAIL_SECRET="mail8Q~Eigener.Schluessel_fuer-das-Postfach"
+[[ "$(grep -c '^MAIL_' "$MOCK_AZ_STATE/host/install.conf" || true)" == "0" ]] || fail "ohne SD_MAIL_MAILBOX erhält der Host MAIL_-Angaben"
+{ said "E-Mail-Postfach:      ausgeschaltet" && said "E-Mail:  ausgeschaltet"; } || fail "ausgeschaltete E-Mail-Anbindung wird nicht genannt"
+said "docs/MAIL.md" && fail "Hinweis auf docs/MAIL.md ohne Postfach"
+ok "ohne SD_MAIL_MAILBOX: keine MAIL_-Angaben für den Host, die Übersicht nennt die Anbindung als ausgeschaltet"
+reset_log
+RUNS_BEFORE="$(host_runs)"
+SD_MAIL_MAILBOX="kein-postfach" run deploy && fail "ungültige Postfachadresse muss abgelehnt werden"
+said "SD_MAIL_MAILBOX" || fail "Meldung nennt SD_MAIL_MAILBOX nicht"
+SD_MAIL_MAILBOX="support@xperteer" run deploy && fail "Postfachadresse ohne Domainendung muss abgelehnt werden"
+SD_MAIL_MAILBOX=support@xperteer.example SD_MAIL_TICKET_TAG=sd run deploy && fail "Ticketkürzel in Kleinbuchstaben muss abgelehnt werden"
+SD_MAIL_MAILBOX=support@xperteer.example SD_MAIL_TICKET_TAG=VIELZULANG run deploy && fail "zu langes Ticketkürzel muss abgelehnt werden"
+SD_MAIL_MAILBOX=support@xperteer.example SD_MAIL_SYNC_INTERVAL_SECONDS=10 run deploy && fail "Abrufintervall unter 30 Sekunden muss abgelehnt werden"
+SD_MAIL_MAILBOX=support@xperteer.example SD_MAIL_MAX_ATTACHMENTS_MB=500 run deploy && fail "zu große Anhangsgrenze muss abgelehnt werden"
+SD_MAIL_MAILBOX=support@xperteer.example SD_MAIL_GRAPH_CLIENT_ID=keine-guid SD_MAIL_GRAPH_CLIENT_SECRET="$MAIL_SECRET" run deploy && fail "Anwendungs-ID, die keine GUID ist, muss abgelehnt werden"
+SD_MAIL_MAILBOX=support@xperteer.example SD_MAIL_GRAPH_CLIENT_SECRET="$MAIL_SECRET" run deploy && fail "Clientschlüssel ohne Anwendungs-ID muss abgelehnt werden"
+said "SD_MAIL_GRAPH_CLIENT_ID" || fail "Meldung nennt SD_MAIL_GRAPH_CLIENT_ID nicht"
+grep -q "Eigener.Schluessel" "$MOCK_AZ_STATE/last.out" && fail "Fehlermeldung gibt den Clientschlüssel aus"
+[[ ! -s "$MOCK_AZ_STATE/calls.log" && "$(host_runs)" == "$RUNS_BEFORE" ]] || fail "ungültige E-Mail-Einstellungen führen zu Aufrufen in Azure oder erreichen den Host"
+ok "ungültige E-Mail-Einstellungen (Adresse, Kürzel, Intervall, Grenze, Registrierung) werden abgelehnt, bevor etwas geschieht"
+reset_log
+SD_MAIL_MAILBOX=Support@Xperteer.Example run deploy || fail "deploy mit SD_MAIL_MAILBOX schlägt fehl"
+[[ "$(conf MAIL_MAILBOX)" == "support@xperteer.example" && "$(conf MAIL_TICKET_TAG)" == "SD" && "$(conf MAIL_SYNC_INTERVAL_SECONDS)" == "60" && "$(conf MAIL_MAX_ATTACHMENTS_MB)" == "20" ]] || fail "Postfach oder Vorgaben kommen nicht beim Host an"
+[[ "$(grep -c '^MAIL_GRAPH_' "$MOCK_AZ_STATE/host/install.conf" || true)" == "0" ]] || fail "ohne eigene Registrierung erhält der Host MAIL_GRAPH_-Angaben"
+grep -qE '^MAIL_(GRAPH|LOGIN)_BASE_URL=' "$MOCK_AZ_STATE/host/install.conf" && fail "Testeinstellungen (Basisadressen) gelangen zum Host"
+ok "SD_MAIL_MAILBOX: Der Host erhält das Postfach (kleingeschrieben) und die Vorgaben; es gilt die App-Registrierung der Anmeldung"
+[[ "$(calls '"permission"')" == "0" && "$(calls 'Mail\.')" == "0" && "$(calls '"credential", "reset"')" == "0" ]] || fail "deploy verändert Berechtigungen oder Schlüssel der App-Registrierung"
+{ said "E-Mail-Postfach:      support@xperteer.example" && said "Postfach support@xperteer.example, App-Registrierung ${APP_1}" && said "docs/MAIL.md"; } || fail "Übersicht oder Hinweis auf docs/MAIL.md fehlt"
+ok "deploy erteilt der App-Registrierung keine Graph-Berechtigung, nennt das Postfach und verweist auf docs/MAIL.md"
+reset_log
+SD_MAIL_MAILBOX=support@xperteer.example SD_MAIL_TICKET_TAG=HELP SD_MAIL_SYNC_INTERVAL_SECONDS=120 SD_MAIL_MAX_ATTACHMENTS_MB=10 \
+  SD_MAIL_GRAPH_TENANT_ID=kunde.onmicrosoft.com SD_MAIL_GRAPH_CLIENT_ID="$MAIL_APP" SD_MAIL_GRAPH_CLIENT_SECRET="$MAIL_SECRET" run deploy || fail "deploy mit eigener Registrierung für das Postfach schlägt fehl"
+[[ "$(conf MAIL_TICKET_TAG)" == "HELP" && "$(conf MAIL_SYNC_INTERVAL_SECONDS)" == "120" && "$(conf MAIL_MAX_ATTACHMENTS_MB)" == "10" && "$(conf MAIL_GRAPH_TENANT_ID)" == "kunde.onmicrosoft.com" ]] || fail "geänderte E-Mail-Einstellungen kommen nicht beim Host an"
+[[ "$(conf MAIL_GRAPH_CLIENT_ID)" == "$MAIL_APP" && "$(conf MAIL_GRAPH_CLIENT_SECRET)" == "$MAIL_SECRET" && "$(host_kept mail_secret)" == "$MAIL_SECRET" ]] || fail "eigene Registrierung oder ihr Schlüssel kommen nicht beim Host an"
+grep -q "Eigener.Schluessel" "$MOCK_AZ_STATE/calls.log" && fail "Clientschlüssel des Postfachs steht auf einer Befehlszeile"
+grep -q "Eigener.Schluessel" "$MOCK_AZ_STATE/last.out" && fail "Clientschlüssel des Postfachs erscheint in der Ausgabe"
+said "App-Registrierung ${MAIL_APP}" || fail "die Übersicht nennt die eigene Registrierung nicht"
+[[ "$(blobs_left)" == "0" ]] || fail "hochgeladene Einstellungen wurden nicht gelöscht"
+ok "eigene App-Registrierung für das Postfach: Angaben und Schlüssel erreichen den Host – nie über Befehlszeile oder Ausgabe"
+SD_MAIL_MAILBOX=support@xperteer.example SD_MAIL_GRAPH_CLIENT_ID="$MAIL_APP" run deploy || fail "deploy ohne erneute Angabe des Schlüssels schlägt fehl"
+[[ -z "$(conf MAIL_GRAPH_CLIENT_SECRET)" && "$(conf MAIL_GRAPH_CLIENT_ID)" == "$MAIL_APP" && "$(host_kept mail_secret)" == "$MAIL_SECRET" ]] || fail "der Schlüssel des Postfachs bleibt nicht auf dem Host"
+ok "ohne erneute Angabe bleibt der Schlüssel des Postfachs auf dem Host (gleiche Registrierung)"
+reset_log
+SD_MAIL_MAILBOX=support@xperteer.example SD_MAIL_GRAPH_CLIENT_ID="abcdef01-2345-6789-abcd-000000000000" run deploy && fail "andere Registrierung ohne Schlüssel muss zum Abbruch führen"
+{ said "SD_MAIL_GRAPH_CLIENT_SECRET" && said "arbeitet unverändert weiter"; } || fail "fehlender Schlüssel des Postfachs wird nicht erklärt"
+[[ "$(calls '"credential", "reset"')" == "0" && "$(host_kept mail_client)" == "$MAIL_APP" && "$(host_kept mail_secret)" == "$MAIL_SECRET" ]] || fail "nach dem Abbruch wurden Schlüssel erzeugt oder Einstellungen des Hosts verändert"
+SD_MAIL_MAILBOX=support@xperteer.example SD_MAIL_GRAPH_CLIENT_ID="$MAIL_APP" SD_MAIL_GRAPH_CLIENT_SECRET="mit Leerzeichen" run deploy && fail "Schlüssel mit nicht unterstützten Zeichen muss abgelehnt werden"
+said "MAIL_GRAPH_CLIENT_SECRET enthält Zeichen" || fail "Hinweis auf nicht unterstützte Zeichen im Schlüssel des Postfachs fehlt"
+ok "andere Registrierung ohne Schlüssel oder Schlüssel mit unzulässigen Zeichen: Abbruch mit Hinweis, der Host bleibt unverändert"
+
 echo "Aktualisieren"
 reset_log
 RUNS_BEFORE="$(host_runs)"
 rm -f "$MOCK_AZ_STATE/uploaded/install.conf"
 run update || fail "update schlägt fehl"
 [[ "$(last_script)" == *"MODE=keep"* && "$(cat "$MOCK_AZ_STATE/host/mode")" == "keep" && "$(($(host_runs) - RUNS_BEFORE))" == "1" ]] || fail "update startet keine reine Aktualisierung"
+{ [[ "$(host_kept mailbox)" == "support@xperteer.example" && "$(host_kept mail_secret)" == "$MAIL_SECRET" ]] && said "Postfach support@xperteer.example"; } || fail "update verändert die E-Mail-Einstellungen des Hosts"
 [[ ! -e "$MOCK_AZ_STATE/uploaded/install.conf" && "$(calls '"ad", ')" == "0" && "$(calls '"generate-sas", "--name", "backup"')" == "0" ]] || fail "update überträgt Einstellungen oder fasst Entra ID an"
 for created in '"vm", "create"' '"nsg"' '"public-ip", "create"' '"storage", "account", "create"' '"group", "create"'; do
   [[ "$(calls "$created")" == "0" ]] || fail "update verändert die Umgebung: $created"
@@ -270,6 +326,9 @@ ok "update spielt nur die neue Version ein: keine Einstellungen, keine Geheimnis
 MOCK_INSTALL_FAILS=1 run update && fail "fehlgeschlagenes update muss zum Abbruch führen"
 said "arbeitet unverändert weiter" || fail "Hinweis nach fehlgeschlagenem update fehlt"
 ok "scheitert das update, wird das gemeldet – die bisherige Version läuft weiter"
+run deploy || fail "deploy ohne SD_MAIL_MAILBOX schlägt fehl"
+[[ "$(grep -c '^MAIL_' "$MOCK_AZ_STATE/host/install.conf" || true)" == "0" && -z "$(host_kept mailbox)" && -z "$(host_kept mail_secret)" ]] || fail "deploy ohne SD_MAIL_MAILBOX schaltet die E-Mail-Anbindung nicht aus"
+ok "update behält die E-Mail-Einstellungen; ein deploy ohne SD_MAIL_MAILBOX schaltet die Anbindung aus und entfernt den Schlüssel des Postfachs"
 
 # Eingecheckter Stand: Aus einem Git-Verzeichnis wird nur ausgerollt, was eingecheckt ist.
 git -C "$COPY" init -q
@@ -375,6 +434,11 @@ MOCK_SIGNED_IN_UPN="gast_firma.de#EXT#@xperteer.onmicrosoft.com" run deploy && f
 MOCK_NOT_LOGGED_IN=1 run deploy && fail "ohne Anmeldung muss abgebrochen werden"
 said "az login" || fail "Hinweis auf az login fehlt"
 ok "Gastkonto oder fehlende Anmeldung: Abbruch vor dem ersten Anlegen"
+fresh
+SD_MAIL_MAILBOX=support@xperteer.example SD_MAIL_GRAPH_CLIENT_ID="abcdef01-2345-6789-abcd-ef0123456789" run deploy && fail "eigene Registrierung für das Postfach ohne Schlüssel muss auf einem neuen Host abgelehnt werden"
+said "SD_MAIL_GRAPH_CLIENT_SECRET" || fail "Hinweis auf SD_MAIL_GRAPH_CLIENT_SECRET fehlt"
+[[ "$(calls '"create"')" == "0" && "$(calls '"provider", "register"')" == "0" ]] || fail "trotz fehlendem Schlüssel des Postfachs wurde etwas angelegt"
+ok "neuer Host, eigene Registrierung für das Postfach ohne Schlüssel: Abbruch vor dem ersten Anlegen"
 mkdir -p "$SCRATCH/ohne-host" && cp -R "$COPY/infra" "$COPY/package.json" "$SCRATCH/ohne-host/" && rm -rf "$SCRATCH/ohne-host/infra/host"
 "$SCRATCH/ohne-host/infra/azure/servicedesk-vm.sh" deploy >"$MOCK_AZ_STATE/last.out" 2>&1 && fail "unvollständiges Repository muss zum Abbruch führen"
 [[ "$(calls '"group", "create"')" == "0" ]] || fail "trotz unvollständigem Repository wurde etwas angelegt"

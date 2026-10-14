@@ -87,15 +87,6 @@ init_settings() {
   [[ -z "${SD_LOG_LEVEL:-}" || "$SD_LOG_LEVEL" =~ ^(fatal|error|warn|info|debug|trace|silent)$ ]] || die "SD_LOG_LEVEL muss einer dieser Werte sein: fatal, error, warn, info, debug, trace, silent."
 }
 
-# Prüft eine optionale Zahl: check_setting <name> <min> <max>
-check_setting() {
-  local value="${!1:-}"
-  [[ -z "$value" ]] && return 0
-  if ! [[ "$value" =~ ^[0-9]{1,6}$ ]] || ((10#$value < $2 || 10#$value > $3)); then
-    die "$1 muss eine ganze Zahl von $2 bis $3 sein."
-  fi
-}
-
 on_exit() {
   local code=$?
   trap - EXIT
@@ -405,6 +396,17 @@ write_host_config() { # <datei>
       value="SD_${key}"
       [[ -z "${!value:-}" ]] || echo "${key}=${!value}"
     done
+    # E-Mail-Anbindung: nur mit Postfach (ohne diese Zeilen schaltet der Host sie aus). Den Clientschlüssel einer
+    # eigenen App-Registrierung für das Postfach behält der Host, solange hier keiner mitkommt.
+    if [[ -n "$MAIL_MAILBOX" ]]; then
+      echo "MAIL_MAILBOX=${MAIL_MAILBOX}"
+      echo "MAIL_TICKET_TAG=${MAIL_TICKET_TAG}"
+      echo "MAIL_SYNC_INTERVAL_SECONDS=${MAIL_SYNC_INTERVAL_SECONDS}"
+      echo "MAIL_MAX_ATTACHMENTS_MB=${MAIL_MAX_ATTACHMENTS_MB}"
+      [[ -z "$MAIL_GRAPH_TENANT_ID" ]] || echo "MAIL_GRAPH_TENANT_ID=${MAIL_GRAPH_TENANT_ID}"
+      [[ -z "$MAIL_GRAPH_CLIENT_ID" ]] || echo "MAIL_GRAPH_CLIENT_ID=${MAIL_GRAPH_CLIENT_ID}"
+      [[ -z "$MAIL_GRAPH_CLIENT_SECRET" ]] || echo "MAIL_GRAPH_CLIENT_SECRET=${MAIL_GRAPH_CLIENT_SECRET}"
+    fi
   } >"$1"
   # Früh und verständlich abbrechen, statt erst auf dem Host.
   local line
@@ -464,6 +466,11 @@ SH
     INSTALL_RESULT="ok"
     return 0
   fi
+  # Der Schlüssel einer eigenen App-Registrierung für das Postfach lässt sich – anders als der der Anmeldung –
+  # nicht von hier aus erzeugen: Diese Registrierung verwaltet das Skript nicht.
+  if [[ "$HOST_OUTPUT" == *"SERVICEDESK_NEED_MAIL_CLIENT_SECRET"* ]]; then
+    die "Auf dem Host liegt kein Clientschlüssel für die App-Registrierung des Postfachs ($MAIL_GRAPH_CLIENT_ID). Bitte SD_MAIL_GRAPH_CLIENT_SECRET setzen und „deploy“ erneut ausführen. Eine bereits laufende Version arbeitet unverändert weiter."
+  fi
   if [[ "$HOST_OUTPUT" == *"SERVICEDESK_NEED_CLIENT_SECRET"* ]]; then
     INSTALL_RESULT="need-client-secret"
     return 0
@@ -506,9 +513,14 @@ cmd_deploy() {
   info "Region:               $LOCATION"
   info "Ressourcengruppe:     $RG"
   info "Erster Administrator: $ADMIN_EMAILS"
+  info "E-Mail-Postfach:      $(mail_summary)"
   info ""
   info "Kostenpflichtig angelegt werden: eine virtuelle Maschine ($VM_SIZE, ${VM_DISK_GB} GB Datenträger),"
   info "eine öffentliche IP-Adresse und ein Speicherkonto für Sicherungen. Preise: Azure-Preisrechner."
+  # Eigene App-Registrierung für das Postfach ohne Schlüssel: Das geht nur, wenn ein vorhandener Host ihn schon kennt.
+  if [[ -n "$MAIL_GRAPH_CLIENT_ID" && -z "$MAIL_GRAPH_CLIENT_SECRET" ]] && ! exists az vm show -g "$RG" -n "$VM_NAME"; then
+    die "Für die App-Registrierung des Postfachs (SD_MAIL_GRAPH_CLIENT_ID) fehlt der Clientschlüssel: Bitte SD_MAIL_GRAPH_CLIENT_SECRET setzen. Nur ein bereits eingerichteter Host behält den Schlüssel von sich aus."
+  fi
   confirm "Jetzt bereitstellen?" || die "Abgebrochen – es wurde nichts verändert."
 
   package_source # früh: Fehlt etwas im Repository, ist in Azure noch nichts angelegt
@@ -547,6 +559,7 @@ cmd_deploy() {
   info "Erster Administrator:  ${ADMIN_EMAILS}"
   info "Anmeldung:             mit dem Microsoft-Konto dieses Mandanten"
   info "Sicherung:             jede Nacht in das Speicherkonto ${STORAGE_ACCOUNT} (${BACKUP_RETENTION_DAYS} Tage)"
+  report_mail_setup
   info ""
   info "Neue Version einspielen: infra/azure/servicedesk-vm.sh update"
   info "Zustand prüfen:          infra/azure/servicedesk-vm.sh status"

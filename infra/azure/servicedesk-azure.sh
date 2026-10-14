@@ -298,6 +298,22 @@ ensure_entra_app() {
   new_entra_client_secret
 }
 
+# E-Mail-Anbindung mit eigener App-Registrierung für das Postfach (SD_MAIL_GRAPH_CLIENT_ID): Clientschlüssel klären,
+# bevor irgendetwas angelegt wird. Ohne Angabe gilt der bereits ausgerollte Schlüssel weiter – sofern die laufende
+# App zu genau dieser Registrierung gehört. Erzeugen lässt er sich hier nicht: Diese Registrierung verwaltet das
+# Skript nicht (deshalb erneuert auch SD_ROTATE_SECRETS ihn nicht).
+resolve_mail_client_secret() {
+  [[ -n "$MAIL_GRAPH_CLIENT_ID" && -z "$MAIL_GRAPH_CLIENT_SECRET" ]] || return 0
+  local deployed_client
+  deployed_client="$(az containerapp show -g "$RG" -n "$APP_NAME" \
+    --query "properties.template.containers[0].env[?name=='MAIL_GRAPH_CLIENT_ID'].value | [0]" -o tsv 2>/dev/null || true)"
+  if [[ "$deployed_client" == "$MAIL_GRAPH_CLIENT_ID" ]]; then
+    MAIL_GRAPH_CLIENT_SECRET="$(existing_secret "$APP_NAME" mail-graph-client-secret)"
+  fi
+  [[ -n "$MAIL_GRAPH_CLIENT_SECRET" ]] ||
+    die "Für die App-Registrierung des Postfachs (SD_MAIL_GRAPH_CLIENT_ID) fehlt der Clientschlüssel: Bitte SD_MAIL_GRAPH_CLIENT_SECRET setzen. Ohne die Angabe bleibt nur ein Schlüssel erhalten, der für dieselbe Registrierung bereits ausgerollt ist."
+}
+
 # Redis: nur Zeitplanung der Hintergrundjobs, keine fachlichen Daten. Innerhalb der Umgebung erreichbar,
 # zusätzlich mit Kennwort. Geht der Inhalt verloren, legt der Worker die Zeitpläne selbst neu an.
 # Maßgeblich ist das Kennwort, das Redis selbst verwendet.
@@ -431,6 +447,15 @@ shared_config_yaml() {
         value: $(ystr "$REDIS_URL")
       - name: entra-client-secret
         value: $(ystr "$ENTRA_CLIENT_SECRET")
+YAML
+  # Nur bei eigener App-Registrierung für das Postfach; sonst gilt der Clientschlüssel der Anmeldung.
+  if [[ -n "$MAIL_GRAPH_CLIENT_SECRET" ]]; then
+    cat <<YAML
+      - name: mail-graph-client-secret
+        value: $(ystr "$MAIL_GRAPH_CLIENT_SECRET")
+YAML
+  fi
+  cat <<YAML
     registries:
       - server: $(ystr "$ACR_SERVER")
         username: $(ystr "$ACR_NAME")
@@ -441,7 +466,7 @@ YAML
 shared_env_yaml() {
   cat <<YAML
           - name: SD_CONFIG_REV
-            value: $(ystr "$(config_revision "$DB_URL" "$REDIS_URL" "$ENTRA_CLIENT_SECRET" "$ACR_PASSWORD")")
+            value: $(ystr "$(config_revision "$DB_URL" "$REDIS_URL" "$ENTRA_CLIENT_SECRET" "$ACR_PASSWORD" "$MAIL_GRAPH_CLIENT_SECRET")")
           - name: APP_ENV
             value: 'production'
           - name: AUTH_DEV_LOGIN
@@ -475,6 +500,32 @@ shared_env_yaml() {
           - name: INITIAL_ADMIN_EMAILS
             value: $(ystr "$ADMIN_EMAILS")
 YAML
+  # E-Mail-Anbindung: nur mit Postfach. Ohne diese Variablen ist sie in Web-App und Worker ausgeschaltet.
+  [[ -n "$MAIL_MAILBOX" ]] || return 0
+  cat <<YAML
+          - name: MAIL_MAILBOX
+            value: $(ystr "$MAIL_MAILBOX")
+          - name: MAIL_TICKET_TAG
+            value: $(ystr "$MAIL_TICKET_TAG")
+          - name: MAIL_SYNC_INTERVAL_SECONDS
+            value: $(ystr "$MAIL_SYNC_INTERVAL_SECONDS")
+          - name: MAIL_MAX_ATTACHMENTS_MB
+            value: $(ystr "$MAIL_MAX_ATTACHMENTS_MB")
+YAML
+  if [[ -n "$MAIL_GRAPH_TENANT_ID" ]]; then
+    cat <<YAML
+          - name: MAIL_GRAPH_TENANT_ID
+            value: $(ystr "$MAIL_GRAPH_TENANT_ID")
+YAML
+  fi
+  if [[ -n "$MAIL_GRAPH_CLIENT_ID" ]]; then
+    cat <<YAML
+          - name: MAIL_GRAPH_CLIENT_ID
+            value: $(ystr "$MAIL_GRAPH_CLIENT_ID")
+          - name: MAIL_GRAPH_CLIENT_SECRET
+            secretRef: mail-graph-client-secret
+YAML
+  fi
 }
 
 # Web-App: wendet beim Start zuerst die Datenbankmigrationen an (wie der Dienst „migrate“ in docker-compose.yml).
@@ -618,10 +669,12 @@ cmd_deploy() {
   info "Region:               $LOCATION"
   info "Ressourcengruppe:     $RG"
   info "Erster Administrator: $ADMIN_EMAILS"
+  info "E-Mail-Postfach:      $(mail_summary)"
   info ""
   info "Kostenpflichtig angelegt werden: PostgreSQL Flexible Server ($PG_SKU, ${PG_STORAGE_GB} GB),"
   info "drei Container Apps (Web, Worker, Redis), Container Registry (Basic), Speicherkonto,"
   info "Log-Analytics-Arbeitsbereich. Preise: Azure-Preisrechner."
+  resolve_mail_client_secret # früh: Fehlt der Schlüssel, ist in Azure noch nichts angelegt oder verändert
   confirm "Jetzt bereitstellen?" || die "Abgebrochen – es wurde nichts verändert."
 
   register_providers Microsoft.App Microsoft.ContainerService Microsoft.OperationalInsights Microsoft.ContainerRegistry Microsoft.DBforPostgreSQL Microsoft.Storage Microsoft.Network
@@ -642,6 +695,7 @@ cmd_deploy() {
   info "Adresse:               https://${APP_FQDN}"
   info "Erster Administrator:  ${ADMIN_EMAILS}"
   info "Anmeldung:             mit dem Microsoft-Konto dieses Mandanten"
+  report_mail_setup
   info ""
   info "Neue Version ausrollen: infra/azure/servicedesk-azure.sh update"
   info "Zustand prüfen:         infra/azure/servicedesk-azure.sh status"
@@ -677,6 +731,12 @@ cmd_status() {
   APP_FQDN="$(app_fqdn)"
   step "xperteer ServiceDesk in $RG"
   info "Adresse: https://${APP_FQDN}"
+  # Maßgeblich ist, was ausgerollt ist – nicht die Einstellungen dieses Aufrufs.
+  local mailbox
+  mailbox="$(az containerapp show -g "$RG" -n "$APP_NAME" \
+    --query "properties.template.containers[0].env[?name=='MAIL_MAILBOX'].value | [0]" -o tsv 2>/dev/null || true)"
+  [[ "$mailbox" == "None" || "$mailbox" == "null" ]] && mailbox=""
+  info "E-Mail:  ${mailbox:-ausgeschaltet (kein Postfach eingerichtet)}"
   report_public_health
   local name
   for name in "$APP_NAME" "$WORKER_NAME" "$REDIS_NAME"; do

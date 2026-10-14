@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { fileTypeFromBuffer } from "file-type";
 import type { Ctx } from "@/lib/context";
-import { prisma } from "@/lib/db";
+import { prisma, type Db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { ForbiddenError, NotFoundError, ValidationError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
@@ -91,6 +91,45 @@ export async function uploadAttachment(ctx: Ctx, input: { ticketRef: string; com
     await storage().delete(storageKey).catch(() => undefined);
     throw err;
   }
+}
+
+/** Datei, die bereits in der Dateiablage liegt, aber noch keiner Nachricht zugeordnet ist (E-Mail-Eingang). */
+export type StoredFile = { id: string; fileName: string; mimeType: string; sizeBytes: number; sha256: string; storageKey: string };
+
+/**
+ * Legt eine Datei aus einer eingegangenen E-Mail in der Dateiablage ab – mit denselben Regeln wie ein Upload:
+ * Typ aus dem Inhalt (nicht aus der Angabe des Absenders), bereinigter Dateiname, zufälliger Speicherschlüssel.
+ * Die Datenbankzeile entsteht erst mit `attachStoredFiles` in der Transaktion der Nachricht.
+ */
+export async function storeInboundFile(input: { organizationId: string; ticketId: string | null; fileName: string; data: Buffer }): Promise<StoredFile> {
+  const storageKey = `${input.organizationId}/${input.ticketId ?? "mail"}/${randomUUID()}`;
+  await storage().put(storageKey, input.data);
+  return {
+    id: randomUUID(),
+    fileName: sanitizeFileName(input.fileName),
+    mimeType: await detectMimeType(input.data),
+    sizeBytes: input.data.length,
+    sha256: createHash("sha256").update(input.data).digest("hex"),
+    storageKey,
+  };
+}
+
+/** Ordnet abgelegte Dateien einer Nachricht zu (ohne hochladenden Benutzer – sie stammen aus einer E-Mail). */
+export async function attachStoredFiles(db: Db, target: { organizationId: string; ticketId: string; commentId: string }, files: StoredFile[]): Promise<void> {
+  if (files.length === 0) return;
+  await db.attachment.createMany({ data: files.map((f) => ({ ...f, ...target, uploadedById: null })) });
+}
+
+/** Entfernt abgelegte Dateien wieder, wenn die zugehörige Nachricht nicht gespeichert werden konnte. */
+export async function discardStoredFiles(files: StoredFile[]): Promise<void> {
+  for (const file of files) {
+    await storage().delete(file.storageKey).catch((err) => logger.warn({ err, storageKey: file.storageKey }, "Datei konnte nicht gelöscht werden"));
+  }
+}
+
+/** Liest den Inhalt eines gespeicherten Anhangs (für den E-Mail-Versand). */
+export async function readAttachmentData(storageKey: string): Promise<Buffer> {
+  return Buffer.from(await new Response(await storage().stream(storageKey)).arrayBuffer());
 }
 
 export async function getAttachmentFile(ctx: Ctx, id: string) {

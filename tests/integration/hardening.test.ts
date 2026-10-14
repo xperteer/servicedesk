@@ -100,6 +100,24 @@ describe("Kundentrennung: Seitenkanäle", () => {
   });
 });
 
+describe("Transaktionen", () => {
+  it("ein fehlgeschlagener Vorgang hinterlässt nichts: Nachricht, Audit und Ereignis werden gemeinsam zurückgerollt", async () => {
+    // Regression: `inTransaction(prisma, …)` öffnete wegen des Lazy-Proxys keine Transaktion – eine Nachricht blieb
+    // gespeichert, obwohl der Aufruf mit einem Fehler endete.
+    const t = await createTicket(f.agentCtx, ticketIn(f.orgA.id));
+    const foreign = await uploadAttachment(f.adminCtx, { ticketRef: t.id, fileName: "fremd.txt", data: Buffer.from("x") });
+    const before = { comments: await prisma.comment.count(), audit: await prisma.auditLog.count(), outbox: await prisma.outboxEvent.count(), search: await prisma.searchDocument.count() };
+    await expect(addComment(f.agentCtx, t.id, createCommentSchema.parse({ kind: "PUBLIC_REPLY", bodyHtml: html("mit fremdem Anhang"), attachmentIds: [foreign.id] }))).rejects.toBeInstanceOf(ValidationError);
+    expect({ comments: await prisma.comment.count(), audit: await prisma.auditLog.count(), outbox: await prisma.outboxEvent.count(), search: await prisma.searchDocument.count() }).toEqual(before);
+    expect((await getTicket(f.agentCtx, t.id)).lastAgentReplyAt).toBeNull();
+
+    // Auch beim Anlegen: Ein ungültiges Ursprungsticket lässt kein halbes Ticket zurück.
+    const tickets = await prisma.ticket.count();
+    await expect(createTicket(f.agentCtx, ticketIn(f.orgA.id, { followUpOfTicketId: "gibt-es-nicht" }))).rejects.toBeInstanceOf(ValidationError);
+    expect(await prisma.ticket.count()).toBe(tickets);
+  });
+});
+
 describe("Abrechnung: Integrität", () => {
   it("Agenten können den Abrechnungssatz nicht über die Kundenstammdaten ändern", async () => {
     await expect(updateOrganization(f.agentCtx, f.orgA.id, { defaultHourlyRateCents: 1 })).rejects.toBeInstanceOf(ForbiddenError);

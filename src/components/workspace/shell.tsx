@@ -1,6 +1,6 @@
 "use client";
 
-import { Building2, Clock, Inbox, Keyboard, LogOut, Monitor, Moon, Plus, Search, Settings2, Sun, X } from "lucide-react";
+import { Building2, Clock, Inbox, Keyboard, LogOut, Mail, Monitor, Moon, Plus, Search, Settings2, Sun, X } from "lucide-react";
 import { BrandMark } from "@/components/common/brand";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -10,6 +10,7 @@ import { Avatar, Kbd } from "@/components/ui/misc";
 import { Dialog, DialogContent, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, Tip } from "@/components/ui/overlays";
 import { apiFetch } from "@/lib/client/api";
 import { SHORTCUT_HELP, useHotkeys } from "@/lib/client/hotkeys";
+import { mailAttentionCount, showMailInbox, useMailStatus } from "@/lib/client/mail";
 import { useMeta } from "@/lib/client/queries";
 import { useWorkspace } from "@/lib/client/store";
 import type { SessionUser } from "@/lib/context";
@@ -21,18 +22,19 @@ import { TimerIndicator } from "./timer-indicator";
 
 const NAV = [
   { href: "/tickets", label: "Tickets", icon: Inbox, shortcut: "G T" },
+  { href: "/mail", label: "E-Mail-Eingang", icon: Mail, shortcut: "G E" },
   { href: "/customers", label: "Kunden", icon: Building2, shortcut: "G K" },
   { href: "/time", label: "Zeiterfassung", icon: Clock, shortcut: "G Z" },
 ] as const;
 
 const subscribeNever = () => () => undefined;
 
-function RailLink({ href, label, shortcut, active, children }: { href: string; label: string; shortcut?: string; active: boolean; children: React.ReactNode }) {
+function RailLink({ href, label, shortcut, active, badge, children }: { href: string; label: string; shortcut?: string; active: boolean; badge?: number; children: React.ReactNode }) {
   return (
-    <Tip label={label} shortcut={shortcut} side="right">
+    <Tip label={badge ? `${label} – ${badge} zu bearbeiten` : label} shortcut={shortcut} side="right">
       <Link
         href={href}
-        aria-label={label}
+        aria-label={badge ? `${label}, ${badge} zu bearbeiten` : label}
         aria-current={active ? "page" : undefined}
         className={cn(
           "relative flex size-9 items-center justify-center rounded-lg text-ink-3 transition-colors hover:bg-surface-2 hover:text-ink [&_svg]:size-[18px]",
@@ -40,21 +42,22 @@ function RailLink({ href, label, shortcut, active, children }: { href: string; l
         )}
       >
         {children}
+        {badge ? <span className="tnum absolute top-0.5 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-accent px-1 text-[9px] font-semibold text-accent-ink">{badge > 99 ? "99+" : badge}</span> : null}
       </Link>
     </Tip>
   );
 }
 
-function ShortcutHelp({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+function ShortcutHelp({ open, onOpenChange, mail }: { open: boolean; onOpenChange: (open: boolean) => void; mail: boolean }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent title="Tastaturkürzel" wide>
         <div className="grid gap-x-8 gap-y-5 sm:grid-cols-2">
-          {SHORTCUT_HELP.map((group) => (
+          {SHORTCUT_HELP.filter((group) => mail || !group.mail).map((group) => (
             <section key={group.group}>
               <h3 className="mb-1.5 font-semibold">{group.group}</h3>
               <ul className="space-y-1">
-                {group.items.map((item) => (
+                {group.items.filter((item) => mail || !item.mail).map((item) => (
                   <li key={item.label} className="flex items-center justify-between gap-3">
                     <span className="text-ink-2">{item.label}</span>
                     <span className="flex shrink-0 items-center gap-1">
@@ -114,6 +117,10 @@ export function Shell({ user, children }: { user: SessionUser; children: React.R
   const lastListUrl = ready ? storedListUrl : "/tickets";
   const meta = useMeta();
   const isAdmin = (meta.data?.me.role ?? user.role) === "ADMIN";
+  // E-Mail-Eingang: nur für Benutzer, die dort etwas zu tun haben (Zuordnen bzw. eigene fehlgeschlagene Sendungen).
+  const mailStatus = useMailStatus();
+  const mailVisible = showMailInbox(mailStatus.data);
+  const mailAttention = mailAttentionCount(mailStatus.data);
 
   const activeNumber = /^\/tickets\/(\d+)/.exec(pathname)?.[1];
   const activeTabIndex = tabs.findIndex((t) => String(t.number) === activeNumber);
@@ -141,6 +148,7 @@ export function Shell({ user, children }: { user: SessionUser; children: React.R
     "/": () => setPaletteOpen(true),
     n: () => router.push("/tickets/new"),
     "g t": () => router.push(lastListUrl),
+    "g e": () => mailVisible && router.push("/mail"),
     "g k": () => router.push("/customers"),
     "g z": () => router.push("/time"),
     "?": () => setHelpOpen(true),
@@ -169,8 +177,8 @@ export function Shell({ user, children }: { user: SessionUser; children: React.R
           <BrandMark size={22} />
         </Link>
         <div className="flex flex-col gap-1">
-          {NAV.map((item) => (
-            <RailLink key={item.href} href={item.href === "/tickets" ? lastListUrl : item.href} label={item.label} shortcut={item.shortcut} active={pathname.startsWith(item.href)}>
+          {NAV.filter((item) => item.href !== "/mail" || mailVisible).map((item) => (
+            <RailLink key={item.href} href={item.href === "/tickets" ? lastListUrl : item.href} label={item.label} shortcut={item.shortcut} active={pathname.startsWith(item.href)} badge={item.href === "/mail" ? mailAttention : undefined}>
               <item.icon />
             </RailLink>
           ))}
@@ -271,8 +279,8 @@ export function Shell({ user, children }: { user: SessionUser; children: React.R
         </main>
       </div>
 
-      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} isAdmin={isAdmin} />
-      <ShortcutHelp open={helpOpen} onOpenChange={setHelpOpen} />
+      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} isAdmin={isAdmin} showMail={mailVisible} />
+      <ShortcutHelp open={helpOpen} onOpenChange={setHelpOpen} mail={mailVisible} />
     </div>
   );
 }
