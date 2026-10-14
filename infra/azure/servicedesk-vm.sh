@@ -15,6 +15,7 @@
 #   infra/azure/servicedesk-vm.sh backups         Vorhandene Sicherungen auflisten
 #   infra/azure/servicedesk-vm.sh restore [zeit]  Sicherung zurückspielen (ohne Angabe: die jüngste)
 #   infra/azure/servicedesk-vm.sh run '<befehl>'  Befehl als root auf dem Host ausführen (Wartung ohne SSH)
+#   infra/azure/servicedesk-vm.sh github-setup    Automatisches Ausrollen aus GitHub einrichten (einmalig)
 #   infra/azure/servicedesk-vm.sh destroy         Alles wieder entfernen
 #
 # Einstellungen: Umgebungsvariablen SD_… oder dauerhaft in infra/azure/settings.env – siehe docs/AZURE-VM.md.
@@ -730,6 +731,226 @@ cmd_run() {
   fi
 }
 
+# ───────────────────────────── Automatisch ausrollen aus GitHub ─────────────────────────────
+#
+# GitHub Actions (.github/workflows/deploy-azure.yml) führt bei jeder Änderung am Zweig „production“ dasselbe
+# „update“ aus wie ein Aufruf von Hand. Angemeldet wird über OpenID Connect: Die App-Registrierung für das
+# Ausrollen hat weder Kennwort noch Schlüssel, Entra ID stellt ihr Token nur für Läufe aus genau diesem
+# Repository und Zweig aus. Ihre Rolle gilt nur für die Ressourcengruppe und erlaubt nur, was „update“ braucht.
+
+# Rechte der Rolle – genau die Aufrufe von cmd_update: Gruppe, Maschine und öffentliche Adresse lesen, eine
+# angehaltene Maschine starten, die Installation über „Run Command“ starten und den Schlüssel des
+# Speicherkontos lesen (Hochladen der Anwendung in den Container „deploy“). Nicht enthalten: Ressourcen
+# anlegen, ändern oder löschen, Netzregeln, Rollen und Berechtigungen.
+DEPLOY_ROLE_ACTIONS=(
+  Microsoft.Resources/subscriptions/resourceGroups/read
+  Microsoft.Compute/virtualMachines/read
+  Microsoft.Compute/virtualMachines/instanceView/read
+  Microsoft.Compute/virtualMachines/start/action
+  Microsoft.Compute/virtualMachines/runCommand/action
+  Microsoft.Network/publicIPAddresses/read
+  Microsoft.Storage/storageAccounts/read
+  Microsoft.Storage/storageAccounts/listKeys/action
+)
+GITHUB_OIDC_ISSUER="https://token.actions.githubusercontent.com"
+GITHUB_CREDENTIAL_NAME="github-actions"
+
+# Repository (inhaber/name) und Zweig, aus denen ausgerollt wird.
+resolve_github_target() {
+  GITHUB_REPO="${SD_GITHUB_REPO:-}"
+  if [[ -z "$GITHUB_REPO" ]]; then
+    local url
+    url="$(git -C "$REPO_ROOT" remote get-url origin 2>/dev/null || true)"
+    if [[ "$url" =~ github\.com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$ ]]; then
+      GITHUB_REPO="${BASH_REMATCH[1]%.git}"
+    fi
+  fi
+  [[ -n "$GITHUB_REPO" ]] || die "Das GitHub-Repository ist unbekannt. Bitte SD_GITHUB_REPO=inhaber/name setzen (z. B. xperteer/servicedesk)."
+  [[ "$GITHUB_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "SD_GITHUB_REPO muss die Form inhaber/name haben (z. B. xperteer/servicedesk)."
+  GITHUB_BRANCH="${SD_GITHUB_BRANCH:-production}"
+  [[ "$GITHUB_BRANCH" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ && "$GITHUB_BRANCH" != *..* && "$GITHUB_BRANCH" != */ ]] ||
+    die "SD_GITHUB_BRANCH ist kein gültiger Name eines Zweigs."
+  DEPLOY_SCOPE="/subscriptions/${SUBSCRIPTION_ID}/resourceGroups/${RG}"
+  DEPLOY_APP_NAME="${SD_DEPLOY_APP_NAME:-${ENTRA_APP_NAME} - Ausrollen (GitHub)}"
+  [[ "$DEPLOY_APP_NAME" != *"'"* && "$DEPLOY_APP_NAME" != *'"'* ]] || die "SD_DEPLOY_APP_NAME darf keine Anführungszeichen enthalten."
+  # Rollennamen sind im ganzen Mandanten eindeutig – die Kennung unterscheidet Abonnements mit gleichnamiger Gruppe.
+  DEPLOY_ROLE_NAME="xperteer ServiceDesk - Ausrollen (${RG}, ${NAME_SUFFIX})"
+}
+
+# Eigene Rolle mit den Rechten aus DEPLOY_ROLE_ACTIONS, zuweisbar nur in der Ressourcengruppe. Bei jedem Lauf
+# werden die Rechte auf den Stand dieses Skripts gebracht.
+ensure_deploy_role() {
+  local file="$WORKDIR/rolle-ausrollen.json" actions="" action
+  for action in "${DEPLOY_ROLE_ACTIONS[@]}"; do
+    actions+="${actions:+, }\"$action\""
+  done
+  cat >"$file" <<JSON
+{
+  "Name": "$DEPLOY_ROLE_NAME",
+  "IsCustom": true,
+  "Description": "Neue Versionen des xperteer ServiceDesk auf den Host in $RG einspielen (GitHub Actions, infra/azure/servicedesk-vm.sh update). Ressourcen anlegen, ändern oder löschen ist damit nicht möglich.",
+  "Actions": [$actions],
+  "NotActions": [],
+  "DataActions": [],
+  "NotDataActions": [],
+  "AssignableScopes": ["$DEPLOY_SCOPE"]
+}
+JSON
+  DEPLOY_ROLE_ID="$(az role definition list --name "$DEPLOY_ROLE_NAME" --scope "$DEPLOY_SCOPE" --custom-role-only true --query "[0].name" -o tsv)" ||
+    die "Die Rollen des Abonnements konnten nicht gelesen werden."
+  [[ "$DEPLOY_ROLE_ID" != "None" && "$DEPLOY_ROLE_ID" != "null" ]] || DEPLOY_ROLE_ID=""
+  if [[ -n "$DEPLOY_ROLE_ID" ]]; then
+    info "Rolle „$DEPLOY_ROLE_NAME“ vorhanden – Rechte werden abgeglichen"
+    az role definition update --role-definition "@$file" -o none || die "Die Rechte der Rolle „$DEPLOY_ROLE_NAME“ konnten nicht abgeglichen werden."
+  else
+    info "Rolle „$DEPLOY_ROLE_NAME“ wird angelegt"
+    DEPLOY_ROLE_ID="$(az role definition create --role-definition "@$file" --query name -o tsv)" ||
+      die "Die Rolle konnte nicht angelegt werden. Dafür braucht das angemeldete Konto die Rolle „Besitzer“ oder „Benutzerzugriffsadministrator“ für das Abonnement oder die Ressourcengruppe $RG."
+  fi
+  [[ "$DEPLOY_ROLE_ID" =~ ^[0-9a-fA-F-]{36}$ ]] || die "Die Rolle lieferte keine gültige Kennung ($DEPLOY_ROLE_ID)."
+  # Vermerk für „destroy“: Die Rolle gehört zu dieser Gruppe und wird mit ihr entfernt.
+  az tag update --resource-id "$DEPLOY_SCOPE" --operation Merge --tags "${TAG_DEPLOY_ROLE}=${DEPLOY_ROLE_ID}" -o none
+  info "Rechte: ${DEPLOY_ROLE_ACTIONS[*]}"
+}
+
+# App-Registrierung ohne Kennwort und Schlüssel samt Unternehmensanwendung (Dienstprinzipal).
+ensure_deploy_app() {
+  DEPLOY_APP_ID="$(group_tag "$TAG_DEPLOY_APP")"
+  if [[ -n "$DEPLOY_APP_ID" ]] && ! exists az ad app show --id "$DEPLOY_APP_ID"; then
+    warn "Die vermerkte App-Registrierung $DEPLOY_APP_ID für das Ausrollen existiert nicht mehr – es wird eine neue angelegt."
+    DEPLOY_APP_ID=""
+  fi
+  if [[ -z "$DEPLOY_APP_ID" ]]; then
+    local same_name
+    same_name="$(az ad app list --filter "displayName eq '${DEPLOY_APP_NAME}'" --query "[].appId" -o tsv)" ||
+      die "Die App-Registrierungen des Mandanten konnten nicht gelesen werden."
+    [[ -z "$same_name" ]] || die "Im Mandanten gibt es bereits eine App-Registrierung „$DEPLOY_APP_NAME“ (${same_name//$'\n'/, }), die nicht zu dieser Bereitstellung gehört. Bitte SD_DEPLOY_APP_NAME anders wählen."
+    info "App-Registrierung „$DEPLOY_APP_NAME“ wird angelegt (ohne Kennwort und ohne Schlüssel)"
+    DEPLOY_APP_ID="$(az ad app create --display-name "$DEPLOY_APP_NAME" --sign-in-audience AzureADMyOrg --query appId -o tsv)" ||
+      die "Die App-Registrierung konnte nicht angelegt werden (fehlt das Recht, Anwendungen zu registrieren?)."
+    [[ -n "$DEPLOY_APP_ID" ]] || die "Die App-Registrierung lieferte keine Anwendungs-ID."
+    az tag update --resource-id "$DEPLOY_SCOPE" --operation Merge --tags "${TAG_DEPLOY_APP}=${DEPLOY_APP_ID}" -o none
+  else
+    info "App-Registrierung „$DEPLOY_APP_NAME“ vorhanden ($DEPLOY_APP_ID)"
+  fi
+  # Direkt nach dem Anlegen ist die Registrierung nicht sofort überall bekannt – daher mit Wiederholung.
+  if ! exists az ad sp show --id "$DEPLOY_APP_ID"; then
+    retry 6 "${SD_RETRY_INTERVAL:-10}" az ad sp create --id "$DEPLOY_APP_ID" -o none || die "Die Unternehmensanwendung zur App-Registrierung konnte nicht angelegt werden."
+    retry 6 "${SD_RETRY_INTERVAL:-10}" az ad sp show --id "$DEPLOY_APP_ID" -o none || die "Die neue Unternehmensanwendung ist in Entra ID noch nicht sichtbar. Bitte in einigen Minuten erneut starten."
+  fi
+  DEPLOY_SP_ID="$(az ad sp show --id "$DEPLOY_APP_ID" --query id -o tsv)" || die "Die Objekt-ID der Unternehmensanwendung konnte nicht gelesen werden."
+  [[ "$DEPLOY_SP_ID" =~ ^[0-9a-fA-F-]{36}$ ]] || die "Die Objekt-ID der Unternehmensanwendung ist ungültig ($DEPLOY_SP_ID)."
+}
+
+# Vertrauensstellung zu GitHub: Token nur für Läufe aus GITHUB_REPO auf GITHUB_BRANCH. Ein früher eingetragener
+# Zweig wird ersetzt, nicht ergänzt.
+ensure_deploy_credential() {
+  local subject="repo:${GITHUB_REPO}:ref:refs/heads/${GITHUB_BRANCH}" file="$WORKDIR/github-anmeldung.json" current
+  cat >"$file" <<JSON
+{
+  "name": "$GITHUB_CREDENTIAL_NAME",
+  "issuer": "$GITHUB_OIDC_ISSUER",
+  "subject": "$subject",
+  "description": "GitHub Actions: $GITHUB_REPO, Zweig $GITHUB_BRANCH (xperteer ServiceDesk, automatisch ausrollen)",
+  "audiences": ["api://AzureADTokenExchange"]
+}
+JSON
+  current="$(az ad app federated-credential list --id "$DEPLOY_APP_ID" --query "[?name=='${GITHUB_CREDENTIAL_NAME}'].subject | [0]" -o tsv)" ||
+    die "Die Anmeldeinformationen der App-Registrierung konnten nicht gelesen werden."
+  [[ "$current" != "None" && "$current" != "null" ]] || current=""
+  if [[ -z "$current" ]]; then
+    info "Anmeldung für GitHub Actions wird eingetragen: $subject"
+    retry 6 "${SD_RETRY_INTERVAL:-10}" az ad app federated-credential create --id "$DEPLOY_APP_ID" --parameters "@$file" -o none ||
+      die "Die Anmeldung für GitHub Actions konnte nicht eingetragen werden."
+  elif [[ "$current" != "$subject" ]]; then
+    info "Anmeldung für GitHub Actions wird umgestellt: $current → $subject"
+    az ad app federated-credential update --id "$DEPLOY_APP_ID" --federated-credential-id "$GITHUB_CREDENTIAL_NAME" --parameters "@$file" -o none ||
+      die "Die Anmeldung für GitHub Actions konnte nicht umgestellt werden."
+  else
+    info "Anmeldung für GitHub Actions vorhanden: $subject"
+  fi
+}
+
+ensure_deploy_assignment() {
+  local count
+  count="$(az role assignment list --scope "$DEPLOY_SCOPE" \
+    --query "[?principalId=='${DEPLOY_SP_ID}' && ends_with(roleDefinitionId, '/${DEPLOY_ROLE_ID}')] | length(@)" -o tsv)" ||
+    die "Die Rollenzuweisungen der Ressourcengruppe $RG konnten nicht gelesen werden."
+  if [[ "${count:-0}" != "0" ]]; then
+    info "Die Rolle ist der App-Registrierung für $RG zugewiesen"
+    return 0
+  fi
+  info "Rolle wird der App-Registrierung für $RG zugewiesen"
+  # Neue Rollen und Dienstprinzipale kennt Azure erst nach einigen Sekunden bis Minuten überall – daher mit Wiederholung.
+  retry 12 "${SD_RETRY_INTERVAL:-10}" az role assignment create --assignee-object-id "$DEPLOY_SP_ID" --assignee-principal-type ServicePrincipal \
+    --role "$DEPLOY_ROLE_ID" --scope "$DEPLOY_SCOPE" -o none || die "Die Rolle konnte der App-Registrierung nicht zugewiesen werden."
+}
+
+# Kennungen für den Ablauf in GitHub (keine Geheimnisse): mit der GitHub CLI, falls angemeldet, sonst als Anleitung.
+github_variables() {
+  step "Variablen im GitHub-Repository $GITHUB_REPO"
+  local -a pairs=("AZURE_CLIENT_ID=$DEPLOY_APP_ID" "AZURE_TENANT_ID=$TENANT_ID" "AZURE_SUBSCRIPTION_ID=$SUBSCRIPTION_ID"
+    "SD_RESOURCE_GROUP=$RG" "SD_PREFIX=$PREFIX")
+  [[ -z "${SD_APP_HOSTNAME:-}" ]] || pairs+=("SD_APP_HOSTNAME=$SD_APP_HOSTNAME")
+  local pair failed=0
+  if [[ "${SD_GITHUB_VARIABLES:-1}" == "1" ]] && command -v gh >/dev/null 2>&1 && gh auth status --hostname github.com >/dev/null 2>&1; then
+    for pair in "${pairs[@]}"; do
+      if gh variable set "${pair%%=*}" --repo "$GITHUB_REPO" --body "${pair#*=}" >/dev/null; then
+        info "${pair%%=*} = ${pair#*=}"
+      else
+        failed=1
+      fi
+    done
+    if [[ -z "${SD_APP_HOSTNAME:-}" ]]; then
+      gh variable delete SD_APP_HOSTNAME --repo "$GITHUB_REPO" >/dev/null 2>&1 || true
+    fi
+    [[ "$failed" == "1" ]] || return 0
+    warn "Nicht alle Variablen ließen sich mit der GitHub CLI setzen (fehlt das Recht, das Repository zu verwalten?)."
+  else
+    info "Die GitHub CLI ist hier nicht angemeldet."
+  fi
+  info "Bitte in GitHub anlegen: Repository $GITHUB_REPO → Settings → Secrets and variables → Actions → Variables:"
+  for pair in "${pairs[@]}"; do
+    info "  ${pair%%=*} = ${pair#*=}"
+  done
+}
+
+cmd_github_setup() {
+  load_context
+  require_vm
+  resolve_github_target
+  step "Automatisch ausrollen aus GitHub einrichten"
+  info "Repository:        $GITHUB_REPO, Zweig „$GITHUB_BRANCH“"
+  info "Abonnement:        $SUBSCRIPTION_NAME ($SUBSCRIPTION_ID)"
+  info "Ressourcengruppe:  $RG"
+  info ""
+  info "Angelegt bzw. abgeglichen werden:"
+  info "  • App-Registrierung „$DEPLOY_APP_NAME“ ohne Kennwort und ohne Schlüssel. Anmelden können"
+  info "    sich damit nur Läufe von GitHub Actions aus $GITHUB_REPO auf dem Zweig „$GITHUB_BRANCH“."
+  info "  • Rolle „$DEPLOY_ROLE_NAME“, gültig nur für $RG: Maschine starten, neue Version"
+  info "    einspielen (Run Command), Schlüssel des Speicherkontos lesen (zum Hochladen), Angaben lesen."
+  info "    Ressourcen anlegen, ändern oder löschen kann sie nicht."
+  info "  • Variablen mit diesen Kennungen im Repository (mit der GitHub CLI, sofern angemeldet)."
+  info ""
+  info "Wer auf den Zweig „$GITHUB_BRANCH“ schreiben darf, kann damit Programme auf dem Host ausführen."
+  confirm "Einrichten?" || die "Abgebrochen – es wurde nichts verändert."
+
+  step "Rolle für das Ausrollen"
+  ensure_deploy_role
+  step "App-Registrierung für das Ausrollen"
+  ensure_deploy_app
+  ensure_deploy_credential
+  ensure_deploy_assignment
+  github_variables
+
+  step "Fertig"
+  info "Jeder neue Stand des Zweigs „$GITHUB_BRANCH“ wird ab jetzt automatisch ausgerollt (.github/workflows/deploy-azure.yml)."
+  info "Ausrollen:  git push origin <commit>:$GITHUB_BRANCH"
+  info "Verlauf:    https://github.com/$GITHUB_REPO/actions"
+  info "Neue Rollen und Anmeldungen kennt Azure manchmal erst nach einigen Minuten – scheitert der erste Lauf an der"
+  info "Anmeldung, ihn in GitHub einfach erneut starten („Re-run jobs“)."
+}
+
 cmd_destroy() {
   load_context
   destroy_deployment "Host mit Datenbank und Anhängen sowie alle Sicherungen im Speicherkonto"
@@ -747,6 +968,7 @@ xperteer ServiceDesk – Bereitstellung in Azure auf einem kleinen Host (ohne Do
   servicedesk-vm.sh backups           Vorhandene Sicherungen auflisten
   servicedesk-vm.sh restore [zeit]    Sicherung zurückspielen (ohne Angabe: die jüngste)
   servicedesk-vm.sh run '<befehl>'    Befehl als root auf dem Host ausführen
+  servicedesk-vm.sh github-setup      Automatisches Ausrollen aus GitHub einrichten (Zweig „production“)
   servicedesk-vm.sh destroy           Alles wieder entfernen
 
 Einstellungen und Hintergründe: docs/AZURE-VM.md
@@ -761,12 +983,12 @@ main() {
       usage
       return 0
       ;;
-    deploy | update | status | logs | backup | backups | restore | run | destroy) ;;
+    deploy | update | status | logs | backup | backups | restore | run | github-setup | destroy) ;;
     *) die "Unbekannter Befehl „$command“. Hilfe: $0 --help" ;;
   esac
   init_settings
   trap on_exit EXIT
-  "cmd_${command}" "$@"
+  "cmd_${command//-/_}" "$@"
 }
 
 main "$@"

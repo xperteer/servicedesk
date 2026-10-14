@@ -147,10 +147,13 @@ init_common_settings() {
   ROTATE_SECRETS="${SD_ROTATE_SECRETS:-0}"
   ASSUME_YES="${SD_ASSUME_YES:-0}"
 
-  # Kennzeichnungen an der Ressourcengruppe: von diesem Skript angelegt, Variante, zugehörige App-Registrierung.
+  # Kennzeichnungen an der Ressourcengruppe: von diesem Skript angelegt, Variante, zugehörige App-Registrierung;
+  # dazu App-Registrierung und Rolle für das automatische Ausrollen aus GitHub (servicedesk-vm.sh github-setup).
   TAG_MANAGED="servicedeskManaged"
   TAG_VARIANT="servicedeskVariant"
   TAG_ENTRA_APP="servicedeskEntraAppId"
+  TAG_DEPLOY_APP="servicedeskDeployAppId"
+  TAG_DEPLOY_ROLE="servicedeskDeployRoleId"
 
   # Interne Zustände – bewusst hier belegt, damit gleichnamige Variablen aus der aufrufenden Shell
   # niemals übernommen werden.
@@ -442,15 +445,40 @@ destroy_deployment() {
     read -r -p "  Zum Bestätigen den Namen der Ressourcengruppe eingeben: " typed
     [[ "$typed" == "$RG" ]] || die "Abgebrochen – es wurde nichts gelöscht."
   fi
-  local entra_app
+  local entra_app deploy_app deploy_role app
   entra_app="$(group_tag "$TAG_ENTRA_APP")"
+  deploy_app="$(group_tag "$TAG_DEPLOY_APP")"
+  deploy_role="$(group_tag "$TAG_DEPLOY_ROLE")"
   [[ -z "$entra_app" ]] || info "Zugehörige App-Registrierung: $entra_app"
+  [[ -z "$deploy_app" ]] || info "App-Registrierung für das automatische Ausrollen: $deploy_app"
+  # Die Rolle für das Ausrollen ist nur in dieser Gruppe zuweisbar – nach dem Löschen der Gruppe ließe sie sich
+  # nicht mehr entfernen. Deshalb vorher.
+  [[ -z "$deploy_role" ]] || remove_deploy_role "$deploy_role" "$deploy_app"
   az group delete -n "$RG" --yes
   info "Ressourcengruppe gelöscht."
-  if [[ -n "$entra_app" && "${SD_KEEP_ENTRA_APP:-0}" != "1" ]]; then
-    if exists az ad app show --id "$entra_app"; then
-      az ad app delete --id "$entra_app"
-      info "App-Registrierung $entra_app gelöscht."
-    fi
+  if [[ "${SD_KEEP_ENTRA_APP:-0}" != "1" ]]; then
+    for app in "$entra_app" "$deploy_app"; do
+      [[ -n "$app" ]] || continue
+      if exists az ad app show --id "$app"; then
+        az ad app delete --id "$app"
+        info "App-Registrierung $app gelöscht."
+      fi
+    done
+  fi
+}
+
+# Zuweisung und Rolle für das automatische Ausrollen entfernen: remove_deploy_role <rollen-id> [<app-id>]
+remove_deploy_role() {
+  local scope="/subscriptions/${SUBSCRIPTION_ID}/resourceGroups/${RG}" sp_id=""
+  if [[ -n "${2:-}" ]]; then
+    sp_id="$(az ad sp show --id "$2" --query id -o tsv 2>/dev/null || true)"
+  fi
+  if [[ -n "$sp_id" ]]; then
+    az role assignment delete --assignee "$sp_id" --role "$1" --scope "$scope" -o none 2>/dev/null || true
+  fi
+  if az role definition delete --name "$1" --scope "$scope" -o none 2>/dev/null; then
+    info "Rolle für das automatische Ausrollen gelöscht."
+  else
+    warn "Die Rolle für das automatische Ausrollen ($1) konnte nicht gelöscht werden. Bitte im Portal entfernen: Abonnement → Zugriffssteuerung (IAM) → Rollen."
   fi
 }

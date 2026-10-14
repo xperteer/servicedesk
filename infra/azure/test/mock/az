@@ -97,6 +97,33 @@ def require(kind, name, label):
         fail(f"({label}NotFound) The resource '{name}' was not found.", 3)
 
 
+def sp_object_id(app_id):
+    """Objekt-ID der Unternehmensanwendung (in der Attrappe aus der Anwendungs-ID abgeleitet)."""
+    return "55555555-4444-3333-2222-" + app_id[-12:]
+
+
+def json_argument(value):
+    """Wie die Azure CLI: „@datei“ liest die Datei, sonst ist der Wert selbst JSON."""
+    if value.startswith("@"):
+        with open(value[1:], encoding="utf-8") as f:
+            return json.load(f)
+    return json.loads(value)
+
+
+def role_definitions():
+    folder = os.path.join(STATE, "rbac-def")
+    if not os.path.isdir(folder):
+        return []
+    return [json.loads(get("rbac-def", f)) for f in sorted(os.listdir(folder))]
+
+
+def role_assignments():
+    folder = os.path.join(STATE, "rbac-asg")
+    if not os.path.isdir(folder):
+        return []
+    return [json.loads(get("rbac-asg", f)) for f in sorted(os.listdir(folder))]
+
+
 def entra_apps():
     folder = os.path.join(STATE, "entra")
     if not os.path.isdir(folder):
@@ -166,7 +193,7 @@ elif cmd == "group delete":
     if "--yes" not in options and "-y" not in options:
         fail("group delete ohne --yes würde nachfragen")
     for entry in os.listdir(STATE):
-        if entry not in ("calls.log", "curl.log", "last.out", "entra", "provider"):
+        if entry not in ("calls.log", "curl.log", "gh.log", "last.out", "entra", "provider", "rbac-def", "gh-vars"):
             shutil.rmtree(os.path.join(STATE, entry), ignore_errors=True)
 
 # ───────────── Netz ─────────────
@@ -619,7 +646,13 @@ elif cmd in ("ad app create", "ad app update"):
     if os.environ.get("MOCK_AD_FORBIDDEN") == "1":
         fail("Insufficient privileges to complete the operation.")
     redirect = opt("--web-redirect-uris")
-    if not re.fullmatch(r"https://[a-z0-9.-]+/api/auth/callback", redirect or ""):
+    deploy_app = cmd.endswith("create") and "Ausrollen (GitHub)" in (opt("--display-name") or "")
+    if deploy_app:
+        if redirect is not None:
+            fail("Die App-Registrierung für das Ausrollen braucht keine Umleitungs-URI")
+        if query != "appId":
+            fail("ad app create: erwartet --query appId")
+    elif not re.fullmatch(r"https://[a-z0-9.-]+/api/auth/callback", redirect or ""):
         fail(f"Unerwartete Umleitungs-URI: {redirect}")
     if cmd.endswith("create"):
         if opt("--sign-in-audience") != "AzureADMyOrg":
@@ -647,6 +680,10 @@ elif cmd in ("ad app create", "ad app update"):
 elif cmd == "ad sp show":
     if not has("entra", "sp-" + opt("--id", default="")):
         fail(f"Resource '{opt('--id')}' does not exist or one of its queried reference-property objects are not present.", 3)
+    if query == "id":
+        out(sp_object_id(opt("--id")))
+    elif query:
+        fail(f"ad sp show: nicht nachgebildete Abfrage {query}")
 elif cmd == "ad sp create":
     # Direkt nach dem Anlegen ist die Registrierung nicht sofort überall bekannt.
     lag = int(os.environ.get("MOCK_GRAPH_LAG", "0"))
@@ -683,6 +720,115 @@ elif cmd == "ad app credential delete":
     put("entra", "app-" + app["appId"], app)
 elif cmd == "ad app delete":
     os.remove(path_of("entra", "app-" + opt("--id")))
+
+elif cmd == "ad app federated-credential list":
+    if not has("entra", "app-" + opt("--id", default="")):
+        fail("App-Registrierung nicht gefunden", 3)
+    app = json.loads(get("entra", "app-" + opt("--id")))
+    match = re.fullmatch(r"\[\?name=='([^']+)'\]\.subject \| \[0\]", query)
+    if not match:
+        fail("federated-credential list: nicht nachgebildete Abfrage " + query)
+    for credential in app.get("federated", []):
+        if credential["name"] == match.group(1):
+            out(credential["subject"])
+elif cmd in ("ad app federated-credential create", "ad app federated-credential update"):
+    if not has("entra", "app-" + opt("--id", default="")):
+        fail("App-Registrierung nicht gefunden", 3)
+    app = json.loads(get("entra", "app-" + opt("--id")))
+    params = json_argument(opt("--parameters", default=""))
+    if params.get("issuer") != "https://token.actions.githubusercontent.com" or params.get("audiences") != ["api://AzureADTokenExchange"]:
+        fail("Unerwarteter Aussteller oder unerwartete Zielgruppe der Anmeldung")
+    if not re.fullmatch(r"repo:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:ref:refs/heads/[A-Za-z0-9._/-]+", params.get("subject", "")):
+        fail("Unerwarteter Antragsteller (subject): " + params.get("subject", ""))
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,119}", params.get("name", "")):
+        fail("Ungültiger Name der Anmeldung")
+    credentials = app.setdefault("federated", [])
+    existing = [c for c in credentials if c["name"] == params["name"]]
+    if cmd.endswith("create"):
+        if existing:
+            fail("FederatedIdentityCredential with name " + params["name"] + " already exists.")
+        credentials.append(params)
+    else:
+        if opt("--federated-credential-id") != params["name"] or not existing:
+            fail("Anmeldung nicht gefunden", 3)
+        existing[0].update(params)
+    put("entra", "app-" + app["appId"], app)
+
+# ───────────── Rollen (Azure RBAC) ─────────────
+elif cmd == "role definition list":
+    if opt("--custom-role-only") != "true" or query != "[0].name" or not opt("--scope"):
+        fail("role definition list: erwartet --custom-role-only true, --scope und --query [0].name")
+    for role in role_definitions():
+        if opt("--name") in (role["name"], role["roleName"]) and opt("--scope") in role["assignableScopes"]:
+            out(role["name"])
+            break
+elif cmd in ("role definition create", "role definition update"):
+    definition = json_argument(opt("--role-definition", default=""))
+    for key in ("Name", "Description", "Actions", "AssignableScopes"):
+        if key not in definition:
+            fail(f"Rollendefinition ohne {key}")
+    scopes = definition["AssignableScopes"]
+    if len(scopes) != 1 or not re.fullmatch(r"/subscriptions/[^/]+/resourceGroups/[^/]+", scopes[0]):
+        fail("Die Rolle muss auf genau eine Ressourcengruppe beschränkt sein")
+    for action in definition["Actions"] + definition.get("DataActions", []):
+        if "*" in action or re.search(r"/(write|delete)$", action, re.I) or action.lower().startswith("microsoft.authorization/"):
+            fail("Recht zu weit gefasst: " + action)
+    same = [r for r in role_definitions() if r["roleName"] == definition["Name"]]
+    if cmd.endswith("create"):
+        if same:
+            fail("A custom role with the same name already exists in this directory.")
+        count = int(get("rbac", "count")) + 1 if has("rbac", "count") else 1
+        put("rbac", "count", str(count))
+        role = {"name": f"0f0f0f0f-0000-4000-8000-{count:012d}", "roleName": definition["Name"]}
+    else:
+        if len(same) != 1:
+            fail("No role definition was found with name: " + definition["Name"])
+        role = same[0]
+    role.update({"assignableScopes": scopes, "actions": definition["Actions"], "description": definition["Description"]})
+    put("rbac-def", role["name"], role)
+    if query == "name":
+        out(role["name"])
+    elif query:
+        fail("role definition create: nicht nachgebildete Abfrage " + query)
+elif cmd == "role definition delete":
+    roles = [r for r in role_definitions() if opt("--name") in (r["name"], r["roleName"]) and opt("--scope") in r["assignableScopes"]]
+    if not roles:
+        fail("Role definition not found", 3)
+    if any(a["roleDefinitionId"].endswith("/" + roles[0]["name"]) for a in role_assignments()):
+        fail("(RoleDefinitionHasAssignments) There are existing role assignments referencing role.")
+    os.remove(path_of("rbac-def", roles[0]["name"]))
+elif cmd == "role assignment list":
+    match = re.fullmatch(r"\[\?principalId=='([^']+)' && ends_with\(roleDefinitionId, '/([^']+)'\)\] \| length\(@\)", query)
+    if not match or not opt("--scope"):
+        fail("role assignment list: nicht nachgebildete Abfrage " + query)
+    out(str(sum(1 for a in role_assignments() if a["scope"] == opt("--scope") and a["principalId"] == match.group(1)
+                and a["roleDefinitionId"].endswith("/" + match.group(2)))))
+elif cmd == "role assignment create":
+    if opt("--assignee-principal-type") != "ServicePrincipal" or not opt("--assignee-object-id"):
+        fail("role assignment create: erwartet --assignee-object-id und --assignee-principal-type ServicePrincipal")
+    # Neue Rollen kennt Azure nicht sofort überall.
+    lag = int(os.environ.get("MOCK_RBAC_LAG", "0"))
+    seen = int(get("rbac", "lag")) if has("rbac", "lag") else 0
+    if seen < lag:
+        put("rbac", "lag", str(seen + 1))
+        fail("(RoleDefinitionDoesNotExist) The specified role definition does not exist.")
+    roles = [r for r in role_definitions() if r["name"] == opt("--role")]
+    if not roles or opt("--scope") not in roles[0]["assignableScopes"]:
+        fail("(RoleDefinitionDoesNotExist) The specified role definition does not exist.")
+    principals = [sp_object_id(f[3:]) for f in os.listdir(os.path.join(STATE, "entra")) if f.startswith("sp-")]
+    if opt("--assignee-object-id") not in principals:
+        fail("(PrincipalNotFound) Principal does not exist in the directory.")
+    if has("group", opt("--scope").rsplit("/", 1)[-1]) is False:
+        fail("Ressourcengruppe nicht gefunden", 3)
+    count = int(get("rbac", "assignments")) + 1 if has("rbac", "assignments") else 1
+    put("rbac", "assignments", str(count))
+    put("rbac-asg", f"a{count}", {"scope": opt("--scope"), "principalId": opt("--assignee-object-id"),
+                                   "roleDefinitionId": f"/subscriptions/{SUBSCRIPTION}/providers/Microsoft.Authorization/roleDefinitions/{opt('--role')}"})
+elif cmd == "role assignment delete":
+    for entry in sorted(os.listdir(os.path.join(STATE, "rbac-asg"))) if os.path.isdir(os.path.join(STATE, "rbac-asg")) else []:
+        a = json.loads(get("rbac-asg", entry))
+        if a["scope"] == opt("--scope") and a["principalId"] == opt("--assignee") and a["roleDefinitionId"].endswith("/" + opt("--role")):
+            os.remove(path_of("rbac-asg", entry))
 
 # ───────────── Container Apps ─────────────
 elif cmd == "containerapp env show":

@@ -459,15 +459,82 @@ run destroy && fail "die Bereitstellung der anderen Variante darf nicht entfernt
 [[ "$(calls '"group", "delete"')" == "0" && "$(calls '"vm", "create"')" == "0" ]] || fail "fremde Gruppe wurde verändert"
 ok "eine ältere Container-Apps-Bereitstellung ohne Variantenvermerk wird erkannt und nicht übernommen"
 
-echo "Entfernen"
+echo "Automatisch ausrollen aus GitHub"
 fresh
+SD_GITHUB_REPO=xperteer/servicedesk run github-setup && fail "github-setup ohne Host muss abbrechen"
+said "deploy" || fail "Hinweis auf fehlenden Host fehlt"
 run deploy || fail "deploy schlägt fehl"
 reset_log
+: >"$MOCK_AZ_STATE/gh.log"
+gh_var() { cat "$MOCK_AZ_STATE/gh-vars/$1" 2>/dev/null || true; }
+rbac() { python3 -c 'import json,os,sys; d=sys.argv[1]; items=[json.load(open(os.path.join(d,f))) for f in sorted(os.listdir(d))] if os.path.isdir(d) else []; print(eval(sys.argv[2], {"items": items}))' "$MOCK_AZ_STATE/$1" "$2"; }
+group_tag_value() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["tags"].get(sys.argv[2], ""))' "$MOCK_AZ_STATE/group/rg-servicedesk" "$1"; }
+RG_SCOPE="/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-servicedesk"
+run github-setup && fail "ohne erkennbares Repository muss github-setup abbrechen"
+said "SD_GITHUB_REPO=inhaber/name" || fail "Hinweis auf SD_GITHUB_REPO fehlt"
+SD_GITHUB_REPO='xperteer/servicedesk;rm -rf' run github-setup && fail "ungültiges Repository muss abgelehnt werden"
+SD_GITHUB_REPO=xperteer/servicedesk SD_GITHUB_BRANCH='../main' run github-setup && fail "ungültiger Zweig muss abgelehnt werden"
+SD_ASSUME_YES=0 SD_GITHUB_REPO=xperteer/servicedesk run github-setup </dev/null && fail "github-setup ohne Bestätigung darf nichts anlegen"
+said "Ressourcen anlegen, ändern oder löschen kann sie nicht" || fail "github-setup erklärt vor der Rückfrage nicht, was angelegt wird"
+[[ "$(calls '"role"')" == "0" && "$(calls '"ad", "app", "create"')" == "0" && "$(calls '"tag", "update"')" == "0" && ! -s "$MOCK_AZ_STATE/gh.log" ]] ||
+  fail "github-setup hat ohne Repository, mit ungültigen Angaben oder ohne Bestätigung etwas angelegt"
+ok "github-setup: nur mit Host, gültigem Repository und Zweig sowie nach Bestätigung"
+
+MOCK_GRAPH_LAG=2 MOCK_RBAC_LAG=3 SD_GITHUB_REPO=xperteer/servicedesk run github-setup || fail "github-setup schlägt fehl"
+DEPLOY_APP="$(group_tag_value servicedeskDeployAppId)"
+DEPLOY_ROLE="$(group_tag_value servicedeskDeployRoleId)"
+[[ -n "$DEPLOY_APP" && "$DEPLOY_APP" != "$APP_1" && -n "$DEPLOY_ROLE" ]] || fail "App-Registrierung und Rolle für das Ausrollen sind nicht an der Gruppe vermerkt"
+[[ "$(entra "$DEPLOY_APP" 'd["displayName"]')" == "xperteer ServiceDesk - Ausrollen (GitHub)" && "$(entra "$DEPLOY_APP" 'len(d["secrets"])')" == "0" && "$(entra "$DEPLOY_APP" 'd["redirect"]')" == "None" ]] ||
+  fail "die App-Registrierung für das Ausrollen hat einen Schlüssel, eine Umleitungs-URI oder den falschen Namen"
+[[ "$(entra "$DEPLOY_APP" '[(c["name"], c["subject"]) for c in d["federated"]]')" == "[('github-actions', 'repo:xperteer/servicedesk:ref:refs/heads/production')]" ]] ||
+  fail "die Anmeldung für GitHub Actions ist nicht auf Repository und Zweig beschränkt"
+[[ "$(rbac rbac-def '[(r["assignableScopes"], sorted(r["actions"])) for r in items]')" == "[(['$RG_SCOPE'], ['Microsoft.Compute/virtualMachines/instanceView/read', 'Microsoft.Compute/virtualMachines/read', 'Microsoft.Compute/virtualMachines/runCommand/action', 'Microsoft.Compute/virtualMachines/start/action', 'Microsoft.Network/publicIPAddresses/read', 'Microsoft.Resources/subscriptions/resourceGroups/read', 'Microsoft.Storage/storageAccounts/listKeys/action', 'Microsoft.Storage/storageAccounts/read'])]" ]] ||
+  fail "die Rolle hat andere Rechte als die, die update braucht, oder gilt nicht nur für die Ressourcengruppe"
+[[ "$(rbac rbac-asg '[(a["scope"], a["principalId"][-12:], a["roleDefinitionId"].rsplit("/", 1)[1]) for a in items]')" == "[('$RG_SCOPE', '${DEPLOY_APP: -12}', '$DEPLOY_ROLE')]" ]] ||
+  fail "die Rolle ist nicht genau der App-Registrierung für das Ausrollen und nur für die Ressourcengruppe zugewiesen"
+[[ "$(calls '"role", "assignment", "create"')" == "4" && "$(calls '"ad", "sp", "create"')" == "3" ]] || fail "Verzögerungen in Entra ID und Azure werden nicht abgewartet"
+[[ "$(gh_var AZURE_CLIENT_ID)" == "$DEPLOY_APP" && "$(gh_var AZURE_TENANT_ID)" == "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" && "$(gh_var AZURE_SUBSCRIPTION_ID)" == "11111111-2222-3333-4444-555555555555" ]] ||
+  fail "die Kennungen stehen nicht in den Variablen des Repositorys"
+[[ "$(gh_var SD_RESOURCE_GROUP)" == "rg-servicedesk" && "$(gh_var SD_PREFIX)" == "sd" && "$(cat "$MOCK_AZ_STATE/gh-vars/.repo")" == "xperteer/servicedesk" ]] || fail "Ressourcengruppe oder Präfix fehlen in den Variablen"
+[[ "$(calls '"credential", "reset"')" == "0" && "$(calls '"ad", "app", "update"')" == "0" && "$(calls '"run-command"')" == "0" ]] ||
+  fail "github-setup erzeugt Schlüssel, ändert die App-Registrierung der Anmeldung oder fasst den Host an"
+ok "github-setup: App-Registrierung ohne Schlüssel, Anmeldung nur für Repository und Zweig, Rolle nur mit den Rechten von update und nur für die Gruppe"
+ok "github-setup wartet Verzögerungen in Entra ID und Azure ab und trägt die Kennungen als Variablen im Repository ein"
+
+reset_log
+SD_GITHUB_REPO=xperteer/servicedesk run github-setup || fail "wiederholtes github-setup schlägt fehl"
+[[ "$(calls '"create"')" == "0" && "$(calls '"role", "definition", "update"')" == "1" && "$(group_tag_value servicedeskDeployAppId)" == "$DEPLOY_APP" ]] ||
+  fail "wiederholtes github-setup legt etwas doppelt an oder gleicht die Rechte der Rolle nicht ab"
+SD_GITHUB_REPO=xperteer/servicedesk SD_GITHUB_BRANCH=release run github-setup || fail "github-setup mit anderem Zweig schlägt fehl"
+[[ "$(entra "$DEPLOY_APP" '[c["subject"] for c in d["federated"]]')" == "['repo:xperteer/servicedesk:ref:refs/heads/release']" ]] || fail "ein anderer Zweig ersetzt die bisherige Anmeldung nicht"
+git -C "$COPY" remote add origin https://github.com/xperteer/servicedesk.git
+run github-setup || fail "github-setup mit Repository aus der Adresse von origin schlägt fehl"
+git -C "$COPY" remote remove origin
+[[ "$(entra "$DEPLOY_APP" '[c["subject"] for c in d["federated"]]')" == "['repo:xperteer/servicedesk:ref:refs/heads/production']" ]] || fail "Repository aus origin oder Standardzweig production nicht erkannt"
+ok "wiederholbar: nichts doppelt, Rechte abgeglichen; ein anderer Zweig ersetzt den bisherigen; Repository aus origin"
+
+rm -rf "$MOCK_AZ_STATE/gh-vars"
+MOCK_GH_LOGGED_OUT=1 SD_GITHUB_REPO=xperteer/servicedesk run github-setup || fail "github-setup ohne angemeldete GitHub CLI schlägt fehl"
+{ said "Settings → Secrets and variables → Actions → Variables" && said "AZURE_CLIENT_ID = $DEPLOY_APP" && [[ ! -e "$MOCK_AZ_STATE/gh-vars/AZURE_CLIENT_ID" ]]; } ||
+  fail "ohne angemeldete GitHub CLI fehlt die Anleitung mit den Werten"
+MOCK_GH_FORBIDDEN=1 SD_GITHUB_REPO=xperteer/servicedesk run github-setup || fail "github-setup ohne Recht am Repository schlägt fehl"
+{ said "Nicht alle Variablen" && said "AZURE_SUBSCRIPTION_ID = 11111111-2222-3333-4444-555555555555"; } || fail "fehlendes Recht am Repository wird nicht erklärt"
+ok "ohne angemeldete GitHub CLI oder ohne Recht am Repository: Anleitung mit den Werten statt Abbruch"
+
+reset_log
+run update || fail "update nach github-setup schlägt fehl"
+[[ "$(calls '"role"')" == "0" && "$(calls '"ad", ')" == "0" ]] || fail "update fasst Rollen oder Entra ID an"
+ok "update braucht weder Entra ID noch Rollen – nur die Rechte der Rolle für das Ausrollen"
+
+echo "Entfernen"
+reset_log
 SD_ASSUME_YES=0 run destroy </dev/null && fail "destroy ohne Bestätigung darf nichts löschen"
-[[ "$(calls '"group", "delete"')" == "0" ]] || fail "destroy hat ohne Bestätigung gelöscht"
+[[ "$(calls '"group", "delete"')" == "0" && "$(calls '"role"')" == "0" ]] || fail "destroy hat ohne Bestätigung gelöscht"
 run destroy || fail "destroy schlägt fehl"
 [[ "$(calls '"group", "delete"')" == "1" && "$(calls "\"ad\", \"app\", \"delete\", \"--id\", \"$APP_1\"")" == "1" && ! -e "$MOCK_AZ_STATE/vm" ]] || fail "destroy entfernt nicht alles"
-ok "destroy: nur mit Bestätigung; entfernt Ressourcengruppe und App-Registrierung"
+[[ "$(calls "\"ad\", \"app\", \"delete\", \"--id\", \"$DEPLOY_APP\"")" == "1" && "$(rbac rbac-def 'len(items)')" == "0" ]] || fail "destroy lässt Rolle oder App-Registrierung für das Ausrollen zurück"
+[[ "$(line_of '"role", "definition", "delete"')" -lt "$(line_of '"group", "delete"')" ]] || fail "die Rolle muss vor der Ressourcengruppe entfernt werden"
+ok "destroy: nur mit Bestätigung; entfernt Ressourcengruppe und App-Registrierungen, die Rolle für das Ausrollen vorher"
 SD_ROLLOUT_ATTEMPTS=3 SD_ROLLOUT_INTERVAL=0 "$OTHER" deploy >"$MOCK_AZ_STATE/last.out" 2>&1 || fail "Container-Apps-Variante schlägt in einer frischen Gruppe fehl"
 run deploy && fail "Host-Variante darf nicht in die Gruppe der Container-Apps-Variante ausrollen"
 said "Variante „container-apps“" || fail "Hinweis auf die vorhandene Variante fehlt"

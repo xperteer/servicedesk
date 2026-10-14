@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+#
+# Attrappe der GitHub CLI für den Trockenlauf (nur „auth status“, „variable set“ und „variable delete“).
+# Merkt sich gesetzte Variablen in $MOCK_AZ_STATE/gh-vars und protokolliert jeden Aufruf in gh.log.
+#   MOCK_GH_LOGGED_OUT=1   nicht angemeldet
+#   MOCK_GH_FORBIDDEN=1    angemeldet, aber ohne Recht, Variablen zu setzen
+set -euo pipefail
+
+printf '%q ' "$@" >>"$MOCK_AZ_STATE/gh.log"
+printf '\n' >>"$MOCK_AZ_STATE/gh.log"
+
+case "${1:-} ${2:-}" in
+  "auth status")
+    if [[ "${MOCK_GH_LOGGED_OUT:-0}" == "1" ]]; then
+      echo "You are not logged into any GitHub hosts. To log in, run: gh auth login" >&2
+      exit 1
+    fi
+    ;;
+  "variable set" | "variable delete")
+    action="$2" name="${3:-}" repo="" body="" has_body=0
+    shift 3 || true
+    while (($#)); do
+      case "$1" in
+        --repo | -R) repo="$2"; shift 2 ;;
+        --body | -b) body="$2"; has_body=1; shift 2 ;;
+        *) echo "unknown flag: $1" >&2; exit 2 ;;
+      esac
+    done
+    [[ "$name" =~ ^[A-Z_][A-Z0-9_]*$ && -n "$repo" ]] || { echo "Attrappe: Name oder --repo fehlt" >&2; exit 2; }
+    if [[ "${MOCK_GH_FORBIDDEN:-0}" == "1" ]]; then
+      echo "failed to set variable \"$name\": HTTP 403: Resource not accessible by integration" >&2
+      exit 1
+    fi
+    mkdir -p "$MOCK_AZ_STATE/gh-vars"
+    if [[ "$action" == "set" ]]; then
+      [[ "$has_body" == "1" ]] || { echo "Attrappe: --body fehlt (sonst liest gh von der Standardeingabe)" >&2; exit 2; }
+      printf '%s' "$body" >"$MOCK_AZ_STATE/gh-vars/$name"
+      printf '%s' "$repo" >"$MOCK_AZ_STATE/gh-vars/.repo"
+    else
+      [[ -e "$MOCK_AZ_STATE/gh-vars/$name" ]] || { echo "HTTP 404: Not Found" >&2; exit 1; }
+      rm -f "$MOCK_AZ_STATE/gh-vars/$name"
+    fi
+    ;;
+  *)
+    echo "Attrappe: nicht nachgebildet: gh $*" >&2
+    exit 2
+    ;;
+esac

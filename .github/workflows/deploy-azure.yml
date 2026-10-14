@@ -1,0 +1,78 @@
+# Automatisch ausrollen: Jeder neue Stand des Zweigs „production“ wird auf den Azure-Host eingespielt –
+# mit demselben Befehl wie von Hand (infra/azure/servicedesk-vm.sh update). Scheitert etwas, läuft die
+# bisherige Version weiter.
+#
+# Anmeldung bei Azure ohne gespeichertes Geheimnis (OpenID Connect): Entra ID stellt das Token nur für Läufe
+# aus diesem Repository auf dem Zweig „production“ aus. Die Rolle gilt nur für die Ressourcengruppe des
+# ServiceDesk und erlaubt nur, was ein Update braucht. Einmalige Einrichtung (z. B. in der Azure Cloud Shell):
+#
+#   infra/azure/servicedesk-vm.sh github-setup
+#
+# Hintergründe: docs/AZURE-VM.md, Abschnitt „Automatisch ausrollen aus GitHub“.
+name: Ausrollen auf Azure
+
+on:
+  push:
+    branches: [production]
+  workflow_dispatch:
+
+# Immer nur ein Ausrollen; ein laufendes wird nie abgebrochen (der Host wäre mitten in der Installation).
+# Kommen mehrere Stände kurz nacheinander, wird von den wartenden nur der jüngste ausgerollt.
+concurrency:
+  group: ausrollen-production
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  ausrollen:
+    name: Neue Version einspielen
+    # Für andere Zweige stellt Entra ID ohnehin kein Token aus.
+    if: github.ref == 'refs/heads/production'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Einrichtung prüfen
+        env:
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+        run: |
+          missing=()
+          for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID; do
+            [[ -n "${!name}" ]] || missing+=("$name")
+          done
+          if ((${#missing[@]})); then
+            echo "::error title=Ausrollen nicht eingerichtet::Es fehlen die Variablen ${missing[*]} des Repositorys. Einrichtung: infra/azure/servicedesk-vm.sh github-setup (docs/AZURE-VM.md)."
+            exit 1
+          fi
+
+      - name: Stand holen
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Bei Azure anmelden
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Neue Version auf dem Host einspielen
+        env:
+          SD_RESOURCE_GROUP: ${{ vars.SD_RESOURCE_GROUP }}
+          SD_PREFIX: ${{ vars.SD_PREFIX }}
+          SD_APP_HOSTNAME: ${{ vars.SD_APP_HOSTNAME }}
+        run: infra/azure/servicedesk-vm.sh update
+
+      - name: Zusammenfassung
+        run: |
+          {
+            echo "### Ausgerollt: Stand ${GITHUB_SHA::7}"
+            echo
+            echo "$(git log -1 --format='%s' HEAD)"
+          } >>"$GITHUB_STEP_SUMMARY"

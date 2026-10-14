@@ -2,13 +2,13 @@
 
 Das Skript `infra/azure/servicedesk-vm.sh` legt mit der Azure CLI eine virtuelle Maschine an und richtet darauf den ServiceDesk vollständig ein: Anwendung, Datenbank, TLS-Zertifikat, nächtliche Sicherung in ein Speicherkonto und die App-Registrierung für die Anmeldung über Microsoft Entra ID. Für zwei Mitarbeiter ist das die einfachste und günstigste Variante; die Alternative mit Container Apps und verwalteter Datenbank beschreibt [AZURE.md](AZURE.md).
 
-> **Stand der Prüfung:** Das Skript wurde noch nicht gegen ein echtes Azure-Abonnement ausgeführt – in der Umgebung, in der es entstand, war Azure nicht erreichbar. Geprüft sind:
+> **Stand der Prüfung:** Seit Oktober 2026 betreibt das Skript die Produktivumgebung: `deploy` hat sie angelegt (Region Frankfurt, ARM-Größe `Standard_D2pls_v6`), `update` und `status` laufen seitdem regelmäßig. Zusätzlich geprüft sind:
 >
 > - **Alles, was auf dem Host geschieht**, auf einem echten Ubuntu 24.04 (siehe [HOST.md](HOST.md)) – auch im Zusammenspiel mit diesem Skript: Packen, Hochladen, Laden auf dem Host über eine Zugriffssignatur, Installation, `update`, `status`, `logs`, `run`, `backup`, `backups` und `restore` liefen gegen einen Test-Host und ein nachgebildetes Blob-Ziel, einschließlich der Wiederherstellung auf einem zweiten Host. Ebenso die Einstellungen der E-Mail-Anbindung: `deploy` mit Postfach und eigener App-Registrierung, `status`, `update` und ein weiterer `deploy` ohne erneute Angabe des Clientschlüssels.
-> - **Der Ablauf in Azure** in einem Trockenlauf mit nachgebildeter Azure CLI (`npm run test:infra`, 62 Prüfungen für diese Variante).
+> - **Der Ablauf in Azure** in einem Trockenlauf mit nachgebildeter Azure CLI (`npm run test:infra`, 68 Prüfungen für diese Variante) – auch das Einrichten des automatischen Ausrollens aus GitHub (Abschnitt 4).
 > - **Die Befehle der Azure CLI** in einem unabhängigen Prüflauf gegen die Dokumentation, den Quelltext der CLI und – für das Speicherkonto – gegen einen Emulator. Dabei fiel ein Befehl auf, der sich anders verhält als angenommen und den ersten Lauf gestoppt hätte; er ist korrigiert.
 >
-> Ungeprüft bleibt die Grenze zu Azure selbst – Abschnitt 10 nennt, worauf beim ersten echten Lauf zu achten ist. Schlägt ein Schritt fehl, lässt sich das Skript nach der Korrektur einfach erneut starten.
+> Abschnitt 10 nennt, worauf beim ersten Lauf in einem anderen Abonnement zu achten ist. Schlägt ein Schritt fehl, lässt sich das Skript nach der Korrektur einfach erneut starten.
 
 ## 1. Was angelegt wird
 
@@ -72,6 +72,7 @@ infra/azure/servicedesk-vm.sh backup               # Sicherung jetzt ausführen
 infra/azure/servicedesk-vm.sh backups              # vorhandene Sicherungen
 infra/azure/servicedesk-vm.sh restore [zeit]       # Sicherung zurückspielen (mit Rückfrage)
 infra/azure/servicedesk-vm.sh run '<befehl>'       # Wartungsbefehl als root auf dem Host
+infra/azure/servicedesk-vm.sh github-setup         # automatisches Ausrollen aus GitHub einrichten (einmalig)
 infra/azure/servicedesk-vm.sh destroy              # alles entfernen (mit Rückfrage)
 ```
 
@@ -79,9 +80,37 @@ infra/azure/servicedesk-vm.sh destroy              # alles entfernen (mit Rückf
 - `deploy` lässt sich jederzeit wiederholen: Vorhandenes wird erkannt, nichts doppelt angelegt. Es wendet die Einstellungen aus Abschnitt 5 an und spielt dabei ebenfalls die aktuelle Version ein. Eine angehaltene Maschine starten `deploy` und `update` von selbst.
 - `SD_ROTATE_SECRETS=1 infra/azure/servicedesk-vm.sh deploy` erneuert das Datenbankkennwort und den geheimen Clientschlüssel. Die bisherigen Clientschlüssel der eigenen App-Registrierung werden erst nach erfolgreicher Installation entfernt. **Der Clientschlüssel läuft nach einem Jahr ab** – vorher einmal auf diese Weise erneuern, sonst schlägt die Anmeldung fehl; mit ihr fallen auch Abruf und Versand von E-Mails aus, solange die E-Mail-Anbindung dieselbe App-Registrierung verwendet. Den Clientschlüssel einer eigenen App-Registrierung für das Postfach (`SD_MAIL_GRAPH_CLIENT_ID`) erneuert das Skript nicht.
 - `logs` und `run` zeigen höchstens die letzten 4096 Zeichen der Ausgabe – mehr liefert Azure über diesen Weg nicht. Ein Aufruf dauert etwa eine halbe Minute. `run` gibt den Status des Befehls weiter. Für längere Arbeiten SSH vorübergehend öffnen (`SD_SSH_SOURCE`, Abschnitt 5).
-- `destroy` löscht die Ressourcengruppe mit Host, Datenbank, Anhängen **und allen Sicherungen** sowie die zugehörige App-Registrierung. Eine Ressourcengruppe, die schon vor dem ersten `deploy` bestand oder die Container-Apps-Variante enthält, wird nur mit `SD_FORCE_DESTROY=1` gelöscht.
+- `destroy` löscht die Ressourcengruppe mit Host, Datenbank, Anhängen **und allen Sicherungen** sowie die zugehörige App-Registrierung – und, falls eingerichtet, App-Registrierung und Rolle für das automatische Ausrollen. Eine Ressourcengruppe, die schon vor dem ersten `deploy` bestand oder die Container-Apps-Variante enthält, wird nur mit `SD_FORCE_DESTROY=1` gelöscht.
 
 Ein Befehl nach dem anderen: Azure führt auf dem Host immer nur einen Befehl gleichzeitig aus. Läuft noch einer, bricht das Skript mit einem Hinweis ab.
+
+### Automatisch ausrollen aus GitHub
+
+Statt `update` von Hand auszuführen, kann GitHub jede neue Version selbst einspielen: Der Ablauf `.github/workflows/deploy-azure.yml` („Ausrollen auf Azure“) startet bei jeder Änderung am Zweig **`production`** und führt `infra/azure/servicedesk-vm.sh update` aus – mit demselben Ergebnis wie von Hand. Scheitert etwas, läuft die bisherige Version weiter.
+
+Einmalig einrichten, in der Cloud Shell mit einem Konto, das Rollen vergeben darf (*Besitzer* oder *Benutzerzugriffsadministrator* des Abonnements):
+
+```bash
+infra/azure/servicedesk-vm.sh github-setup
+```
+
+Das Skript zeigt an, was es anlegt, und fragt nach:
+
+| Was | Zweck |
+|---|---|
+| App-Registrierung „xperteer ServiceDesk - Ausrollen (GitHub)“ | Identität des Ablaufs in Azure – **ohne Kennwort und ohne Schlüssel**. Entra ID stellt ihr ein Token nur für Läufe von GitHub Actions aus diesem Repository auf dem Zweig `production` aus (OpenID Connect; Verbundanmeldeinformation „github-actions“). |
+| Rolle „xperteer ServiceDesk - Ausrollen (rg-servicedesk, …)“ | eigene Rolle, zuweisbar nur in der Ressourcengruppe, mit genau den Rechten von `update`: Gruppe, Maschine und öffentliche Adresse lesen, die Maschine starten, die Installation über „Run Command“ starten und den Schlüssel des Speicherkontos lesen (zum Hochladen der Anwendung). Ressourcen anlegen, ändern oder löschen, Netzregeln ändern oder Berechtigungen vergeben kann sie nicht. |
+| Variablen im Repository | `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `SD_RESOURCE_GROUP`, `SD_PREFIX` – Kennungen, keine Geheimnisse. Ist die GitHub CLI angemeldet, trägt das Skript sie selbst ein; sonst nennt es die Werte für *Settings → Secrets and variables → Actions → Variables*. |
+
+Danach rollt ein Push auf `production` aus:
+
+```bash
+git push origin HEAD:production              # oder ein bestimmter Stand: git push origin <commit>:production
+```
+
+Den Verlauf zeigt GitHub unter *Actions → Ausrollen auf Azure*; dort lässt sich ein Lauf auch wiederholen (*Re-run jobs*). Kommen mehrere Stände kurz nacheinander, wird nach dem laufenden nur der jüngste ausgerollt. Zurück auf einen älteren Stand geht es ebenso (`git push --force origin <commit>:production`); Änderungen an der Datenbank, die eine neuere Version vorgenommen hat, nimmt das nicht zurück.
+
+**Wer auf den Zweig `production` schreiben darf, kann damit Programme auf dem Host ausführen** – und so auf alle Daten zugreifen. Schreibrecht am Repository deshalb sparsam vergeben. `github-setup` lässt sich jederzeit wiederholen und gleicht dabei die Rechte der Rolle ab; ein anderer Zweig (`SD_GITHUB_BRANCH`) ersetzt den bisherigen. Widerrufen: die App-Registrierung „… - Ausrollen (GitHub)“ in Entra ID löschen – `destroy` entfernt sie samt Rolle ohnehin.
 
 ## 5. Einstellungen
 
@@ -112,6 +141,9 @@ Alle Angaben sind optional. Sie werden als Umgebungsvariablen vor dem Aufruf ges
 | `SD_MAIL_TICKET_TAG`, `SD_MAIL_SYNC_INTERVAL_SECONDS`, `SD_MAIL_MAX_ATTACHMENTS_MB` | `SD`, `60`, `20` | Kürzel der Ticketkennung im Betreff (2–8 Zeichen, A–Z und 0–9; nach der Inbetriebnahme nicht mehr ändern), Abstand des Abrufs in Sekunden (30–3600), Obergrenze für die Anhänge einer ausgehenden E-Mail in MB (1–100). Nur wirksam mit `SD_MAIL_MAILBOX` |
 | `SD_MAIL_GRAPH_CLIENT_ID`, `SD_MAIL_GRAPH_CLIENT_SECRET`, `SD_MAIL_GRAPH_TENANT_ID` | App-Registrierung und Mandant der Anmeldung | eigene App-Registrierung (und gegebenenfalls anderer Mandant) für den Zugriff auf das Postfach. Der Clientschlüssel muss nur beim ersten Mal angegeben werden: Solange die Anwendungs-ID dieselbe bleibt, behält der Host den gespeicherten. Er kann danach aus `settings.env` entfernt werden |
 | `SD_ROTATE_SECRETS` | `0` | `1`: Datenbankkennwort und Clientschlüssel der Anmeldung erneuern |
+| `SD_GITHUB_REPO`, `SD_GITHUB_BRANCH` | aus der Adresse von `origin`, `production` | für `github-setup`: Repository (`inhaber/name`) und Zweig, aus denen automatisch ausgerollt wird |
+| `SD_DEPLOY_APP_NAME` | Name der App-Registrierung + „ - Ausrollen (GitHub)“ | für `github-setup`: Anzeigename der App-Registrierung für das Ausrollen (beim Anlegen) |
+| `SD_GITHUB_VARIABLES` | `1` | für `github-setup`: `0` setzt die Variablen im Repository nicht mit der GitHub CLI, sondern zeigt sie nur an |
 | `SD_KEEP_ENTRA_APP`, `SD_FORCE_DESTROY` | `0` | für `destroy`: App-Registrierung behalten bzw. auch eine nicht selbst angelegte Ressourcengruppe löschen |
 | `SD_ASSUME_YES` | `0` | `1`: keine Rückfragen (für Automatisierung) |
 
@@ -145,6 +177,7 @@ infra/azure/servicedesk-vm.sh restore 20261013-021900  # eine bestimmte
 - **Region:** Alle Daten liegen in der gewählten Region; Standard ist Frankfurt. Mit eingeschalteter E-Mail-Anbindung tauscht die Anwendung E-Mails mit dem Postfach in Exchange Online aus; was dabei gespeichert wird, beschreibt [MAIL.md](MAIL.md), Abschnitt 8.
 - **Updates:** Der Host spielt Sicherheitsupdates des Betriebssystems und von Node.js täglich ein und startet bei Bedarf nachts um 03:30 UTC neu.
 - **Audit-Log:** Die protokollierte IP-Adresse setzt der Webserver des Hosts; vom Client mitgeschickte Werte werden verworfen.
+- **Automatisches Ausrollen** (falls eingerichtet, Abschnitt 4): Der Ablauf in GitHub kennt kein Geheimnis; Azure vertraut nur Läufen aus diesem Repository auf dem Zweig `production`. Seine Rolle gilt nur für die Ressourcengruppe und reicht nur für `update` – über „Run Command“ führt sie allerdings Programme als root auf dem Host aus. Schreibrecht auf `production` wiegt deshalb so schwer wie ein Zugang zum Host.
 
 ## 8. Bewusst nicht automatisiert
 
@@ -173,7 +206,7 @@ infra/azure/servicedesk-vm.sh restore 20261013-021900  # eine bestimmte
 
 ## 10. Beim ersten echten Lauf beobachten
 
-Diese Punkte ließen sich ohne Azure nicht abschließend klären. Bei allen gilt: Meldung weitergeben, dann lässt es sich gezielt beheben.
+Diese Punkte hängen vom Abonnement ab und ließen sich vor dem ersten echten Lauf nicht abschließend klären. Bei allen gilt: Meldung weitergeben, dann lässt es sich gezielt beheben.
 
 - **Anlegen der Maschine:** Verfügbarkeit und Kontingent der Größe `Standard_B2ls_v2` im Abonnement.
 - **Rückmeldung von „Run Command“:** Das Skript erkennt Erfolg und Misserfolg an Kennzeichen in der Ausgabe des Hosts. Zeigt es einen Fehlschlag, obwohl die Ausgabe `SERVICEDESK_INSTALL_OK` enthält (oder umgekehrt), bitte die Ausgabe weitergeben.
@@ -181,6 +214,7 @@ Diese Punkte ließen sich ohne Azure nicht abschließend klären. Bei allen gilt
 - **Berechtigung der Sicherung:** Die Zugriffsrichtlinie erlaubt nur das Anlegen. Nach dem ersten `deploy` einmal `backup` und `backups` ausführen – erscheint die Sicherung in der Liste, stimmt die Kette.
 - **Aufbewahrung der Sicherungen:** Im Portal unter dem Speicherkonto → *Lebenszyklusverwaltung* sollten zwei Regeln stehen (Sicherungen nach 30 Tagen, Ausroll-Dateien nach einem Tag).
 - **E-Mail-Anbindung:** Sie wurde noch nie gegen ein echtes Postfach ausgeführt. Was dabei zu beobachten ist, steht in [MAIL.md](MAIL.md), Abschnitte 3.5 und 5.
+- **Automatisches Ausrollen:** Neue Rollen und Anmeldungen kennt Azure manchmal erst nach einigen Minuten. Scheitert der erste Lauf in GitHub an der Anmeldung oder an fehlenden Rechten, ihn nach kurzer Zeit erneut starten (*Re-run jobs*).
 - **Node.js-Paketarchiv und Prisma:** Die Einrichtung von Node.js 22 aus dem Archiv von NodeSource und `prisma migrate deploy` über die Prisma-CLI laufen auf dem Host zum ersten Mal (siehe [HOST.md](HOST.md)).
 
 ## 11. Trockenlauf
@@ -189,4 +223,4 @@ Diese Punkte ließen sich ohne Azure nicht abschließend klären. Bei allen gilt
 npm run test:infra
 ```
 
-führt beide Azure-Skripte gegen eine Attrappe der Azure CLI aus (`infra/azure/test/mock/az`). Für diese Variante bildet die Attrappe auch das Speicherkonto und den Host nach und prüft unter anderem: Reihenfolge und Wiederholbarkeit, Firewall-Regeln, die Berechtigungen der Zugriffssignaturen, den Inhalt der Einstellungen für den Host, die Einstellungen der E-Mail-Anbindung (Prüfung vor dem ersten Anlegen, Weitergabe an den Host, Umgang mit dem Clientschlüssel einer eigenen App-Registrierung, Ausschalten, keine Graph-Berechtigung für die App-Registrierung), das Nachliefern und Erneuern des Clientschlüssels, das Verhalten bei Fehlschlägen und bei angehaltener Maschine, `restore`, die Abgrenzung der beiden Varianten und dass keine Geheimnisse auf Befehlszeilen oder in der Ausgabe erscheinen. Benötigt `bash`, `python3` mit PyYAML, `git` und `tar`. Nach Änderungen an den Skripten bitte ausführen.
+führt beide Azure-Skripte gegen eine Attrappe der Azure CLI aus (`infra/azure/test/mock/az`). Für diese Variante bildet die Attrappe auch das Speicherkonto und den Host nach und prüft unter anderem: Reihenfolge und Wiederholbarkeit, Firewall-Regeln, die Berechtigungen der Zugriffssignaturen, den Inhalt der Einstellungen für den Host, die Einstellungen der E-Mail-Anbindung (Prüfung vor dem ersten Anlegen, Weitergabe an den Host, Umgang mit dem Clientschlüssel einer eigenen App-Registrierung, Ausschalten, keine Graph-Berechtigung für die App-Registrierung), das Nachliefern und Erneuern des Clientschlüssels, das Verhalten bei Fehlschlägen und bei angehaltener Maschine, `restore`, das Einrichten des automatischen Ausrollens (Rechte der Rolle, Beschränkung auf Repository und Zweig, keine Schlüssel, Variablen im Repository), die Abgrenzung der beiden Varianten und dass keine Geheimnisse auf Befehlszeilen oder in der Ausgabe erscheinen. Benötigt `bash`, `python3` mit PyYAML, `git` und `tar`. Nach Änderungen an den Skripten bitte ausführen.
