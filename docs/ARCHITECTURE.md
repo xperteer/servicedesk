@@ -1,6 +1,6 @@
 # Architektur
 
-Stand: Phase 2 (Helpdesk-Kern und E-Mail-Anbindung über Microsoft Graph). Dieses Dokument beschreibt, wie die Anwendung aufgebaut ist, welche Regeln wo durchgesetzt werden und an welchen Stellen die Phasen 3–5 andocken. Die E-Mail-Anbindung hat einen eigenen Abschnitt (9); ihre Einrichtung und ihr Betrieb stehen in [MAIL.md](MAIL.md).
+Stand: Phase 3 (Helpdesk-Kern, E-Mail-Anbindung über Microsoft Graph, KI-Kern). Dieses Dokument beschreibt, wie die Anwendung aufgebaut ist, welche Regeln wo durchgesetzt werden und an welchen Stellen die Phasen 4–5 andocken. Die E-Mail-Anbindung hat einen eigenen Abschnitt (9); ihre Einrichtung und ihr Betrieb stehen in [MAIL.md](MAIL.md). Die KI-Funktionen beschreibt Abschnitt 13, Einrichtung und Datenschutz [AI.md](AI.md).
 
 ## 1. Überblick
 
@@ -10,6 +10,8 @@ Modularer Monolith in einem Repository, zwei Prozesse aus demselben Code:
 Browser ──► Next.js (Web)                         Worker (BullMQ) ◄──► Microsoft Graph
               │  Seiten (React)                      │  wiederkehrende Jobs    (Support-Postfach,
               │  REST-API /api/v1 ──┐                │  E-Mail-Abruf, -Versand  nur wenn eingerichtet)
+              │                     │                │  KI-Analysen, Index ◄──► KI-Anbieter über das
+              │                     │                │                          KI-Gateway (nur wenn eingeschaltet)
               ▼                     ▼                ▼
         ┌──────────────────────────────────────────────────┐
         │ Services je Modul (src/modules/*)                │
@@ -40,13 +42,15 @@ Jede Service-Funktion erhält als erstes Argument einen `Ctx` (`src/lib/context.
 | `catalog` | Kategorien, Leistungsarten, SLA-Richtlinien, Stammdaten für Formulare | `service.ts` |
 | `time` | Timer, Zeitbuchungen, Rundung, Sätze, Kontingente, Freigabe, CSV-Export | `service.ts`, `rounding.ts`, `quota.ts`, `csv.ts` |
 | `attachments` | Upload, Typ-Erkennung, Auslieferung, Dateiablage | `service.ts`, `storage.ts` |
-| `search` | Suchindex und Volltextsuche | `service.ts` |
+| `search` | Suchindex, Volltextsuche, hybride Suche mit Embeddings, ähnliche Tickets | `service.ts`, `hybrid.ts`, `similar.ts` |
 | `audit` | Unveränderliches Änderungsprotokoll | `audit.ts` |
 | `events` | Transaktionale Outbox (fachliche Ereignisse) | `outbox.ts` |
 | `notifications` | Benachrichtigungen in der Anwendung | `service.ts` |
 | `users` | Benutzerverwaltung, Audit-Abfrage | `service.ts` |
 | `mail` | E-Mail-Anbindung: Adapter für Microsoft Graph, Eingang, Versand, manuelle Zuordnung, Postfach-Einstellungen, Antwortvorlagen (Abschnitt 9) | `graph.ts`, `inbound.ts`, `outbound.ts`, `compose.ts`, `triage.ts`, `admin.ts` |
 | `lexware` | Kundenabgleich Lexware Office → ServiceDesk: Adapter für die Public API (nur lesend), Abbildung, Abgleich, Einstellungen mit verschlüsseltem API-Schlüssel (Abschnitt 12) | `client.ts`, `mapping.ts`, `sync.ts`, `admin.ts` |
+| `ai` | KI-Gateway: Anbieter (Bedrock, Anthropic, Azure OpenAI), Zulässigkeit, Protokoll und Kosten, Prompts, Datensparsamkeit, Ticket-Analyse, Embeddings, Verwaltung (Abschnitt 13) | `gateway.ts`, `providers.ts`, `policy.ts`, `prompt.ts`, `analysis.ts`, `indexing.ts`, `admin.ts` |
+| `knowledge` | Wissensartikel und KI-Entwurf aus einem Ticket (Abschnitt 13) | `service.ts`, `draft.ts` |
 | `worker` | Hintergrundjobs | `jobs.ts`, `main.ts` |
 
 Eingabeschemata (Zod) liegen je Modul in `schemas.ts` und werden von API, Services und Oberfläche gemeinsam verwendet.
@@ -78,7 +82,7 @@ erDiagram
   User ||--o{ UserOrganizationAccess : Kundenzugriff
 ```
 
-Querschnittstabellen: `AuditLog`, `OutboxEvent`, `Notification`, `SearchDocument`, `TicketView`, `LexwareSettings` (Abschnitt 12). Die Tabellen der E-Mail-Anbindung (`Mailbox`, `MailMessage`, `MailSyncState`, `ReplyTemplate`) zeigt Abschnitt 9.
+Querschnittstabellen: `AuditLog`, `OutboxEvent`, `Notification`, `SearchDocument`, `TicketView`, `LexwareSettings` (Abschnitt 12), die Tabellen der KI `AiSettings`, `AiModelPrice`, `AiCall`, `TicketAnalysis`, `AiFeedback` und `KnowledgeArticle` (Abschnitt 13). Die Tabellen der E-Mail-Anbindung (`Mailbox`, `MailMessage`, `MailSyncState`, `ReplyTemplate`) zeigt Abschnitt 9.
 
 Geldbeträge werden in Cent, Zeiten in Minuten gespeichert. Zeitbuchungen halten den zum Buchungszeitpunkt gültigen Stundensatz als Momentaufnahme fest, damit spätere Vertragsänderungen bereits gebuchte Leistungen nicht verändern.
 
@@ -101,8 +105,9 @@ Fachliche Kernregeln sind doppelt abgesichert: in der Service-Schicht (mit verst
 | Tickets im Papierkorb sind schreibgeschützt und überall ausgeblendet | `assertNotInTrash` bei jedem schreibenden Zugriff, `deletedAt: null` in allen Abfragen (Abschnitt 11) | CHECK `Ticket_deleted_by_requires_deleted_at` |
 | Von E-Mails endgültig gelöschter Tickets bleiben nur Kennungen | Endgültiges Löschen (`trash.ts`) | CHECK `MailMessage_purged_has_no_ticket` |
 | Höchstens ein Standardvertrag je Kunde, eine Standard-SLA-Richtlinie | Umschalten im Service | Partielle Unique-Indizes |
+| Für Kunden mit ausgeschalteter KI-Verarbeitung gibt es keine Embeddings; Umschalten entfernt sie sofort | Gateway und Job `ai.embeddings` (Abschnitt 13) | Trigger `SearchDocument_embedding_guard`, `Organization_ai_policy` |
 
-Trigger, CHECK-Constraints und partielle Indizes stehen in der Migration `20261012170100_integrity_and_search`, die der E-Mail-Anbindung in `20261013160000_mail`, die des Papierkorbs in `20261015120000_ticket_trash` – weil sie sich im Prisma-Schema nicht ausdrücken lassen.
+Trigger, CHECK-Constraints und partielle Indizes stehen in der Migration `20261012170100_integrity_and_search`, die der E-Mail-Anbindung in `20261013160000_mail`, die des Papierkorbs in `20261015120000_ticket_trash`, die der KI in `20261017090000_ai_core` – weil sie sich im Prisma-Schema nicht ausdrücken lassen.
 
 ### Ticketstatus
 
@@ -137,7 +142,7 @@ Eine Richtlinie definiert Geschäftszeiten (Zeitzone, Wochentage, Beginn/Ende) u
 
 ### Rechte der Rolle „Agent“ bei kaufmännischen Daten
 
-Agenten bearbeiten Tickets, Kunden, Ansprechpartner und eigene Zeiten. Administratoren vorbehalten sind: Supportverträge und alle Stundensätze (auch der Standard-Stundensatz am Kunden), Freigabe fremder Zeitbuchungen, Abrechnungsexport, Stammdaten, Benutzer, geteilte Ansichten, das Audit-Log und das sofortige endgültige Löschen von Tickets aus dem Papierkorb (in den Papierkorb verschieben und wiederherstellen dürfen auch Agenten). Benutzer mit eingeschränktem Kundenzugriff können außerdem keine Kunden anlegen und weder Kundennummer noch E-Mail-Domains ändern, weil diese Angaben kundenübergreifend wirken.
+Agenten bearbeiten Tickets, Kunden, Ansprechpartner, eigene Zeiten und Wissensartikel. Administratoren vorbehalten sind: die KI-Einstellungen samt Kostenübersicht und der KI-Regel je Kunde, Supportverträge und alle Stundensätze (auch der Standard-Stundensatz am Kunden), Freigabe fremder Zeitbuchungen, Abrechnungsexport, Stammdaten, Benutzer, geteilte Ansichten, das Audit-Log und das sofortige endgültige Löschen von Tickets aus dem Papierkorb (in den Papierkorb verschieben und wiederherstellen dürfen auch Agenten). Benutzer mit eingeschränktem Kundenzugriff können außerdem keine Kunden anlegen und weder Kundennummer noch E-Mail-Domains ändern, weil diese Angaben kundenübergreifend wirken.
 
 ## 4. Sicherheit
 
@@ -157,8 +162,9 @@ Agenten bearbeiten Tickets, Kunden, Ansprechpartner und eigene Zeiten. Administr
 | Uploads | Größenlimit, Typ-Erkennung aus dem Inhalt (nicht aus Dateiname oder Browserangabe), bereinigte Dateinamen, zufällige Speicherschlüssel, Schutz gegen Pfadausbruch. Auslieferung standardmäßig als Download mit `nosniff` und eigener CSP; nur Rasterbilder dürfen eingebettet angezeigt werden. |
 | CSV-Export | Zellen, die mit `= + - @` beginnen, werden entschärft (Formel-Injektion). |
 | Abrufe fremder Websites (Kundenlogos) | Nur `https:` auf Port 443 zu öffentlichen Domainnamen; der Server löst den Namen selbst auf, akzeptiert nur öffentliche Adressen und verbindet sich genau mit der geprüften (kein DNS-Rebinding); höchstens 3 Weiterleitungen, jede erneut geprüft; Gesamtfrist 5 s; Größen begrenzt; Bildformat aus dem Inhalt, SVG nie (Abschnitt 10). |
+| KI | Nur Vorschläge, nie Aktionen; Inhalte aus Tickets und E-Mails gehen nur als gekennzeichnete JSON-Daten an das Modell (Schutz gegen Prompt-Injection), die Antwort wird mit Zod geprüft und nie ausgeführt; KI-Regel je Kunde; Kontext nur vom selben Kunden (Abschnitt 13, [AI.md](AI.md)). |
 | Audit | Schreibende Vorgänge an Tickets, Nachrichten, Kunden, Verträgen, Zeiten, Stammdaten und Benutzern sowie Anmeldungen (auch abgelehnte), Uploads, Downloads von Exporten und Exporte werden mit Akteur, Zeit, IP und Änderungen protokolliert; Einträge lassen sich in der Datenbank weder ändern noch löschen. Die IP stammt aus dem letzten Eintrag von `X-Forwarded-For`, also vom eigenen Reverse Proxy – sie ist nur so verlässlich wie dessen Konfiguration. |
-| Geheimnisse | Über Umgebungsvariablen; nichts im Code. Einzige Ausnahme in der Datenbank: der API-Schlüssel für Lexware Office, den ein Administrator in der Oberfläche hinterlegt – nur verschlüsselt (AES-256-GCM, Schlüssel `SETTINGS_ENCRYPTION_KEY` aus der Serverkonfiguration, `src/lib/secret-box.ts`) und nie an den Browser ausgeliefert (Abschnitt 12). Zugriffstoken für Microsoft Graph liegen nur im Arbeitsspeicher. Logs schwärzen Token, Cookies, Clientschlüssel, API-Schlüssel und Kennwörter. |
+| Geheimnisse | Über Umgebungsvariablen; nichts im Code. Ausnahmen in der Datenbank: der API-Schlüssel für Lexware Office und die Zugangsdaten der KI-Anbieter, die ein Administrator in der Oberfläche hinterlegt – nur verschlüsselt (AES-256-GCM, Schlüssel `SETTINGS_ENCRYPTION_KEY` aus der Serverkonfiguration, `src/lib/secret-box.ts`, je Feld eigener Verwendungszweck) und nie an den Browser ausgeliefert (Abschnitte 12 und 13). Zugriffstoken für Microsoft Graph liegen nur im Arbeitsspeicher. Logs schwärzen Token, Cookies, Clientschlüssel, API-Schlüssel und Kennwörter. |
 
 Noch nicht umgesetzt und für den Produktivbetrieb mit sensiblen Kundendaten zu entscheiden: Virenscan für Uploads (die Speicherschnittstelle ist dafür vorbereitet), konfigurierbare Aufbewahrungs- und Löschfristen (derzeit feste Aufräumfristen im Worker), Verschlüsselung der Dateiablage auf Anwendungsebene (derzeit Aufgabe des Hosts bzw. Volumes), Ratenbegrenzung der Anmeldung (bei Entra ID durch Microsoft, für die API sinnvoll am Reverse Proxy).
 
@@ -168,7 +174,9 @@ Fachliche Ereignisse (`ticket.created`, `ticket.updated`, `ticket.assigned`, `ti
 
 | Job | Intervall | Wirkung |
 |---|---|---|
-| `outbox.dispatch` | 5 s | Ereignisse an Handler verteilen: Benachrichtigung bei Zuweisung; E-Mail zu einer eben gespeicherten öffentlichen Antwort sofort senden |
+| `outbox.dispatch` | 5 s | Ereignisse an Handler verteilen: Benachrichtigung bei Zuweisung; E-Mail zu einer eben gespeicherten öffentlichen Antwort sofort senden; KI-Analyse eines neuen Tickets vormerken |
+| KI-Analysen (eigene Schleife, kein BullMQ-Job) | 3 s | Vorgemerkte Analysen übernehmen und ausführen, höchstens zwei gleichzeitig – neben der Job-Queue, damit langsame KI-Aufrufe keinen anderen Job aufhalten (Abschnitt 13) |
+| `ai.embeddings` | 1 min | Vorgemerkte Tickets und Wissensartikel einbetten (Azure OpenAI); ausgeschaltet, nicht eingerichtet oder Budget erreicht: ohne Wirkung (Abschnitt 13) |
 | `mail.sync` | `MAIL_SYNC_INTERVAL_SECONDS` (Standard 60 s) | Posteingang des Support-Postfachs abgleichen und E-Mails übernehmen (Abschnitt 9); ohne eingerichtetes Postfach ohne Wirkung |
 | `mail.send` | 1 min | Vorgemerkte E-Mails senden, Fehlversuche wiederholen (Abschnitt 9); ohne eingerichtetes Postfach ohne Wirkung |
 | `followups.process` | 1 min | Fällige Wiedervorlagen melden, wartende Tickets wieder öffnen |
@@ -178,13 +186,15 @@ Fachliche Ereignisse (`ticket.created`, `ticket.updated`, `ticket.assigned`, `ti
 | `tickets.purge-trash` | 1 h | Tickets, die länger als `TICKET_TRASH_RETENTION_DAYS` (Standard 30) im Papierkorb liegen, endgültig löschen (Abschnitt 11) |
 | `logos.fetch` | 2 min | Kundenlogos suchen: angeforderte Suchen (neue Domain) und – höchstens alle 7 Tage – Kunden ohne Logo; je Lauf höchstens 5 Kunden und 20 s (Abschnitt 10) |
 | `lexware.sync` | 1 h | Kunden und Ansprechpartner aus Lexware Office übernehmen (Abschnitt 12); ausgeschaltet oder ohne API-Schlüssel ohne Wirkung |
-| `housekeeping` | 1 h | Verwaiste Uploads, abgelaufene Sitzungen, alte Outbox-Einträge und gelesene Benachrichtigungen entfernen |
+| `housekeeping` | 1 h | Verwaiste Uploads, abgelaufene Sitzungen, alte Outbox-Einträge und gelesene Benachrichtigungen entfernen; hängen gebliebene KI-Analysen als fehlgeschlagen markieren |
 
 Alle Jobs sind idempotent und als einfache Funktionen testbar (`src/worker/jobs.ts`). Die Web-Anwendung benötigt Redis nicht; fällt der Worker aus, bleiben Ereignisse in der Outbox liegen und werden nachgeholt. Redis enthält nur die Zeitpläne: Gehen sie verloren (Neustart ohne Persistenz), legt der Worker sie bei seiner minütlichen Prüfung neu an (`src/worker/schedulers.ts`); ein in den Einstellungen geändertes Intervall übernimmt er dabei.
 
 ## 6. Suche
 
-Tabelle `SearchDocument`: ein Eintrag je Ticket und je Nachricht mit Kunde, Ticket, Sichtbarkeit, Titel und Inhalt. Ein Trigger pflegt den Volltextvektor (deutsche Wortstämme plus unveränderte Token, damit Fehlercodes und englische Begriffe gefunden werden). Abfragen kombinieren Volltext, Präfixsuche, Betreff und Ticketnummer und sind immer auf den Kundenumfang des Aufrufers beschränkt.
+Tabelle `SearchDocument`: ein Eintrag je Ticket, je Nachricht und (seit Phase 3) je Wissensartikel mit Kunde, Ticket, Sichtbarkeit, Titel und Inhalt. Ein Trigger pflegt den Volltextvektor (deutsche Wortstämme plus unveränderte Token, damit Fehlercodes und englische Begriffe gefunden werden). Abfragen kombinieren Volltext, Präfixsuche, Betreff und Ticketnummer und sind immer auf den Kundenumfang des Aufrufers beschränkt.
+
+Seit Phase 3 tragen die Einträge von Tickets und Wissensartikeln zusätzlich ein **Embedding** (`vector(1536)`, pgvector, HNSW-Index für den Kosinus-Abstand). Die **hybride Suche** (`search/hybrid.ts`) führt Volltext-Rang und Vektor-Rang mit Reciprocal Rank Fusion zusammen – unter demselben Berechtigungsfilter im SQL (Tickets: nicht im Papierkorb, nicht zusammengeführt, Kunde im Kundenumfang; Artikel: allgemein oder Kunde im Kundenumfang). Einzelheiten in Abschnitt 13.
 
 ## 7. Entscheidungen
 
@@ -195,12 +205,12 @@ Tabelle `SearchDocument`: ein Eintrag je Ticket und je Nachricht mit Kunde, Tick
 | Outbox statt direktem Einreihen in die Queue | Kein Ereignis geht verloren, wenn Redis nicht erreichbar ist; Änderung und Ereignis sind atomar. |
 | Regeln zusätzlich in der Datenbank | Kundentrennung und Trennung öffentlich/intern sind zu wichtig, um nur von Anwendungscode abzuhängen – erst recht, wenn später ein KI-Agent schreibt. |
 | Ticketnummern als Sequenz ab 1000 | Kurz, sprechbar am Telefon, lückenlos nachvollziehbar. |
-| Ein Suchindex für alle Quellen | Volltext und (ab Phase 3) Vektoren in einer Tabelle mit einheitlichem Berechtigungsfilter. Das Datenbank-Image enthält pgvector bereits; die Erweiterung wird erst mit der Phase-3-Migration aktiviert (`CREATE EXTENSION vector`), damit Phase 1 keine ungenutzten Datenbankobjekte anlegt. |
+| Ein Suchindex für alle Quellen | Volltext und Vektoren in einer Tabelle mit einheitlichem Berechtigungsfilter. Die Erweiterung pgvector aktiviert die Phase-3-Migration (`CREATE EXTENSION IF NOT EXISTS vector`); auf dem Host legt sie die Installation als Superuser vorab an (Abschnitt 13). |
 | Lokale Dateiablage hinter Schnittstelle | Für zwei Benutzer ausreichend; Azure Blob Storage lässt sich ohne Änderung der Services ergänzen. |
 
 ## 8. Andockpunkte für die Phasen 2–5
 
-Die Phasen 1 und 2 sind umgesetzt. Die späteren Phasen erweitern die vorhandenen Bausteine, statt sie zu ersetzen.
+Die Phasen 1, 2 und 3 sind umgesetzt. Die späteren Phasen erweitern die vorhandenen Bausteine, statt sie zu ersetzen.
 
 ### Phase 2 – Microsoft 365 (umgesetzt)
 
@@ -210,7 +220,17 @@ Die E-Mail-Anbindung ist als Modul `mail` umgesetzt und in Abschnitt 9 beschrieb
 - **Vormerken in der Transaktion der Antwort statt reiner Outbox-Handler:** Die ausgehende E-Mail wird zusammen mit der öffentlichen Antwort gespeichert (Empfänger, Betreff und Inhalt so, wie der Mitarbeiter sie bestätigt hat). Das Outbox-Ereignis `comment.created` stößt nur noch den sofortigen Versand an. Dass interne Notizen nicht versendet werden können, sichert zusätzlich ein Trigger in der Datenbank.
 - **Oberfläche:** Der Antwort-Editor zeigt vor dem Senden Empfänger, CC, Betreff und Signatur und benennt die Schaltfläche nach dem, was geschieht („Antwort senden“ bzw. „Antwort dokumentieren“); Antwortvorlagen fügt das Menü „Vorlage“ ein. Im Verlauf stehen der Stand des Versands (mit „Erneut senden“) und „Original anzeigen“. Der Arbeitsbereich „E-Mail-Eingang“ (`/mail`) bündelt nicht zugeordnete, aussortierte und fehlgeschlagene E-Mails sowie den Ausgang; „Verwaltung“ → „E-Mail“ zeigt den Zustand des Postfachs mit Verbindungstest und Pause und pflegt Signatur und Antwortvorlagen. Die Oberfläche (`src/components/mail`, `src/lib/client/mail.ts`) nutzt ausschließlich die REST-API; E-Mail-Inhalte stellt sie nur in der vom Server bereinigten Form dar.
 
-### Phase 3 – KI-Kern
+### Phase 3 – KI-Kern (umgesetzt)
+
+Umgesetzt wie geplant als Module `ai` und `knowledge` (Abschnitt 13, [AI.md](AI.md)) – mit diesen Abweichungen bzw. Konkretisierungen:
+
+- **Anbieter frei wählbar:** Claude über Amazon Bedrock (EU-Inferenzprofil) oder die Anthropic API; Embeddings über Azure OpenAI in einer EU-Region. Preise pflegen Administratoren selbst (keine eingebaute Preisliste), dazu ein optionales Monatsbudget, das alle KI-Aufrufe anhält.
+- **Analyse nicht im Outbox-Handler:** `ticket.created` merkt die Analyse nur vor; ausgeführt wird sie in einer eigenen Schleife des Workers, damit ein langsamer KI-Aufruf weder die Outbox noch den E-Mail-Versand aufhält.
+- **Kontext nur vom selben Kunden:** Die Analyse erhält ähnliche gelöste Tickets ausschließlich desselben Kunden und freigegebene Wissensartikel (allgemein oder des Kunden); die Ähnlichkeitssuche in der Oberfläche darf alle Kunden im Kundenumfang des Benutzers zeigen.
+- **Embedding je Ticket statt je Nachricht:** Tickets als Ganzes (Betreff und öffentliche Nachrichten, ohne interne Notizen) und Wissensartikel; Nachrichten einzeln nur im Volltext. `KnowledgeSource`, Dokumente, PDF und Logdateien folgen später.
+- **Copilot** (Antwortentwürfe) ist noch nicht umgesetzt; die Rückfragen der Analyse lassen sich aber schon als Entwurf in den Editor übernehmen.
+
+Ursprünglicher Plan:
 
 - Modul `ai` als **AI-Gateway**: Provider-Abstraktion (Anthropic Claude bevorzugt), Modellwahl, Token- und Kostenzählung je Aufruf (`AiCall`), Datenschutzregeln je Kunde (z. B. „keine externe KI-Verarbeitung“ als Feld an `Organization`), Monatskosten im Administrationsbereich.
 - Intake-Pipeline als Handler für `ticket.created`: schema-validierte Ausgabe (Zod) in einer Tabelle `TicketAnalysis` (Kategorie, Priorität, Dringlichkeit, extrahierte Fakten, fehlende Informationen, Diagnose, Vorschlag, jeweils mit Begründung und Quellen). Übernahme in das Ticket über `updateTicket` – damit protokolliert und rückverfolgbar.
@@ -498,3 +518,44 @@ Datenmodell: `Organization` erhält `lexwareId` (eindeutig), `lexwareCustomerNum
 | Einstellungen, Verbindungstest und Abgleich nur für Administratoren | Berechtigung `lexware.manage` | – |
 
 „Jetzt abgleichen“ läuft im Webprozess (die Web-Anwendung braucht weiterhin kein Redis) und antwortet nach dem Ende des Laufs; der stündliche Lauf im Worker protokolliert nur, wenn er etwas geändert hat oder gescheitert ist.
+
+## 13. KI-Kern (Phase 3)
+
+Die KI-Funktionen sind ein Zusatz: Ohne eingeschaltete KI verhält sich die Anwendung wie in Phase 2 (das Analyse-Panel erscheint nicht; „Ähnliche Tickets & Wissen“ und Wissensartikel arbeiten mit der Volltextsuche). Einrichtung, Datenflüsse, Kosten und Datenschutz: [AI.md](AI.md); Endpunkte: [API.md](API.md), Abschnitt „KI (Phase 3)“.
+
+| Datei | Aufgabe |
+|---|---|
+| `ai/providers.ts` | Adapter über die offiziellen SDKs: `@anthropic-ai/bedrock-sdk` (Bedrock, AWS-Signatur V4), `@anthropic-ai/sdk` (Anthropic API), `openai` (AzureOpenAI); erzwungener Werkzeugaufruf; Wiederholungen mit Backoff; deutsche Fehlermeldungen |
+| `ai/gateway.ts` | Einziger Weg zu einem Anbieter: Zulässigkeit prüfen, Parallelität begrenzen (2 je Prozess), jeden Aufruf in `AiCall` protokollieren (ohne Inhalte), Kosten berechnen |
+| `ai/policy.ts` | Zulässigkeit: Hauptschalter → KI-Regel des Kunden → Einrichtung → Monatsbudget |
+| `ai/settings.ts`, `ai/admin.ts` | Einstellungen mit verschlüsselten Zugangsdaten, Verbindungstest, Preise, Kostenübersicht, Index neu aufbauen, KI-Regel je Kunde |
+| `ai/prompt.ts`, `ai/minimize.ts`, `ai/analysis-schema.ts` | Prompts mit gekennzeichneten Daten, Datensparsamkeit, Zod-Schema der Analyse |
+| `ai/analysis.ts` | Ticket-Analyse: vormerken, ausführen (Schleife im Worker), anzeigen, übernehmen, Rückmeldung |
+| `ai/indexing.ts` | Embeddings für den Suchindex (Job `ai.embeddings`) |
+| `search/hybrid.ts`, `search/similar.ts` | Hybride Suche (RRF), ähnliche Tickets und Wissen |
+| `knowledge/service.ts`, `knowledge/draft.ts` | Wissensartikel; KI-Entwurf aus einem Ticket |
+
+### Regeln und wo sie durchgesetzt werden
+
+| Regel | Service | Datenbank |
+|---|---|---|
+| Kein Aufruf eines KI-Anbieters ohne Hauptschalter, mit erreichtem Budget oder für Inhalte eines Kunden mit ausgeschalteter KI-Verarbeitung | `assertAvailable` im Gateway vor jedem Aufruf; Worker prüft vor dem Vormerken und vor dem Ausführen | – |
+| Für solche Kunden gibt es keine Embeddings | Job überspringt und entfernt sie | Trigger `SearchDocument_embedding_guard` (Schreibversuch scheitert); `Organization_ai_policy` entfernt beim Umschalten |
+| Nachrichten erhalten einzeln kein Embedding | nur `TICKET` und `KNOWLEDGE_ARTICLE` | CHECK `SearchDocument_embedding_source` |
+| Kontext der Analyse nur vom selben Kunden | Filter der hybriden Suche und erneut beim Laden | – |
+| Ergebnisse der KI werden erst durch einen Menschen wirksam | Übernahme nur über `updateTicket` mit Audit (`source: "ai_suggestion"`); Rückfragen nur als Entwurf im Editor; Wissensentwurf nur als `DRAFT` | CHECK `TicketAnalysis_result_when_succeeded` |
+| Analyse- und KI-Fehler verhindern nie Ticketanlage, E-Mail-Eingang oder Outbox | Analyse nur vorgemerkt, Fehler landen in der Analyse | – |
+| Zugangsdaten verlassen den Server nie | Antworten nur `stored`/`last4`, Audit nur „hinterlegt/ersetzt/entfernt“ | nur verschlüsselt gespeichert |
+| Einstellungen, Preise, Kosten und KI-Regel je Kunde nur für Administratoren | Berechtigung `ai.manage` | CHECK `AiSettings_singleton` |
+| Allgemeine Wissensartikel nur von Benutzern mit vollem Kundenumfang | `knowledge/service.ts` | – |
+
+### Entscheidungen
+
+| Entscheidung | Begründung |
+|---|---|
+| Erzwungener Werkzeugaufruf statt freiem JSON im Text | Die Anbieter liefern dann strukturiertes JSON nach dem Schema; Zod prüft es trotzdem vollständig. |
+| Gleiche Messages-API für Bedrock und Anthropic | Ein Codepfad, zwei Wege; der Anbieter ist eine Einstellung, keine Codeänderung. |
+| Analyse-Schleife neben BullMQ | Der Worker verarbeitet Jobs nacheinander; ein 30–90 s langer KI-Aufruf darf den E-Mail-Versand nicht aufhalten. Übernahme atomar mit `FOR UPDATE SKIP LOCKED`. |
+| Embedding je Ticket, gespeichert am Ticket-Eintrag des Suchindex | Die Ähnlichkeitssuche braucht dann bei einem Seitenaufruf keinen Aufruf beim Anbieter; der Index wird inkrementell gepflegt (vorgemerkt beim Speichern, SHA-256 gegen doppelte Übermittlung). |
+| Keine internen Notizen an KI-Anbieter | Datensparsamkeit; interne Notizen enthalten oft Zugangsdaten. |
+| Dimension 1536 fest in der Migration | pgvector braucht eine feste Dimension für den Index; text-embedding-3-small ist günstig und für Deutsch ausreichend. Ein anderes Modell ist eine bewusste Migration. |

@@ -6,7 +6,7 @@ Basis: `/api/v1`. Authentifizierung über das Sitzungscookie der Anmeldung. Alle
 { "error": { "code": "validation", "message": "Die Eingabe ist ungültig.", "details": [{ "path": "subject", "message": "…" }] } }
 ```
 
-Codes: `unauthorized` (401), `forbidden` (403), `not_found` (404), `conflict` (409), `validation` (400), `too_large` (413), `internal` (500); seit Phase 2 zusätzlich `mail_disabled` (409) und `mail_unavailable` (502), siehe [E-Mail (Phase 2)](#e-mail-phase-2). Daten fremder Kunden liefern grundsätzlich 404. Schreibende Aufrufe aus dem Browser müssen vom eigenen Ursprung stammen. JSON-Anfragen sind auf 2 MB begrenzt. Eingaben werden mit den Zod-Schemata der Module validiert (`src/modules/*/schemas.ts`) – dort steht die verbindliche Definition aller Felder.
+Codes: `unauthorized` (401), `forbidden` (403), `not_found` (404), `conflict` (409), `validation` (400), `too_large` (413), `internal` (500); seit Phase 2 zusätzlich `mail_disabled` (409) und `mail_unavailable` (502), siehe [E-Mail (Phase 2)](#e-mail-phase-2); seit Phase 3 `ai_blocked` (409) und `ai_provider_error` (502), siehe [KI (Phase 3)](#ki-phase-3). Daten fremder Kunden liefern grundsätzlich 404. Schreibende Aufrufe aus dem Browser müssen vom eigenen Ursprung stammen. JSON-Anfragen sind auf 2 MB begrenzt. Eingaben werden mit den Zod-Schemata der Module validiert (`src/modules/*/schemas.ts`) – dort steht die verbindliche Definition aller Felder.
 
 `:id` eines Tickets im Pfad darf die interne ID oder die Ticketnummer sein. In Anfragekörpern steht die interne ID (`ticketIds`, `targetTicketId`, `followUpOfTicketId`, `ticketId` bei Anhängen); nur die Zeiterfassung (`ticketId` bei Buchungen, Timern und im Filter) nimmt wahlweise auch die Ticketnummer.
 
@@ -29,7 +29,9 @@ Codes: `unauthorized` (401), `forbidden` (403), `not_found` (404), `conflict` (4
 | `POST /tickets/:id/purge` | Aus dem Papierkorb sofort endgültig löschen. Antwort `{ id, number }`; 409, wenn es nicht im Papierkorb liegt | `ticket.purge` (Administratoren) |
 | `POST /tickets/bulk-delete`, `/tickets/bulk-restore`, `/tickets/bulk-purge` | Dasselbe für `{ ticketIds: string[] }` (1–200 interne IDs). Antwort `{ done: number, skipped: { id, reason }[] }` – nicht mögliche Tickets werden mit Grund übersprungen | `ticket.delete` bzw. `ticket.purge` |
 | `GET/POST /views`, `PATCH/DELETE /views/:id` | Gespeicherte Ansichten | `ticket.read` (gemeinsame: `view.manageShared`) |
-| `GET /search?q=` | Globale Suche: Tickets, Kunden, Ansprechpartner | angemeldet |
+| `GET /search?q=&semantic=1` | Globale Suche: Tickets, Kunden, Ansprechpartner, Wissensartikel; `semantic=1` ergänzt die Vektorsuche (siehe [KI](#ki-phase-3)) | angemeldet |
+| `GET /tickets/:id/analysis`, `POST /tickets/:id/analysis` | KI-Analyse lesen bzw. anstoßen – siehe [KI (Phase 3)](#ki-phase-3) | `ticket.read` / `ticket.write` |
+| `GET /tickets/:id/similar` | Ähnliche Tickets und freigegebene Wissensartikel | `ticket.read` |
 
 ### Papierkorb
 
@@ -47,6 +49,7 @@ Tickets im Papierkorb erscheinen nur mit `filter.trash = true`. `GET /tickets/:i
 | `POST /organizations/:id/logo` | Logo hochladen (`multipart/form-data`, Feld `file`) | `customer.write` |
 | `DELETE /organizations/:id/logo` | Logo entfernen und automatische Suche abschalten | `customer.write` |
 | `POST /organizations/:id/logo/search` | Logo sofort auf der Website der Kunden-Domain suchen | `customer.write` |
+| `PUT /organizations/:id/ai-policy` | KI-Verarbeitung für den Kunden erlauben oder ausschalten (`{ aiProcessing: "ALLOWED" \| "DISABLED" }`); `GET /organizations/:id` liefert `aiProcessing`, `aiProcessingChangedAt` und `canManageAi` | `ai.manage` (Administratoren) |
 
 ### Kundenlogos
 
@@ -408,7 +411,7 @@ Wer eine E-Mail selbst zuordnet, erhält dafür keine Benachrichtigung; mit der 
 
 ## Verwaltung (nur Administratoren)
 
-`GET/POST /admin/users`, `PATCH /admin/users/:id` · `GET/POST /admin/categories`, `PATCH /admin/categories/:id` · `GET/POST /admin/service-types`, `PATCH /admin/service-types/:id` · `GET/POST /admin/sla-policies`, `PUT/DELETE /admin/sla-policies/:id` · `GET /admin/audit` · Lexware Office (unten)
+`GET/POST /admin/users`, `PATCH /admin/users/:id` · `GET/POST /admin/categories`, `PATCH /admin/categories/:id` · `GET/POST /admin/service-types`, `PATCH /admin/service-types/:id` · `GET/POST /admin/sla-policies`, `PUT/DELETE /admin/sla-policies/:id` · `GET /admin/audit` · Lexware Office (unten) · KI: `/admin/ai…` ([KI (Phase 3)](#ki-phase-3))
 
 ### Lexware Office
 
@@ -457,6 +460,108 @@ Kundenabgleich Lexware Office → ServiceDesk (Regeln und Einrichtung: [LEXWARE.
 **`POST /admin/lexware/sync`** liefert `{ result: { ok, trigger, counts, issues, moreIssues, pages, error }, settings }` (`settings` wie `GET`). Ein abgebrochener Lauf (Schlüssel ungültig, Lexware nicht erreichbar) ist ebenfalls 200 mit `ok: false` und `error`. 409 `conflict`, wenn kein Schlüssel hinterlegt, der Abgleich ausgeschaltet ist oder bereits ein Lauf aktiv ist (z. B. der stündliche im Worker). Protokoll: `lexware.sync` mit den Zählern; neu angelegte und geänderte Kunden und Ansprechpartner zusätzlich als `organization.create/update` bzw. `contact.create/update` mit `metadata.source = "lexware"`.
 
 `GET /organizations/:id` enthält zusätzlich `lexware: null | { customerNumber, syncedAt, archived }` – gesetzt, wenn der Kunde mit Lexware verknüpft ist.
+
+## KI (Phase 3)
+
+Ticket-Analyse, Wissensartikel, hybride Suche und Verwaltung der KI-Anbieter. Einrichtung, Datenflüsse und Regeln: [AI.md](AI.md). Fehler:
+
+- `409 ai_blocked` – ein KI-Aufruf ist derzeit nicht zulässig; `details.reason`: `disabled` (Hauptschalter aus), `customer_policy` (KI-Verarbeitung des Kunden ausgeschaltet), `llm_not_configured`, `embeddings_not_configured`, `budget` (Monatsbudget erreicht), `encryption` (`SETTINGS_ENCRYPTION_KEY` fehlt). Die Meldung ist für Benutzer formuliert.
+- `502 ai_provider_error` – der Anbieter hat abgelehnt oder ist nicht erreichbar (nach Wiederholungen), mit deutscher Meldung.
+
+### Ticket-Analyse
+
+| Methode und Pfad | Zweck | Berechtigung |
+|---|---|---|
+| `GET /tickets/:id/analysis` | Neueste Analyse und Zulässigkeit | `ticket.read` |
+| `POST /tickets/:id/analysis` | „Analyse ausführen“: legt die nächste Version an (`{ id, version, status: "PENDING" }`); der Worker führt sie aus. 409 `ai_blocked` (mit Grund) oder `conflict` (läuft bereits) | `ticket.write` |
+| `POST /tickets/:id/analysis/:analysisId/apply` | `{ field: "category" \| "priority" \| "questions" }` – Kategorie bzw. Priorität über die normale Ticketänderung übernehmen (Audit-Eintrag `ticket.update` mit `metadata.source = "ai_suggestion"`, `analysisId`, `analysisVersion`); `questions` ändert nichts am Ticket und vermerkt nur die Übernahme. Antwort `{ changed: string[] }` | `ticket.write` |
+| `PUT /tickets/:id/analysis/:analysisId/feedback` | `{ rating: "UP" \| "DOWN", comment?: string }` – je Benutzer eine Rückmeldung | `ticket.read` |
+| `POST /tickets/:id/knowledge-draft` | Wissensartikel-Entwurf mit KI aus dem Ticket; antwortet nach dem Aufruf mit `{ id, number }` des neuen Entwurfs | `knowledge.write` |
+
+**`GET /tickets/:id/analysis`**:
+
+```ts
+{
+  ticket: { id; number; categoryId: string | null; priority; deleted: boolean };
+  availability: { ok: true } | { ok: false; code: "disabled" | "customer_policy" | "llm_not_configured" | "budget" | …; message: string };
+  autoAnalysis: boolean;            // KI an und neue Tickets werden automatisch analysiert
+  canRequest: boolean;              // ticket.write und nicht im Papierkorb
+  versions: number;
+  analysis: null | {
+    id; version; status: "PENDING" | "SUCCEEDED" | "FAILED"; trigger: "AUTO" | "MANUAL";
+    requestedBy: string | null; provider: "BEDROCK" | "ANTHROPIC" | null; model: string | null;
+    createdAt; startedAt: string | null; finishedAt: string | null; error: string | null;
+    result: null | {
+      summary: string;
+      category: { id: string | null; name: string | null; color: string | null; reasoning: string };
+      priority: { value: "LOW" | "NORMAL" | "HIGH" | "URGENT"; reasoning: string };
+      urgency: { level: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL"; reasoning: string };
+      facts: { kind: "DEVICE" | "USER" | "ERROR_MESSAGE" | "SOFTWARE" | "SYSTEM" | "OTHER"; value: string }[];
+      missingInformation: { question: string; reasoning: string }[];
+      possibleCauses: { hypothesis: string; reasoning: string; sourceRefs: string[] }[];   // z. B. "T1042", "A3"
+      confidence: number;          // 0–1
+    };
+    sources: { ref: string; kind: "ticket" | "article"; id: string; number: number; title: string }[];
+    appliedFields: string[];
+    myFeedback: { rating: "UP" | "DOWN"; comment: string | null } | null;
+  };
+}
+```
+
+Eine Analyse im Zustand `PENDING`, die nach 15 Minuten nicht fertig ist (bzw. eine Stunde nicht übernommen wurde), wird als `FAILED` geliefert.
+
+### Ähnliche Tickets und Suche
+
+**`GET /tickets/:id/similar`** liefert `{ items, semantic }` – bis zu 5 Einträge `{ kind: "ticket", id, number, subject, status, organizationName, sameCustomer, snippet, semantic }` bzw. `{ kind: "article", id, number, title, organizationName, snippet, semantic }`; `semantic: false`, wenn das Ticket (noch) kein Embedding hat (dann nur Volltext). Nur Tickets und Artikel im Kundenumfang des Benutzers; Artikel nur freigegebene. Ruft nie einen KI-Anbieter auf.
+
+**`GET /search?q=&semantic=1`** enthält zusätzlich `articles: { id, number, title, status, organizationName, snippet, semantic }[]` und `semantic: { requested, used, reason }`. Mit `semantic=1` (und mindestens 3 Zeichen) wird die Suchanfrage an Azure OpenAI übermittelt und die Vektorsuche mit dem Volltext zusammengeführt; ist das nicht zulässig oder schlägt es fehl, antwortet die Suche mit Volltext und nennt in `reason` den Grund. Tickets tragen `semantic: true`, wenn sie nur über die inhaltliche Ähnlichkeit gefunden wurden.
+
+### Wissensartikel
+
+| Methode und Pfad | Zweck | Berechtigung |
+|---|---|---|
+| `GET /knowledge?q=&status=&organizationId=&page=` | Liste (50 je Seite; `organizationId=global` für allgemeine Artikel); `canCreateGlobal` | `ticket.read` |
+| `POST /knowledge` | `{ title, bodyHtml, status?: "DRAFT" \| "RELEASED" \| "OUTDATED", organizationId?: string \| null, tags?: string[] }` → `{ id, number }` | `knowledge.write` |
+| `GET /knowledge/:id`, `PATCH /knowledge/:id`, `DELETE /knowledge/:id` | `:id` = interne ID oder Artikelnummer | `ticket.read` / `knowledge.write` |
+
+Kundenbezogene Artikel sehen nur Benutzer mit Zugriff auf den Kunden (sonst 404). Allgemeine Artikel (`organizationId: null`) anlegen, ändern oder löschen dürfen nur Benutzer mit Zugriff auf alle Kunden (sonst 403). `bodyHtml` wird serverseitig bereinigt. Audit: `knowledge.create`, `knowledge.update`, `knowledge.delete`.
+
+### Verwaltung → KI
+
+Alle Routen verlangen `ai.manage` (nur Administratoren).
+
+| Methode und Pfad | Zweck |
+|---|---|
+| `GET /admin/ai` | Einstellungen, Zustand, Budget, Index, Preise |
+| `PATCH /admin/ai` | Schalter, Anbieter, Modelle, Zugangsdaten, Azure-Angaben, Währung, Budget |
+| `POST /admin/ai/test` | `{ target: "llm" \| "embeddings" }` – Verbindungstest mit kleinstem echten Aufruf |
+| `PUT /admin/ai/prices` | `{ prices: { provider, model, inputPer1M, outputPer1M }[] }` – vollständige Liste (Zehntausendstel der Währung je 1 Mio. Token) |
+| `GET /admin/ai/costs?month=JJJJ-MM` | Kostenübersicht |
+| `POST /admin/ai/reindex` | Suchindex neu aufbauen (alle Tickets und Artikel vormerken) → `{ marked, index }` |
+
+**`PATCH /admin/ai`** nimmt (alle Felder optional): `enabled`, `autoAnalysis`, `llmProvider: "BEDROCK" | "ANTHROPIC" | null`, `bedrockRegion`, `bedrockModelId`, `bedrockAccessKeyId`, `bedrockSecretAccessKey`, `anthropicModelId`, `anthropicApiKey`, `embeddingEndpoint` (nur `https://`, ohne Zugangsdaten und Parameter), `embeddingDeployment`, `embeddingApiVersion` (`JJJJ-MM-TT`), `embeddingApiKey`, `currency: "EUR" | "USD"`, `monthlyBudgetCents: number | null`. Zugangsdaten: fehlt das Feld, bleibt der gespeicherte Wert; `null` entfernt ihn. Einschalten ohne eingerichtetes Sprachmodell oder Azure OpenAI: 400. Ein neues Embedding-Deployment setzt den Suchindex zurück. Audit: `ai.settings_update` (Zugangsdaten nur als „set/replaced/removed“).
+
+**`GET /admin/ai`** – Zugangsdaten werden nie ausgeliefert:
+
+```ts
+{
+  encryptionConfigured: boolean; enabled: boolean; autoAnalysis: boolean;
+  llmProvider: "BEDROCK" | "ANTHROPIC" | null; llmConfigured: boolean;
+  bedrock: { region: string; modelId: string | null; accessKeyId: { stored; last4; updatedAt }; secretAccessKey: { stored } };
+  anthropic: { modelId: string | null; apiKey: { stored; last4; updatedAt } };
+  embeddings: { configured; endpoint; deployment; apiVersion; apiKey: { stored; last4; updatedAt }; dimensions: 1536 };
+  currency: "EUR" | "USD";
+  budget: { limitCents: number | null; spentMicros: number; reached: boolean; month: string };
+  index: { documents: number; embedded: number; pending: number; excluded: number };
+  prices: { provider; model; configured: boolean; inputPer1M: number | null; outputPer1M: number | null }[];
+}
+```
+
+**`POST /admin/ai/test`** liefert `{ ok, steps: { step, ok, message }[] }` („Einrichtung“, „Aufruf“) – geht auch bei ausgeschaltetem Hauptschalter und erreichtem Budget (feste Testzeichenkette, keine Kundendaten); protokolliert als `AiCall` mit Zweck `CONNECTION_TEST` und Audit `ai.test`.
+
+**`GET /admin/ai/costs`** liefert `{ month, currency, budget, totals, byPurpose[], byModel[], topCustomers[], months[] }`; `totals` und jede Zeile haben `calls`, `errors`, `inputTokens`, `outputTokens`, `costMicros` (Millionstel der Währung, nur Aufrufe mit Preis in der eingestellten Währung) und `unpricedCalls`; `months` sind die letzten 12 Monate mit `calls` und `costMicros`.
+
+`GET /meta` enthält `ai: { enabled, llm, semanticSearch }` (ohne Kundenbezug geprüft) – für die Oberfläche.
 
 ## Sonstiges
 

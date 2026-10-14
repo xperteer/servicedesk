@@ -20,7 +20,7 @@ Für Azure legt `infra/azure/servicedesk-vm.sh` den Host an und ruft dieses Skri
 | Baustein | Zweck | Einzelheiten |
 |---|---|---|
 | Node.js 22 | Laufzeit | aus dem Paketarchiv von NodeSource (Ubuntu 24.04 liefert Node.js 18) |
-| PostgreSQL 16 | Datenbank | Paket von Ubuntu; nur lokal erreichbar; Benutzer und Datenbank `servicedesk` mit zufälligem Kennwort |
+| PostgreSQL 16 | Datenbank | Paket von Ubuntu; nur lokal erreichbar; Benutzer und Datenbank `servicedesk` mit zufälligem Kennwort; dazu die Erweiterung pgvector (Paket `postgresql-16-pgvector`, Bereich „universe“) für den KI-Suchindex – das Skript legt sie vor jedem Migrationslauf als Benutzer `postgres` an, weil der Anwendungsbenutzer keine Erweiterungen anlegen darf |
 | Redis 7 | Zeitpläne der Hintergrundjobs | Paket von Ubuntu; nur lokal erreichbar; keine fachlichen Daten |
 | Caddy | Webserver | einziger Dienst mit Eingang von außen (80, 443); holt und erneuert das TLS-Zertifikat selbst. Seine Verwaltungsschnittstelle ist abgeschaltet – nach Änderungen an `/etc/caddy/Caddyfile` von Hand deshalb `systemctl restart caddy` (nicht `reload`) |
 | `servicedesk-web`, `servicedesk-worker` | Anwendung | Systemdienste unter dem Benutzer `servicedesk`; die Web-Anwendung lauscht nur auf `127.0.0.1:3000` |
@@ -120,7 +120,9 @@ sudo servicedesk-restore <verzeichnis>                     # heruntergeladene Si
 
 `servicedesk-restore` arbeitet in zwei Schritten. Zuerst – während der Betrieb weiterläuft – prüft es die Sicherung vollständig (bei Teilen: Größe und Prüfsumme aus dem `MANIFEST`; der Datenbankabzug wird ganz gelesen) und spielt sie in eine zweite Datenbank und einen zweiten Ordner ein. Erst wenn das gelungen ist, halten die Dienste kurz an, der vorbereitete Stand wird eingesetzt, die Datenbankmigrationen der installierten Version werden angewendet (die Sicherung kann von einer älteren Version stammen), und die Dienste starten wieder. Scheitert die Vorbereitung, bleibt alles unverändert. Für die Vorbereitung braucht der Host vorübergehend Platz für eine zweite Datenbank und einen zweiten Satz Anhänge. Während einer Installation ist keine Wiederherstellung möglich und umgekehrt.
 
-Die Einstellungen des Hosts (`/etc/servicedesk/servicedesk.env`) sind nicht Teil der Sicherung. Wer auf einem **anderen** Host wiederherstellt, muss deshalb den API-Schlüssel für Lexware Office unter „Verwaltung“ → „Lexware Office“ neu hinterlegen – oder vorher `SETTINGS_ENCRYPTION_KEY` vom alten Host in die Einstellungen des neuen übernehmen ([LEXWARE.md](LEXWARE.md)).
+Die Einstellungen des Hosts (`/etc/servicedesk/servicedesk.env`) sind nicht Teil der Sicherung. Wer auf einem **anderen** Host wiederherstellt, muss deshalb den API-Schlüssel für Lexware Office und die Zugangsdaten der KI-Anbieter unter „Verwaltung“ neu hinterlegen – oder vorher `SETTINGS_ENCRYPTION_KEY` vom alten Host in die Einstellungen des neuen übernehmen ([LEXWARE.md](LEXWARE.md), [AI.md](AI.md)).
+
+Die Erweiterung pgvector legt `servicedesk-restore` vor dem Einspielen als `postgres` in der zweiten Datenbank an und überspringt ihre Einträge im Abzug; andernfalls scheiterte das Einspielen mit der Rolle der Anwendung („must be owner of extension vector“).
 
 Die Datenbank wird immer ersetzt. Die Anhänge nur, wenn die Sicherung welche enthält; die bisherigen werden dann nicht gelöscht, sondern in einen Nachbarordner `storage.vor-wiederherstellung-<zeit>` verschoben (nach der Kontrolle von Hand löschen).
 

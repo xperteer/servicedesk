@@ -2,7 +2,7 @@
   "name": "xperteer-servicedesk",
   "version": "0.1.0",
   "private": true,
-  "description": "xperteer AI ServiceDesk – KI-native Service-Management-Plattform (Phase 1: Helpdesk-Kern)",
+  "description": "xperteer AI ServiceDesk – KI-native Service-Management-Plattform (Phasen 1–3: Helpdesk-Kern, E-Mail, KI-Kern)",
   "engines": {
     "node": ">=22"
   },
