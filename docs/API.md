@@ -14,7 +14,7 @@ Codes: `unauthorized` (401), `forbidden` (403), `not_found` (404), `conflict` (4
 
 | Methode und Pfad | Zweck | Berechtigung |
 |---|---|---|
-| `GET /tickets?filter=<json>&viewId=&sort=&dir=&page=&pageSize=` | Liste mit Filter oder gespeicherter Ansicht. Filterfelder u. a. `q`, `status`, `priority`, `assigneeId`, `organizationId`, `categoryId`, `tags`, `billingStatus`, `sla` , `followUp` (`due`, `scheduled`), `due` (`overdue`, `upcoming`), `trash` (`true`: nur der Papierkorb; sonst sind gelöschte Tickets ausgeblendet). Sortierung zusätzlich nach `deletedAt` | `ticket.read` |
+| `GET /tickets?filter=<json>&viewId=&sort=&dir=&page=&pageSize=` | Liste mit Filter oder gespeicherter Ansicht. Filterfelder u. a. `q`, `status`, `priority`, `assigneeId`, `organizationId`, `categoryId`, `tags`, `billingStatus`, `sla` , `followUp` (`due`, `scheduled`), `due` (`overdue`, `upcoming`), `trash` (`true`: nur der Papierkorb; sonst sind gelöschte Tickets ausgeblendet). Sortierung zusätzlich nach `deletedAt`. Jeder Eintrag trägt `unansweredCustomerMessage` (`true`: der Kunde hat nach der letzten öffentlichen Antwort geschrieben; nie bei geschlossenen oder gelöschten Tickets) | `ticket.read` |
 | `POST /tickets` | Ticket anlegen (liefert `id`, `number`, `firstCommentId`). Anhänge werden anschließend mit `ticketId` und `commentId = firstCommentId` hochgeladen. `followUpOfTicketId` legt ein Folgeticket mit Verknüpfung an | `ticket.write` |
 | `GET /tickets/:id` | Ticket mit Kunde, Vertrag, SLA, Verknüpfungen, Zeitsummen; seit Phase 2 mit `ccEmails` | `ticket.read` |
 | `PATCH /tickets/:id` | Eigenschaften ändern (Status, Priorität, Bearbeiter, Tags, Fälligkeit, Wiedervorlage, `ccEmails` …). Geschlossene Tickets: 409 | `ticket.write` |

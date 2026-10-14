@@ -16,7 +16,7 @@ Service-Management-Plattform für die xperteer GmbH. Dieses Repository enthält 
 | Kunden | Kunden, Ansprechpartner, Systemlandschaft, Supportverträge mit Sätzen, Kontingenten und Rundungsregeln; Kundenlogo in Ticketansicht, Ticketliste und Kundenseite – automatisch von der Website der Kunden-Domain geholt (nie über Dienste Dritter) oder hochgeladen |
 | SLA | Richtlinien mit Geschäftszeiten, Reaktions- und Lösungsfristen je Priorität, Pause bei „Wartet auf Kunde“ und „Zurückgestellt“ |
 | Zeiterfassung | Start/Stopp-Timer, manuelle Buchungen, Leistungsarten, individuelle Sätze, Kontingentverbrauch, Freigabe, CSV-Export mit Prüfsumme |
-| Workspace | Schmale Navigation, Ticket-Tabs, dreispaltige Ticketansicht, Editor, globale Suche (Strg+K), Tastaturkürzel, Kontextmenüs, Hell/Dunkel, responsiv |
+| Workspace | Schmale Navigation, Ticket-Tabs, dreispaltige Ticketansicht, Editor, globale Suche (Strg+K), Tastaturkürzel, Kontextmenüs, Hell/Dunkel, responsiv; Ticketliste wahlweise als Tabelle oder zweizeilig (Schalter „Tabelle \| Zweizeilig“: Nummer, Betreff, Status, Priorität und Frist in Zeile 1, Kunde mit Logo, Ansprechpartner, Bearbeiter, Kategorie, Tags, letzte Aktivität und „Neue Nachricht“ in Zeile 2 – mit Auswahl, Massenaktionen, Kontextmenü, Tastatur und Sortierauswahl; die Wahl merkt sich der Browser je Benutzer, ohne eigene Wahl zeigen schmale Bildschirme zweizeilig) |
 | Sicherheit | Entra-ID-Anmeldung, Rollen, Kundentrennung, Audit-Log, CSP, sichere Dateiverarbeitung |
 | Hintergrund | Worker für E-Mail-Abruf und -Versand, Kundenabgleich mit Lexware Office, KI-Analysen und KI-Suchindex, Wiedervorlagen, Fälligkeiten, SLA-Überwachung, automatisches Schließen, Leeren des Papierkorbs, Logosuche, Aufräumen |
 
