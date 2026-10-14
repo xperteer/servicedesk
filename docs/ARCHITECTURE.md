@@ -46,6 +46,7 @@ Jede Service-Funktion erhält als erstes Argument einen `Ctx` (`src/lib/context.
 | `notifications` | Benachrichtigungen in der Anwendung | `service.ts` |
 | `users` | Benutzerverwaltung, Audit-Abfrage | `service.ts` |
 | `mail` | E-Mail-Anbindung: Adapter für Microsoft Graph, Eingang, Versand, manuelle Zuordnung, Postfach-Einstellungen, Antwortvorlagen (Abschnitt 9) | `graph.ts`, `inbound.ts`, `outbound.ts`, `compose.ts`, `triage.ts`, `admin.ts` |
+| `lexware` | Kundenabgleich Lexware Office → ServiceDesk: Adapter für die Public API (nur lesend), Abbildung, Abgleich, Einstellungen mit verschlüsseltem API-Schlüssel (Abschnitt 12) | `client.ts`, `mapping.ts`, `sync.ts`, `admin.ts` |
 | `worker` | Hintergrundjobs | `jobs.ts`, `main.ts` |
 
 Eingabeschemata (Zod) liegen je Modul in `schemas.ts` und werden von API, Services und Oberfläche gemeinsam verwendet.
@@ -77,7 +78,7 @@ erDiagram
   User ||--o{ UserOrganizationAccess : Kundenzugriff
 ```
 
-Querschnittstabellen: `AuditLog`, `OutboxEvent`, `Notification`, `SearchDocument`, `TicketView`. Die Tabellen der E-Mail-Anbindung (`Mailbox`, `MailMessage`, `MailSyncState`, `ReplyTemplate`) zeigt Abschnitt 9.
+Querschnittstabellen: `AuditLog`, `OutboxEvent`, `Notification`, `SearchDocument`, `TicketView`, `LexwareSettings` (Abschnitt 12). Die Tabellen der E-Mail-Anbindung (`Mailbox`, `MailMessage`, `MailSyncState`, `ReplyTemplate`) zeigt Abschnitt 9.
 
 Geldbeträge werden in Cent, Zeiten in Minuten gespeichert. Zeitbuchungen halten den zum Buchungszeitpunkt gültigen Stundensatz als Momentaufnahme fest, damit spätere Vertragsänderungen bereits gebuchte Leistungen nicht verändern.
 
@@ -157,7 +158,7 @@ Agenten bearbeiten Tickets, Kunden, Ansprechpartner und eigene Zeiten. Administr
 | CSV-Export | Zellen, die mit `= + - @` beginnen, werden entschärft (Formel-Injektion). |
 | Abrufe fremder Websites (Kundenlogos) | Nur `https:` auf Port 443 zu öffentlichen Domainnamen; der Server löst den Namen selbst auf, akzeptiert nur öffentliche Adressen und verbindet sich genau mit der geprüften (kein DNS-Rebinding); höchstens 3 Weiterleitungen, jede erneut geprüft; Gesamtfrist 5 s; Größen begrenzt; Bildformat aus dem Inhalt, SVG nie (Abschnitt 10). |
 | Audit | Schreibende Vorgänge an Tickets, Nachrichten, Kunden, Verträgen, Zeiten, Stammdaten und Benutzern sowie Anmeldungen (auch abgelehnte), Uploads, Downloads von Exporten und Exporte werden mit Akteur, Zeit, IP und Änderungen protokolliert; Einträge lassen sich in der Datenbank weder ändern noch löschen. Die IP stammt aus dem letzten Eintrag von `X-Forwarded-For`, also vom eigenen Reverse Proxy – sie ist nur so verlässlich wie dessen Konfiguration. |
-| Geheimnisse | Ausschließlich über Umgebungsvariablen; nichts im Code, nichts in der Datenbank. Zugriffstoken für Microsoft Graph liegen nur im Arbeitsspeicher. Logs schwärzen Token, Cookies, Clientschlüssel und Kennwörter. |
+| Geheimnisse | Über Umgebungsvariablen; nichts im Code. Einzige Ausnahme in der Datenbank: der API-Schlüssel für Lexware Office, den ein Administrator in der Oberfläche hinterlegt – nur verschlüsselt (AES-256-GCM, Schlüssel `SETTINGS_ENCRYPTION_KEY` aus der Serverkonfiguration, `src/lib/secret-box.ts`) und nie an den Browser ausgeliefert (Abschnitt 12). Zugriffstoken für Microsoft Graph liegen nur im Arbeitsspeicher. Logs schwärzen Token, Cookies, Clientschlüssel, API-Schlüssel und Kennwörter. |
 
 Noch nicht umgesetzt und für den Produktivbetrieb mit sensiblen Kundendaten zu entscheiden: Virenscan für Uploads (die Speicherschnittstelle ist dafür vorbereitet), konfigurierbare Aufbewahrungs- und Löschfristen (derzeit feste Aufräumfristen im Worker), Verschlüsselung der Dateiablage auf Anwendungsebene (derzeit Aufgabe des Hosts bzw. Volumes), Ratenbegrenzung der Anmeldung (bei Entra ID durch Microsoft, für die API sinnvoll am Reverse Proxy).
 
@@ -176,6 +177,7 @@ Fachliche Ereignisse (`ticket.created`, `ticket.updated`, `ticket.assigned`, `ti
 | `tickets.auto-close` | 1 h | Gelöste Tickets nach Frist schließen |
 | `tickets.purge-trash` | 1 h | Tickets, die länger als `TICKET_TRASH_RETENTION_DAYS` (Standard 30) im Papierkorb liegen, endgültig löschen (Abschnitt 11) |
 | `logos.fetch` | 2 min | Kundenlogos suchen: angeforderte Suchen (neue Domain) und – höchstens alle 7 Tage – Kunden ohne Logo; je Lauf höchstens 5 Kunden und 20 s (Abschnitt 10) |
+| `lexware.sync` | 1 h | Kunden und Ansprechpartner aus Lexware Office übernehmen (Abschnitt 12); ausgeschaltet oder ohne API-Schlüssel ohne Wirkung |
 | `housekeeping` | 1 h | Verwaiste Uploads, abgelaufene Sitzungen, alte Outbox-Einträge und gelesene Benachrichtigungen entfernen |
 
 Alle Jobs sind idempotent und als einfache Funktionen testbar (`src/worker/jobs.ts`). Die Web-Anwendung benötigt Redis nicht; fällt der Worker aus, bleiben Ereignisse in der Outbox liegen und werden nachgeholt. Redis enthält nur die Zeitpläne: Gehen sie verloren (Neustart ohne Persistenz), legt der Worker sie bei seiner minütlichen Prüfung neu an (`src/worker/schedulers.ts`); ein in den Einstellungen geändertes Intervall übernimmt er dabei.
@@ -470,3 +472,29 @@ Das Audit-Log bleibt vollständig: `AuditLog.ticketId` ist eine einfache Spalte 
 
 E-Mails zu Tickets im Papierkorb: siehe [MAIL.md](MAIL.md), Abschnitt 6.2 – eine Antwort wird behandelt, als gäbe es das Ticket nicht (bekannter Absender: neues Ticket, unbekannter: „Nicht zugeordnet“).
 
+## 12. Kunden aus Lexware Office
+
+Das Modul `src/modules/lexware` übernimmt Firmenkunden und ihre Ansprechpartner aus Lexware Office – nur in diese Richtung; an Lexware gehen ausschließlich `GET`-Anfragen. Einrichtung, Abgleichsregeln, Betrieb und Datenschutz stehen in [LEXWARE.md](LEXWARE.md), die Endpunkte in [API.md](API.md).
+
+| Datei | Aufgabe |
+|---|---|
+| `client.ts` | Adapter für die Public API: Bearer-Schlüssel, Mindestabstand 510 ms zwischen Anfragen (Grenze 2/s), Warten bei 429 (`Retry-After` bzw. 1–16 s), begrenzte Wiederholung bei 5xx und Netzwerkfehlern, Seiten nacheinander, Zod-Prüfung, deutsche Fehlermeldungen (`LexwareError`, 401 → „API-Schlüssel ungültig“) |
+| `mapping.ts` | Reine Abbildung eines Kontakts: nur Firmen, bereinigte Texte, Rechnungsanschrift, Domains ohne Freemail (`isPublicMailDomain`), Ansprechpartner mit E-Mail-Adresse |
+| `sync.ts` | Abgleich unter der Sperre `lexware.sync`: Zuordnung über `lexwareId`, beim ersten Mal über Kundennummer oder eindeutigen Namen; je Kontakt eine Transaktion; Zähler und Hinweise; Zustand in `LexwareSettings`; Audit |
+| `admin.ts` | Einstellungen (Schlüssel verschlüsselt speichern, ersetzen, entfernen; Ein/Aus), Verbindungstest, „Jetzt abgleichen“ |
+
+Datenmodell: `Organization` erhält `lexwareId` (eindeutig), `lexwareCustomerNumber`, `lexwareVersion`, `lexwareSyncedAt` und `lexwareArchived`; `Contact` erhält `lexwareSyncedAt`. `LexwareSettings` ist eine Tabelle mit genau einer Zeile (CHECK `LexwareSettings_singleton`) für Ein/Aus, den verschlüsselten Schlüssel samt seinen letzten vier Zeichen und den Zustand des letzten Laufs. Migration: `20261016090000_lexware_sync`.
+
+### Regeln und wo sie durchgesetzt werden
+
+| Regel | Service | Datenbank |
+|---|---|---|
+| Ein Lexware-Kontakt ist mit höchstens einem Kunden verknüpft | Zuordnung zuerst über `lexwareId` | Unique-Index `Organization_lexwareId_key` |
+| Nie zwei Abgleiche gleichzeitig (Worker und „Jetzt abgleichen“) | Sitzungssperre `withAdvisoryLock("lexware.sync")`; der zweite Lauf: 409 bzw. übersprungen | – |
+| Keine Domain, Kundennummer oder Ansprechpartner-Adresse wird einem anderen Kunden weggenommen | Prüfung vor dem Übernehmen, Hinweis im Ergebnis | Kundennummer: Unique-Index |
+| Freemail-Domains werden nie Kundendomains | `extractDomains` mit `isPublicMailDomain` | – |
+| Der Abgleich löscht nichts | keine Löschfunktion; Archivierung deaktiviert nur | – |
+| Der API-Schlüssel verlässt den Server nie | Antworten enthalten nur `stored` und `last4`; Audit nur „hinterlegt/ersetzt/entfernt“ | nur verschlüsselt gespeichert |
+| Einstellungen, Verbindungstest und Abgleich nur für Administratoren | Berechtigung `lexware.manage` | – |
+
+„Jetzt abgleichen“ läuft im Webprozess (die Web-Anwendung braucht weiterhin kein Redis) und antwortet nach dem Ende des Laufs; der stündliche Lauf im Worker protokolliert nur, wenn er etwas geändert hat oder gescheitert ist.

@@ -408,7 +408,55 @@ Wer eine E-Mail selbst zuordnet, erhält dafür keine Benachrichtigung; mit der 
 
 ## Verwaltung (nur Administratoren)
 
-`GET/POST /admin/users`, `PATCH /admin/users/:id` · `GET/POST /admin/categories`, `PATCH /admin/categories/:id` · `GET/POST /admin/service-types`, `PATCH /admin/service-types/:id` · `GET/POST /admin/sla-policies`, `PUT/DELETE /admin/sla-policies/:id` · `GET /admin/audit`
+`GET/POST /admin/users`, `PATCH /admin/users/:id` · `GET/POST /admin/categories`, `PATCH /admin/categories/:id` · `GET/POST /admin/service-types`, `PATCH /admin/service-types/:id` · `GET/POST /admin/sla-policies`, `PUT/DELETE /admin/sla-policies/:id` · `GET /admin/audit` · Lexware Office (unten)
+
+### Lexware Office
+
+Kundenabgleich Lexware Office → ServiceDesk (Regeln und Einrichtung: [LEXWARE.md](LEXWARE.md)). Alle Routen verlangen die Berechtigung `lexware.manage` (nur Administratoren); Agenten erhalten 403.
+
+| Methode und Pfad | Zweck |
+|---|---|
+| `GET /admin/lexware` | Einstellungen und Zustand des letzten Laufs |
+| `PATCH /admin/lexware` | API-Schlüssel hinterlegen, ersetzen oder entfernen; Abgleich ein- oder ausschalten |
+| `POST /admin/lexware/test` | Verbindungstest mit dem gespeicherten Schlüssel (nur lesende Aufrufe an Lexware) |
+| `POST /admin/lexware/sync` | „Jetzt abgleichen“: Kunden sofort übernehmen; antwortet nach dem Ende des Laufs |
+
+**`GET /admin/lexware`** (ebenso die Antwort von `PATCH`) – der API-Schlüssel selbst wird nie ausgeliefert, auch nicht verschlüsselt:
+
+```ts
+{
+  encryptionConfigured: boolean;    // false: SETTINGS_ENCRYPTION_KEY fehlt – kein Schlüssel speicherbar
+  enabled: boolean;                 // false: weder stündlicher noch manueller Abgleich (Verbindungstest bleibt möglich)
+  apiKey: { stored: boolean; last4: string | null; updatedAt: string | null };
+  intervalMinutes: number;          // 60 – Takt des Jobs lexware.sync im Worker
+  running: boolean;                 // ein Lauf hat begonnen und ist noch nicht beendet
+  lastRun: null | {
+    startedAt: string; finishedAt: string | null;
+    trigger: "manual" | "schedule";
+    error: string | null;           // deutsche Meldung, wenn der Lauf abgebrochen ist (z. B. „API-Schlüssel ungültig …“)
+    counts: null | {
+      fetched: number;              // Kontakte mit Kundenrolle (alle Seiten)
+      created: number; updated: number; unchanged: number; skipped: number; errors: number;
+      archived: number;             // verknüpfte Kunden, die wegen Archivierung in Lexware deaktiviert wurden
+      contactsCreated: number; contactsUpdated: number; contactsSkipped: number;
+      domainsAdded: number;
+      conflicts: number;            // Domains, Ansprechpartner oder Kundennummern, die bereits einem anderen Kunden gehören
+    };
+    issues: { lexwareId: string | null; name: string | null; message: string }[];   // höchstens 100 Hinweise
+    moreIssues: number;
+    pages: number;
+  };
+  lastSuccessAt: string | null;     // Ende des letzten Laufs ohne Abbruch
+}
+```
+
+**`PATCH /admin/lexware`** nimmt `{ apiKey?: string | null, enabled?: boolean }`. `apiKey` (10–500 druckbare ASCII-Zeichen ohne Leerzeichen) wird mit AES-256-GCM verschlüsselt gespeichert und ersetzt einen vorhandenen; der erste Schlüssel schaltet den Abgleich ein, wenn `enabled` fehlt. `apiKey: null` entfernt den Schlüssel und schaltet den Abgleich aus. Einschalten ohne Schlüssel: 400 `validation`. Ohne `SETTINGS_ENCRYPTION_KEY`: 409 `settings_key_missing`. Protokolliert wird nur, *dass* der Schlüssel gesetzt, ersetzt oder entfernt wurde (`lexware.settings_update`).
+
+**`POST /admin/lexware/test`** liefert `{ ok, steps: { step, ok: boolean | null, message }[] }` mit den Schritten „API-Schlüssel“ (hinterlegt und entschlüsselbar), „Anmeldung“ (`GET /v1/profile`, nennt den Firmennamen in Lexware) und „Kontakte lesen“ (erste Seite von `GET /v1/contacts?customer=true`, nennt die Anzahl). Ein ungültiger Schlüssel ist kein HTTP-Fehler, sondern ein fehlgeschlagener Schritt. Protokoll: `lexware.test`.
+
+**`POST /admin/lexware/sync`** liefert `{ result: { ok, trigger, counts, issues, moreIssues, pages, error }, settings }` (`settings` wie `GET`). Ein abgebrochener Lauf (Schlüssel ungültig, Lexware nicht erreichbar) ist ebenfalls 200 mit `ok: false` und `error`. 409 `conflict`, wenn kein Schlüssel hinterlegt, der Abgleich ausgeschaltet ist oder bereits ein Lauf aktiv ist (z. B. der stündliche im Worker). Protokoll: `lexware.sync` mit den Zählern; neu angelegte und geänderte Kunden und Ansprechpartner zusätzlich als `organization.create/update` bzw. `contact.create/update` mit `metadata.source = "lexware"`.
+
+`GET /organizations/:id` enthält zusätzlich `lexware: null | { customerNumber, syncedAt, archived }` – gesetzt, wenn der Kunde mit Lexware verknüpft ist.
 
 ## Sonstiges
 

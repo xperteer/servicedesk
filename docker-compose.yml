@@ -33,6 +33,8 @@ x-app-environment: &app-environment
   MAIL_SYNC_INTERVAL_SECONDS: ${MAIL_SYNC_INTERVAL_SECONDS:-60}
   MAIL_TICKET_TAG: ${MAIL_TICKET_TAG:-SD}
   MAIL_MAX_ATTACHMENTS_MB: ${MAIL_MAX_ATTACHMENTS_MB:-20}
+  # Verschlüsselung gespeicherter Zugangsdaten (API-Schlüssel für Lexware Office), siehe docs/LEXWARE.md.
+  SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:-}
 
 services:
   db:

@@ -75,6 +75,36 @@ random_secret() {
   printf '%s' "${raw:0:40}"
 }
 
+# Schlüssel für Zugangsdaten, die Administratoren in der Oberfläche hinterlegen (API-Schlüssel für Lexware Office):
+# 32 zufällige Byte als 64 Hex-Zeichen. Ein vorhandener Schlüssel bleibt immer erhalten – ein neuer machte die damit
+# verschlüsselten Werte unlesbar.
+settings_key() {
+  local key
+  key="$(file_value "$ENV_FILE" SETTINGS_ENCRYPTION_KEY)"
+  if [[ -z "$key" ]]; then
+    key="$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
+    [[ ${#key} -eq 64 ]] || die "Es konnte kein zufälliger Schlüssel erzeugt werden (/dev/urandom)."
+  fi
+  printf '%s' "$key"
+}
+
+# Für Hosts, die vor Einführung des Schlüssels eingerichtet wurden: bei --keep-config ergänzen, ohne die übrigen
+# Einstellungen anzufassen (Besitzer und Rechte der Datei bleiben).
+ensure_settings_key_in_env() {
+  [[ -n "$(file_value "$ENV_FILE" SETTINGS_ENCRYPTION_KEY)" ]] && return 0
+  step "Schlüssel für gespeicherte Zugangsdaten"
+  local tmp
+  tmp="$(mktemp "$ETC_DIR/.env.XXXXXX")"
+  cp -p "$ENV_FILE" "$tmp" || {
+    rm -f "$tmp"
+    die "Die Einstellungen konnten nicht ergänzt werden (Datenträger voll?)."
+  }
+  [[ -z "$(tail -c 1 "$tmp")" ]] || echo >>"$tmp"
+  echo "SETTINGS_ENCRYPTION_KEY=$(settings_key)" >>"$tmp"
+  mv "$tmp" "$ENV_FILE"
+  info "SETTINGS_ENCRYPTION_KEY ergänzt"
+}
+
 # ───────────────────────────── Zurückrollen ─────────────────────────────
 
 # Zustand dieses Laufs: Was wurde bereits verändert und muss bei einem Fehlschlag zurückgenommen werden?
@@ -642,7 +672,8 @@ ensure_redis() {
 
 write_env_files() {
   step "Einstellungen"
-  local tmp
+  local tmp key
+  key="$(settings_key)"
   tmp="$(mktemp "$ETC_DIR/.env.XXXXXX")"
   {
     echo "# Von infra/host/install.sh erzeugt – Änderungen über die Konfigurationsdatei der Installation."
@@ -664,6 +695,8 @@ write_env_files() {
     echo "ENTRA_AUTO_PROVISION=${ENTRA_AUTO_PROVISION}"
     echo "INITIAL_ADMIN_EMAILS=${INITIAL_ADMIN_EMAILS}"
     echo "NEXT_TELEMETRY_DISABLED=1"
+    # Verschlüsselt in der Oberfläche hinterlegte Zugangsdaten (Lexware Office); auf dem Host erzeugt und behalten.
+    echo "SETTINGS_ENCRYPTION_KEY=${key}"
     # E-Mail-Anbindung: nur mit Postfach. Ohne diese Zeilen ist sie ausgeschaltet – und ein früher hinterlegter
     # Clientschlüssel einer eigenen App-Registrierung für das Postfach verlässt damit den Host.
     if [[ -n "$MAIL_MAILBOX" ]]; then
@@ -935,6 +968,8 @@ if [[ "$KEEP_CONFIG" != "1" ]]; then
   ensure_database
   ensure_redis
   write_env_files
+else
+  ensure_settings_key_in_env
 fi
 migrate_database
 step "Systemdienste und Hilfsprogramme"
