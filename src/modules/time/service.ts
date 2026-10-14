@@ -9,6 +9,7 @@ import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@
 import { audit } from "@/modules/audit/audit";
 import { assertCan, can, orgScopeWhere, requireUser } from "@/modules/auth/permissions";
 import { emit } from "@/modules/events/outbox";
+import { assertNotInTrash } from "@/modules/tickets/trash";
 import { recomputeBillingStatus } from "./billing-status";
 import { decimal, toCsv } from "./csv";
 import { quotaPeriodRange } from "./quota";
@@ -78,9 +79,10 @@ async function insertEntry(
   const user = requireUser(ctx);
   const ticket = await tx.ticket.findFirst({
     where: { AND: [ticketRef(input.ticketId), orgScopeWhere(ctx)] },
-    select: { id: true, number: true, organizationId: true, contractId: true },
+    select: { id: true, number: true, organizationId: true, contractId: true, deletedAt: true },
   });
   if (!ticket) throw new NotFoundError("Ticket");
+  assertNotInTrash(ticket);
   const serviceType = await tx.serviceType.findUnique({ where: { id: input.serviceTypeId } });
   if (!serviceType || !serviceType.isActive) throw new ValidationError("Die gewählte Leistungsart existiert nicht oder ist deaktiviert.");
 
@@ -337,8 +339,9 @@ export async function startTimer(ctx: Ctx, ref: string, now = new Date()) {
   assertCan(ctx, "time.write");
   const user = requireUser(ctx);
   return inTransaction(prisma, async (tx) => {
-    const ticket = await tx.ticket.findFirst({ where: { AND: [ticketRef(ref), orgScopeWhere(ctx)] }, select: { id: true } });
+    const ticket = await tx.ticket.findFirst({ where: { AND: [ticketRef(ref), orgScopeWhere(ctx)] }, select: { id: true, number: true, deletedAt: true } });
     if (!ticket) throw new NotFoundError("Ticket");
+    assertNotInTrash(ticket);
     const existing = await tx.timer.findUnique({ where: { userId_ticketId: { userId: user.id, ticketId: ticket.id } } });
     await pauseRunning(tx, user.id, now, existing?.id);
     if (existing) {

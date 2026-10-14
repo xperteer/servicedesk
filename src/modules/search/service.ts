@@ -49,8 +49,11 @@ export function parseTicketNumber(q: string): number | null {
 
 export type TicketHit = { ticketId: string; rank: number; snippet: string | null };
 
-/** Volltextsuche über Tickets und deren Nachrichten; liefert je Ticket den besten Treffer. */
-export async function searchTicketHits(ctx: Ctx, q: string, limit = 50, db: Db = prisma): Promise<TicketHit[]> {
+/**
+ * Volltextsuche über Tickets und deren Nachrichten; liefert je Ticket den besten Treffer. Tickets im Papierkorb werden
+ * nur mit `deleted: "only"` (Suche in der Ansicht „Papierkorb“) gefunden.
+ */
+export async function searchTicketHits(ctx: Ctx, q: string, limit = 50, db: Db = prisma, options: { deleted?: "exclude" | "only" } = {}): Promise<TicketHit[]> {
   const query = q.trim();
   const prefix = toPrefixTsQuery(query);
   if (!prefix) return [];
@@ -65,8 +68,8 @@ export async function searchTicketHits(ctx: Ctx, q: string, limit = 50, db: Db =
       SELECT websearch_to_tsquery('german', ${query}) || to_tsquery('simple', ${prefix}) AS q
     ), hits AS (
       SELECT d."ticketId", d."content", ts_rank_cd(d."tsv", query.q) AS rank
-      FROM "SearchDocument" d, query
-      WHERE d."tsv" @@ query.q AND d."ticketId" IS NOT NULL ${orgFilter}
+      FROM "SearchDocument" d JOIN "Ticket" t ON t."id" = d."ticketId", query
+      WHERE d."tsv" @@ query.q AND t."deletedAt" IS ${options.deleted === "only" ? Prisma.sql`NOT NULL` : Prisma.sql`NULL`} ${orgFilter}
     ), best AS (
       SELECT DISTINCT ON ("ticketId") "ticketId", "content", rank
       FROM hits ORDER BY "ticketId", rank DESC
@@ -100,6 +103,7 @@ export async function globalSearch(ctx: Ctx, q: string): Promise<GlobalSearchRes
       ? prisma.ticket.findMany({
           where: {
             ...orgScopeWhere(ctx),
+            deletedAt: null,
             OR: [{ subject: { contains: query, mode: "insensitive" } }, ...(number !== null ? [{ number }] : [])],
           },
           select: { id: true },
@@ -139,7 +143,7 @@ export async function globalSearch(ctx: Ctx, q: string): Promise<GlobalSearchRes
   const orderedIds = [...new Set([...bySubject.map((t) => t.id), ...hits.map((h) => h.ticketId)])].slice(0, 12);
   const tickets = orderedIds.length
     ? await prisma.ticket.findMany({
-        where: { id: { in: orderedIds }, ...orgScopeWhere(ctx) },
+        where: { id: { in: orderedIds }, deletedAt: null, ...orgScopeWhere(ctx) },
         select: { id: true, number: true, subject: true, status: true, organization: { select: { name: true } } },
       })
     : [];

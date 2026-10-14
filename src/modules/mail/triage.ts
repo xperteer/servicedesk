@@ -6,6 +6,7 @@ import { ConflictError, ForbiddenError, MailServiceError, NotFoundError, Validat
 import { audit } from "@/modules/audit/audit";
 import { assertCan, canTriageMail, hasOrgAccess, orgScopeWhere, requireUser } from "@/modules/auth/permissions";
 import { logoFieldsOnDomainChange } from "@/modules/logos/service";
+import { assertNotInTrash } from "@/modules/tickets/trash";
 import { domainOf, isPublicMailDomain, normalizeAddress, parseStoredRecipients } from "./addresses";
 import { parseGraphMessage, type ParsedMail } from "./content";
 import { GraphError, isGraphNotFound, type GraphMailClient } from "./graph";
@@ -37,7 +38,8 @@ function wrapGraphError(err: unknown): never {
 export async function listTriageMessages(ctx: Ctx, query: { status: TriageStatus; cursor?: string; limit: number }) {
   assertTriage(ctx);
   const rows = await prisma.mailMessage.findMany({
-    where: { direction: "INBOUND", status: query.status, ticketId: null },
+    // Reste von E-Mails endgültig gelöschter Tickets (`purgedAt`) erscheinen nie in der Liste.
+    where: { direction: "INBOUND", status: query.status, ticketId: null, purgedAt: null },
     orderBy: [{ receivedAt: "desc" }, { id: "desc" }],
     take: query.limit + 1,
     ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
@@ -96,7 +98,7 @@ export async function getMailMessage(ctx: Ctx, id: string) {
       comment: { select: { attachments: { select: { id: true, fileName: true, mimeType: true, sizeBytes: true }, orderBy: { createdAt: "asc" } } } },
     },
   });
-  if (!m) throw new NotFoundError("E-Mail");
+  if (!m || m.purgedAt) throw new NotFoundError("E-Mail");
   if (m.ticketId ? !hasOrgAccess(ctx.scope, m.organizationId ?? "") : !canTriageMail(ctx)) throw new NotFoundError("E-Mail");
   const sender = normalizeAddress(m.fromAddress);
   return {
@@ -178,9 +180,10 @@ async function buildAssignTarget(ctx: Ctx, input: AssignInput, sender: string): 
   if ("ticketId" in input) {
     const ticket = await prisma.ticket.findFirst({
       where: { AND: [/^\d{1,9}$/.test(input.ticketId) ? { number: Number(input.ticketId) } : { id: input.ticketId }, orgScopeWhere(ctx)] },
-      select: { id: true, number: true, status: true, organizationId: true, mergedIntoId: true },
+      select: { id: true, number: true, status: true, organizationId: true, mergedIntoId: true, deletedAt: true },
     });
     if (!ticket) throw new NotFoundError("Ticket");
+    assertNotInTrash(ticket);
     if (ticket.mergedIntoId) throw new ConflictError(`Ticket #${ticket.number} wurde zusammengeführt. Bitte das Zielticket wählen.`);
     if (ticket.status === "CLOSED") throw new ConflictError(`Ticket #${ticket.number} ist geschlossen. Ordnen Sie die E-Mail dem Kunden zu, um ein neues Ticket anzulegen.`);
     const contact = await prisma.contact.findFirst({ where: { organizationId: ticket.organizationId, isActive: true, email: { equals: sender, mode: "insensitive" } }, select: { id: true } });
@@ -239,7 +242,7 @@ export async function assignMailMessage(ctx: Ctx, id: string, input: AssignInput
   assertTriage(ctx);
   assertCan(ctx, "ticket.write");
   const row = await prisma.mailMessage.findUnique({ where: { id }, include: { mailbox: { select: { id: true, address: true } }, ticket: { select: { id: true, number: true, organizationId: true } } } });
-  if (!row || row.direction !== "INBOUND") throw new NotFoundError("E-Mail");
+  if (!row || row.direction !== "INBOUND" || row.purgedAt) throw new NotFoundError("E-Mail");
 
   if (row.status === "PROCESSED" && row.ticket && row.commentId) {
     const sameTarget = "ticketId" in input ? input.ticketId === row.ticket.id || input.ticketId === String(row.ticket.number) : input.organizationId === row.ticket.organizationId;
@@ -283,8 +286,8 @@ export async function assignMailMessage(ctx: Ctx, id: string, input: AssignInput
 export async function ignoreMailMessage(ctx: Ctx, id: string, input: z.output<typeof ignoreMailSchema>, now = new Date()) {
   assertTriage(ctx);
   const user = requireUser(ctx);
-  const row = await prisma.mailMessage.findUnique({ where: { id }, select: { id: true, direction: true, status: true, ticketId: true, fromAddress: true, subject: true } });
-  if (!row || row.direction !== "INBOUND" || row.ticketId) throw new NotFoundError("E-Mail");
+  const row = await prisma.mailMessage.findUnique({ where: { id }, select: { id: true, direction: true, status: true, ticketId: true, fromAddress: true, subject: true, purgedAt: true } });
+  if (!row || row.direction !== "INBOUND" || row.ticketId || row.purgedAt) throw new NotFoundError("E-Mail");
   if (row.status === "IGNORED") return { id: row.id, status: "IGNORED" as const };
   if (row.status !== "UNASSIGNED") throw new ConflictError("Nur E-Mails im Status „Nicht zugeordnet“ lassen sich aussortieren.");
   const statusReason = `Von ${user.name} aussortiert${input.reason ? `: ${input.reason}` : ""}`;
@@ -306,7 +309,8 @@ export async function reprocessMailMessage(ctx: Ctx, id: string, now = new Date(
   assertTriage(ctx);
   assertCan(ctx, "ticket.write");
   const row = await prisma.mailMessage.findUnique({ where: { id }, include: { mailbox: { select: { id: true, address: true } } } });
-  if (!row || row.direction !== "INBOUND" || row.ticketId) throw new NotFoundError("E-Mail");
+  // Reste von E-Mails endgültig gelöschter Tickets lassen sich nie erneut verarbeiten – sonst käme das Ticket zurück.
+  if (!row || row.direction !== "INBOUND" || row.ticketId || row.purgedAt) throw new NotFoundError("E-Mail");
   if (row.status !== "FAILED" && row.status !== "IGNORED") throw new ConflictError("Nur fehlgeschlagene oder aussortierte E-Mails lassen sich erneut verarbeiten.");
   const existing: ExistingRow = { id: row.id, status: row.status };
 

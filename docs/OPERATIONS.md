@@ -29,6 +29,7 @@ In `.env` setzen:
 | `APP_BIND`, `APP_PORT` | Adresse und Port auf dem Host (Standard `127.0.0.1` und `3000`). Nur ändern, wenn der Reverse Proxy auf einem anderen Rechner läuft – die Anwendung darf nie ohne TLS-Proxy erreichbar sein |
 | `MAX_UPLOAD_MB` | Maximale Dateigröße (Standard 25) – das Limit des Reverse Proxys muss mindestens so groß sein |
 | `AUTO_CLOSE_SOLVED_AFTER_DAYS` | Gelöste Tickets nach N Tagen schließen (0 = aus) |
+| `TICKET_TRASH_RETENTION_DAYS` | So viele Tage bleiben gelöschte Tickets im Papierkorb und lassen sich wiederherstellen; danach löscht der Worker sie endgültig (Standard 30, 1–365) |
 | `LOGO_FETCH_ENABLED` | `true` (Standard): Kundenlogos auf der Website der Kunden-Domain suchen; `false`: keine Abrufe von Kunden-Websites, Logos nur per Hochladen (siehe Abschnitt 8). Die Installationsskripte für Host und Azure setzen den Wert nicht – dort gilt der Standard, abschalten über einen Eintrag in der Umgebungsdatei |
 | `MAIL_MAILBOX` | Adresse des Support-Postfachs in Exchange Online. Leer (Standard): E-Mail-Anbindung ausgeschaltet. Einrichtung, Berechtigung für das Postfach und erster Test: [MAIL.md](MAIL.md) |
 | `MAIL_TICKET_TAG`, `MAIL_SYNC_INTERVAL_SECONDS`, `MAIL_MAX_ATTACHMENTS_MB` | Kürzel der Ticketkennung im Betreff (Standard `SD`), Abstand des Abrufs in Sekunden (Standard 60, mindestens 30), Obergrenze für die Anhänge einer ausgehenden E-Mail in MB (Standard 20) |
@@ -48,7 +49,7 @@ Danach: mit einem Konto aus `INITIAL_ADMIN_EMAILS` anmelden, unter *Verwaltung* 
 | Dienst | Aufgabe | Zustand |
 |---|---|---|
 | `app` | Web-Oberfläche und API | `GET /api/health` liefert 200, wenn die Datenbank erreichbar ist |
-| `worker` | Wiedervorlagen, Fälligkeiten, SLA-Überwachung, Auto-Schließen, Aufräumen, Suche nach Kundenlogos; mit eingerichtetem Postfach Abruf und Versand von E-Mails | Log-Einträge „Job ausgeführt“ |
+| `worker` | Wiedervorlagen, Fälligkeiten, SLA-Überwachung, Auto-Schließen, Leeren des Papierkorbs, Aufräumen, Suche nach Kundenlogos; mit eingerichtetem Postfach Abruf und Versand von E-Mails | Log-Einträge „Job ausgeführt“ |
 | `db` | PostgreSQL 16 (Image mit pgvector; die Erweiterung wird erst ab Phase 3 aktiviert) | Volume `db-data` |
 | `redis` | Job-Planung des Workers | Volume `redis-data` (unkritisch, kann neu aufgebaut werden) |
 | `migrate` | Einmaliger Lauf je Start | muss mit Exit-Code 0 enden |
@@ -148,7 +149,7 @@ Empfohlen: Zugriff zusätzlich auf das Firmennetz bzw. VPN beschränken – die 
 - **E-Mails**: Inhalte eingehender E-Mails gelten als nicht vertrauenswürdig; entfernte Inhalte (auch Zählpixel) werden nie nachgeladen. Gespeichert wird der bereinigte Text jeder verarbeiteten E-Mail – auch aussortierter und nicht zugeordneter – samt Absender, Empfängern und Anhängen übernommener E-Mails; das Original bleibt im Postfach. Einzelheiten: [MAIL.md](MAIL.md), Abschnitt 8.
 - **Zugriff**: Rollen und Kundentrennung siehe [ARCHITECTURE.md](ARCHITECTURE.md), Abschnitt 4. Benutzer lassen sich auf einzelne Kunden beschränken.
 - **Nachvollziehbarkeit**: Audit-Log unter *Verwaltung → Audit-Log* – einschließlich abgelehnter Anmeldungen und jedes Abrufs eines Abrechnungsexports.
-- **Aufbewahrung**: Der Worker entfernt verwaiste Uploads nach 24 Stunden, verarbeitete Outbox-Einträge nach 30 Tagen, gelesene Benachrichtigungen nach 90 Tagen und abgelaufene Sitzungen. Frei konfigurierbare Aufbewahrungs- und Löschfristen für Tickets, E-Mails, Anhänge und Audit-Log gibt es noch nicht; vor dem Produktivbetrieb mit personenbezogenen Kundendaten ist ein Löschkonzept festzulegen. E-Mails werden wie die übrigen Daten ihres Tickets aufbewahrt.
+- **Aufbewahrung**: Der Worker entfernt verwaiste Uploads nach 24 Stunden, verarbeitete Outbox-Einträge nach 30 Tagen, gelesene Benachrichtigungen nach 90 Tagen und abgelaufene Sitzungen. Gelöschte Tickets liegen `TICKET_TRASH_RETENTION_DAYS` Tage (Standard 30) im Papierkorb und werden dann samt Nachrichten, Anhängen (auch den Dateien), E-Mail-Inhalten und Suchindex endgültig gelöscht; Administratoren können das sofort tun. Tickets mit Zeitbuchungen lassen sich nicht löschen (Abrechnungsbelege). Das Audit-Log bleibt dabei unverändert – es enthält zu gelöschten Tickets Nummer, Aktionen und Zeitpunkte, aber keine Inhalte. Frei konfigurierbare Aufbewahrungs- und Löschfristen für Tickets, E-Mails, Anhänge und Audit-Log gibt es noch nicht; vor dem Produktivbetrieb mit personenbezogenen Kundendaten ist ein Löschkonzept festzulegen. E-Mails werden wie die übrigen Daten ihres Tickets aufbewahrt.
 - **KI-Verarbeitung**: Es findet keine statt. Ab Phase 3 laufen alle Modellaufrufe über ein zentrales AI-Gateway mit Datenschutzregeln je Kunde.
 
 ## 9. Abhängigkeiten

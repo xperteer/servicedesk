@@ -49,7 +49,8 @@ export async function listNotifications(ctx: Ctx) {
   // Meldungen zu nicht zugeordneten E-Mails (Absender und Betreff!) sehen nur Benutzer mit vollem Kundenumfang.
   const visible = {
     userId: user.id,
-    OR: [{ ticketId: null, mailMessageId: null }, { ticket: { is: orgScopeWhere(ctx) } }, ...(canTriageMail(ctx) ? [{ ticketId: null, mailMessageId: { not: null } }] : [])],
+    // Tickets im Papierkorb: ihre Benachrichtigungen ruhen (nach dem Wiederherstellen sind sie wieder da).
+    OR: [{ ticketId: null, mailMessageId: null }, { ticket: { is: { ...orgScopeWhere(ctx), deletedAt: null } } }, ...(canTriageMail(ctx) ? [{ ticketId: null, mailMessageId: { not: null } }] : [])],
   };
   const [items, unread] = await Promise.all([
     prisma.notification.findMany({

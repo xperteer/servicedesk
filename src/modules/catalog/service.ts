@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import type { Ctx } from "@/lib/context";
 import { inTransaction, prisma } from "@/lib/db";
+import { env } from "@/lib/env";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/errors";
 import { audit } from "@/modules/audit/audit";
 import { assertCan, can, orgIdWhere, orgScopeWhere, requireUser } from "@/modules/auth/permissions";
@@ -37,6 +38,8 @@ export async function getMeta(ctx: Ctx) {
     tags: tags.map((t) => t.name),
     organizations,
     slaPolicies,
+    /** Gelöschte Tickets bleiben so viele Tage im Papierkorb (TICKET_TRASH_RETENTION_DAYS). */
+    trashRetentionDays: env().TICKET_TRASH_RETENTION_DAYS,
   };
 }
 export type Meta = Awaited<ReturnType<typeof getMeta>>;
@@ -123,7 +126,7 @@ export async function deleteSlaPolicy(ctx: Ctx, id: string) {
   if (!policy) throw new NotFoundError("SLA-Richtlinie");
   if (policy.isDefault) throw new ConflictError("Die Standard-Richtlinie kann nicht gelöscht werden.");
   if (policy._count.contracts > 0) throw new ConflictError("Die Richtlinie wird noch von Supportverträgen verwendet.");
-  const openTickets = await prisma.ticket.count({ where: { slaPolicyId: id, status: { notIn: ["SOLVED", "CLOSED"] } } });
+  const openTickets = await prisma.ticket.count({ where: { slaPolicyId: id, status: { notIn: ["SOLVED", "CLOSED"] }, deletedAt: null } });
   if (openTickets > 0) throw new ConflictError(`Die Richtlinie gilt noch für ${openTickets} offene(s) Ticket(s) und kann erst danach gelöscht werden.`);
   await prisma.slaPolicy.delete({ where: { id } });
   await audit(prisma, ctx, { action: "sla_policy.delete", entityType: "sla_policy", entityId: id, metadata: { name: policy.name } });

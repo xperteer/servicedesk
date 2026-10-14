@@ -14,7 +14,7 @@ Codes: `unauthorized` (401), `forbidden` (403), `not_found` (404), `conflict` (4
 
 | Methode und Pfad | Zweck | Berechtigung |
 |---|---|---|
-| `GET /tickets?filter=<json>&viewId=&sort=&dir=&page=&pageSize=` | Liste mit Filter oder gespeicherter Ansicht. Filterfelder u. a. `q`, `status`, `priority`, `assigneeId`, `organizationId`, `categoryId`, `tags`, `billingStatus`, `sla` , `followUp` (`due`, `scheduled`), `due` (`overdue`, `upcoming`) | `ticket.read` |
+| `GET /tickets?filter=<json>&viewId=&sort=&dir=&page=&pageSize=` | Liste mit Filter oder gespeicherter Ansicht. Filterfelder u. a. `q`, `status`, `priority`, `assigneeId`, `organizationId`, `categoryId`, `tags`, `billingStatus`, `sla` , `followUp` (`due`, `scheduled`), `due` (`overdue`, `upcoming`), `trash` (`true`: nur der Papierkorb; sonst sind gelöschte Tickets ausgeblendet). Sortierung zusätzlich nach `deletedAt` | `ticket.read` |
 | `POST /tickets` | Ticket anlegen (liefert `id`, `number`, `firstCommentId`). Anhänge werden anschließend mit `ticketId` und `commentId = firstCommentId` hochgeladen. `followUpOfTicketId` legt ein Folgeticket mit Verknüpfung an | `ticket.write` |
 | `GET /tickets/:id` | Ticket mit Kunde, Vertrag, SLA, Verknüpfungen, Zeitsummen; seit Phase 2 mit `ccEmails` | `ticket.read` |
 | `PATCH /tickets/:id` | Eigenschaften ändern (Status, Priorität, Bearbeiter, Tags, Fälligkeit, Wiedervorlage, `ccEmails` …). Geschlossene Tickets: 409 | `ticket.write` |
@@ -24,8 +24,16 @@ Codes: `unauthorized` (401), `forbidden` (403), `not_found` (404), `conflict` (4
 | `POST /tickets/:id/merge` | In `targetTicketId` zusammenführen | `ticket.write` |
 | `POST /tickets/:id/links`, `DELETE /tickets/:id/links/:linkId` | Verknüpfung anlegen, entfernen | `ticket.write` |
 | `POST /tickets/bulk` | Massenänderung für bis zu 200 Tickets | `ticket.write` |
+| `DELETE /tickets/:id` | In den Papierkorb verschieben. Antwort `{ id, number, deletedAt, purgeAt }`. 409, wenn das Ticket Zeitbuchungen oder Timer hat, gerade eine E-Mail gesendet wird oder es schon im Papierkorb liegt | `ticket.delete` |
+| `POST /tickets/:id/restore` | Aus dem Papierkorb wiederherstellen. Antwort `{ id, number }`; 409, wenn es nicht im Papierkorb liegt | `ticket.delete` |
+| `POST /tickets/:id/purge` | Aus dem Papierkorb sofort endgültig löschen. Antwort `{ id, number }`; 409, wenn es nicht im Papierkorb liegt | `ticket.purge` (Administratoren) |
+| `POST /tickets/bulk-delete`, `/tickets/bulk-restore`, `/tickets/bulk-purge` | Dasselbe für `{ ticketIds: string[] }` (1–200 interne IDs). Antwort `{ done: number, skipped: { id, reason }[] }` – nicht mögliche Tickets werden mit Grund übersprungen | `ticket.delete` bzw. `ticket.purge` |
 | `GET/POST /views`, `PATCH/DELETE /views/:id` | Gespeicherte Ansichten | `ticket.read` (gemeinsame: `view.manageShared`) |
 | `GET /search?q=` | Globale Suche: Tickets, Kunden, Ansprechpartner | angemeldet |
+
+### Papierkorb
+
+Tickets im Papierkorb erscheinen nur mit `filter.trash = true`. `GET /tickets/:id` und `GET /tickets/:id/timeline` liefern sie weiterhin (Kunde des Tickets vorausgesetzt) – lesend, mit `deletedAt`, `deletedBy: { id, name } | null` und `purgeAt` (Zeitpunkt der endgültigen Löschung; bei nicht gelöschten Tickets jeweils `null`); dieselben drei Felder tragen die Einträge von `GET /tickets`. Jeder schreibende Aufruf zu einem Ticket im Papierkorb antwortet mit 409 `conflict` („Ticket #… liegt im Papierkorb. Stellen Sie es wieder her, um es zu bearbeiten.“). Endgültig gelöschte Tickets liefern 404. Die Aufbewahrungsfrist steht in `GET /meta` unter `trashRetentionDays`; die Rechte `ticket.delete` und `ticket.purge` unter `me.permissions`. Im Verlauf erscheinen zusätzlich die Aktionen `ticket.delete` und `ticket.restore`. Regeln und Begründungen: [ARCHITECTURE.md](ARCHITECTURE.md), Abschnitt 11.
 
 ## Kunden und Verträge
 

@@ -7,15 +7,15 @@ Service-Management-Plattform für die xperteer GmbH. Dieses Repository enthält 
 | Bereich | Enthalten |
 |---|---|
 | Tickets | Nummer, Betreff, Verlauf, Status, Priorität, Kategorie, Tags, Bearbeiter, Ansprechpartner, Vertrag, Fälligkeit, SLA, Abrechnungsstatus |
-| Arbeitsabläufe | Zuweisen, Zusammenführen, Verknüpfen, Folgetickets, Wiedervorlagen, gespeicherte Ansichten, Filter, Massenaktionen |
-| Kommunikation | Öffentliche Antworten, interne Notizen und erfasste Kundennachrichten – strikt getrennt; Anhänge; „Senden als …“ |
+| Arbeitsabläufe | Zuweisen, Zusammenführen, Verknüpfen, Folgetickets, Wiedervorlagen, gespeicherte Ansichten, Filter, Massenaktionen; Löschen in einen Papierkorb (30 Tage wiederherstellbar, danach endgültig gelöscht; sofort endgültig nur durch Administratoren) |
+| Kommunikation | Öffentliche Antworten, interne Notizen und erfasste Kundennachrichten – strikt getrennt; Anhänge; „Senden als …“; große Bilder (Screenshots) erscheinen verkleinert und beim Darüberfahren groß |
 | E-Mail (Phase 2) | Support-Postfach in Exchange Online über Microsoft Graph: eingehende E-Mails werden zu Tickets oder Kundennachrichten (Zuordnung über Ansprechpartner und Kundendomains, Antworten über Nachrichtenbezug und Ticketkennung im Betreff), unbekannte Absender landen im Arbeitsbereich „E-Mail-Eingang“ unter „Nicht zugeordnet“ (zuordnen, aussortieren, erneut verarbeiten), automatische Nachrichten werden aussortiert; öffentliche Antworten gehen auf Wunsch per E-Mail hinaus – mit Empfängern und CC, Betreff- und Signaturvorschau vor dem Senden, Antwortvorlagen, Anhängen und dem Stand des Versands an jeder Antwort („Gesendet“, fehlgeschlagen mit „Erneut senden“). Auf Wunsch erhält der Absender eines neuen Tickets automatisch eine Eingangsbestätigung mit der Ticketnummer (standardmäßig aus; höchstens eine je Adresse und Stunde). Postfach, Verbindungstest, Signatur, Eingangsbestätigung und Antwortvorlagen pflegen Administratoren unter „Verwaltung“ → „E-Mail“. Interne Notizen können technisch nicht versendet werden |
 | Kunden | Kunden, Ansprechpartner, Systemlandschaft, Supportverträge mit Sätzen, Kontingenten und Rundungsregeln; Kundenlogo in Ticketansicht, Ticketliste und Kundenseite – automatisch von der Website der Kunden-Domain geholt (nie über Dienste Dritter) oder hochgeladen |
 | SLA | Richtlinien mit Geschäftszeiten, Reaktions- und Lösungsfristen je Priorität, Pause bei „Wartet auf Kunde“ und „Zurückgestellt“ |
 | Zeiterfassung | Start/Stopp-Timer, manuelle Buchungen, Leistungsarten, individuelle Sätze, Kontingentverbrauch, Freigabe, CSV-Export mit Prüfsumme |
 | Workspace | Schmale Navigation, Ticket-Tabs, dreispaltige Ticketansicht, Editor, globale Suche (Strg+K), Tastaturkürzel, Kontextmenüs, Hell/Dunkel, responsiv |
 | Sicherheit | Entra-ID-Anmeldung, Rollen, Kundentrennung, Audit-Log, CSP, sichere Dateiverarbeitung |
-| Hintergrund | Worker für E-Mail-Abruf und -Versand, Wiedervorlagen, Fälligkeiten, SLA-Überwachung, automatisches Schließen, Logosuche, Aufräumen |
+| Hintergrund | Worker für E-Mail-Abruf und -Versand, Wiedervorlagen, Fälligkeiten, SLA-Überwachung, automatisches Schließen, Leeren des Papierkorbs, Logosuche, Aufräumen |
 
 Noch **nicht** enthalten (spätere Phasen): sämtliche KI-Funktionen (Phasen 3–4), Reporting und SAP-Business-One-Schnittstelle (Phase 5). Die Oberfläche enthält dafür bewusst keine Platzhalter-Schaltflächen.
 

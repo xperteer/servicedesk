@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, BookmarkPlus, ChevronLeft, ChevronRight, Inbox, Link2, PanelLeft, Pencil, Plus, Search, Trash2, UserRoundCheck, X } from "lucide-react";
+import { ArrowDown, ArrowUp, BookmarkPlus, ChevronLeft, ChevronRight, Inbox, Link2, PanelLeft, Pencil, Plus, RotateCcw, Search, Trash2, UserRoundCheck, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import * as React from "react";
@@ -31,14 +31,16 @@ import { apiFetch } from "@/lib/client/api";
 import { useHotkeys } from "@/lib/client/hotkeys";
 import { qk, showError, useBulkUpdate, useCan, useMeta, useTickets, useViews, type MetaDto, type TicketListItemDto, type ViewDto } from "@/lib/client/queries";
 import { useWorkspace } from "@/lib/client/store";
-import { formatRelative } from "@/lib/format";
+import { useBulkTrash, useDeleteTicket, usePurgeTicket, useRestoreTicket, useTrashCount } from "@/lib/client/trash";
+import { formatDate, formatRelative } from "@/lib/format";
 import { BILLING_LABEL, PRIORITY_LABEL, PRIORITY_ORDER, STATUS_LABEL, STATUS_ORDER } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 import type { TicketFilter, TicketSortField } from "@/modules/tickets/schemas";
 
 // ───────────────────────────── URL-Zustand ─────────────────────────────
 
-type ListState = { viewId: string | null; filter: TicketFilter; sort?: TicketSortField; dir?: "asc" | "desc"; page: number };
+/** `trash`: Ansicht „Papierkorb“ (gelöschte Tickets) statt einer gespeicherten Ansicht. */
+type ListState = { viewId: string | null; trash: boolean; filter: TicketFilter; sort?: TicketSortField; dir?: "asc" | "desc"; page: number };
 
 const LIST_KEYS = ["status", "priority", "assignee", "organizationId", "categoryId", "tags", "billingStatus"] as const;
 
@@ -52,6 +54,7 @@ function parseState(sp: URLSearchParams): ListState {
   if (q) filter.q = q;
   return {
     viewId: sp.get("view"),
+    trash: sp.get("trash") === "1",
     filter,
     sort: (sp.get("sort") as TicketSortField | null) ?? undefined,
     dir: (sp.get("dir") as "asc" | "desc" | null) ?? undefined,
@@ -61,7 +64,8 @@ function parseState(sp: URLSearchParams): ListState {
 
 function toSearch(state: ListState): string {
   const sp = new URLSearchParams();
-  if (state.viewId) sp.set("view", state.viewId);
+  if (state.trash) sp.set("trash", "1");
+  else if (state.viewId) sp.set("view", state.viewId);
   for (const key of LIST_KEYS) {
     const values = state.filter[key] as string[] | undefined;
     if (values?.length) sp.set(key, values.join(","));
@@ -111,7 +115,22 @@ function RenameViewForm({ view, onClose }: { view: ViewDto; onClose: () => void 
   );
 }
 
-function ViewsSidebar({ views, activeId, onSelect, onDeleted }: { views: ViewDto[] | undefined; activeId: string | null; onSelect: (id: string) => void; onDeleted: (id: string) => void }) {
+function ViewsSidebar({
+  views,
+  activeId,
+  trashActive,
+  onSelect,
+  onSelectTrash,
+  onDeleted,
+}: {
+  views: ViewDto[] | undefined;
+  activeId: string | null;
+  trashActive: boolean;
+  onSelect: (id: string) => void;
+  onSelectTrash: () => void;
+  onDeleted: (id: string) => void;
+}) {
+  const trashCount = useTrashCount();
   const qc = useQueryClient();
   const confirm = useConfirm();
   const [renaming, setRenaming] = React.useState<ViewDto | null>(null);
@@ -144,7 +163,7 @@ function ViewsSidebar({ views, activeId, onSelect, onDeleted }: { views: ViewDto
             <h2 className="px-2 pb-1 text-[12px] font-medium text-ink-3">{group.title}</h2>
             <ul>
               {group.items.map((view) => {
-                const active = view.id === activeId;
+                const active = !trashActive && view.id === activeId;
                 return (
                   <li key={view.id} className="group relative">
                     <button
@@ -181,6 +200,21 @@ function ViewsSidebar({ views, activeId, onSelect, onDeleted }: { views: ViewDto
           </div>
         ) : null,
       )}
+      {views ? (
+        <div className="border-t border-line pt-3">
+          <button
+            type="button"
+            onClick={onSelectTrash}
+            aria-current={trashActive ? "true" : undefined}
+            className={cn("flex h-7 w-full items-center justify-between gap-2 rounded-md px-2 text-left", trashActive ? "bg-accent-soft font-medium text-accent" : "text-ink-2 hover:bg-surface-2 hover:text-ink")}
+          >
+            <span className="flex items-center gap-1.5 truncate">
+              <Trash2 className="size-3.5 shrink-0" aria-hidden /> Papierkorb
+            </span>
+            <span className={cn("tnum text-[12px]", trashActive ? "text-accent" : "text-ink-3")}>{trashCount.data ?? ""}</span>
+          </button>
+        </div>
+      ) : null}
       <Dialog open={renaming !== null} onOpenChange={(open) => !open && setRenaming(null)}>
         <DialogContent title="Ansicht umbenennen">{renaming ? <RenameViewForm view={renaming} onClose={() => setRenaming(null)} /> : null}</DialogContent>
       </Dialog>
@@ -298,6 +332,13 @@ const COLUMNS: { key: string; label: string; sort?: TicketSortField; className?:
   { key: "updatedAt", label: "Aktualisiert", sort: "updatedAt", className: "hidden w-28 sm:table-cell" },
 ];
 
+/** Papierkorb: statt SLA und letzter Änderung der Termin der endgültigen Löschung und der Zeitpunkt des Löschens. */
+const TRASH_COLUMNS: typeof COLUMNS = [
+  ...COLUMNS.filter((c) => c.key !== "sla" && c.key !== "updatedAt"),
+  { key: "purgeAt", label: "Endgültig am", className: "hidden w-28 xl:table-cell" },
+  { key: "deletedAt", label: "Gelöscht", sort: "deletedAt", className: "hidden w-40 sm:table-cell" },
+];
+
 function TicketRow({
   ticket,
   selected,
@@ -306,6 +347,8 @@ function TicketRow({
   onToggle,
   onOpen,
   onQuick,
+  trash,
+  onTrashAction,
 }: {
   ticket: TicketListItemDto;
   selected: boolean;
@@ -314,6 +357,9 @@ function TicketRow({
   onToggle: (shift: boolean) => void;
   onOpen: () => void;
   onQuick: (changes: { status?: TicketStatus; priority?: TicketPriority; assigneeId?: string | null }) => void;
+  trash: boolean;
+  /** Löschen (aus Listen), Wiederherstellen und Endgültig löschen (im Papierkorb); `null` = ohne Berechtigung. */
+  onTrashAction: { delete: (() => void) | null; restore: (() => void) | null; purge: (() => void) | null };
 }) {
   const confirm = useConfirm();
   const rowRef = React.useRef<HTMLTableRowElement>(null);
@@ -370,63 +416,145 @@ function TicketRow({
           <td className="hidden sm:table-cell">
             <PriorityMark priority={ticket.priority} />
           </td>
-          <td className="hidden xl:table-cell">
-            <SlaBadge sla={ticket.sla} compact />
-          </td>
-          <td className="hidden pr-3 text-ink-3 sm:table-cell" title={new Date(ticket.updatedAt).toLocaleString("de-DE")}>
-            {formatRelative(ticket.updatedAt)}
-          </td>
+          {trash ? (
+            <>
+              <td className="hidden text-ink-3 xl:table-cell">{ticket.purgeAt ? formatDate(ticket.purgeAt) : "–"}</td>
+              <td className="hidden max-w-0 pr-3 text-ink-3 sm:table-cell" title={ticket.deletedAt ? new Date(ticket.deletedAt).toLocaleString("de-DE") : undefined}>
+                <span className="block truncate">
+                  {ticket.deletedAt ? formatRelative(ticket.deletedAt) : "–"}
+                  {ticket.deletedBy ? ` · ${ticket.deletedBy.name}` : ""}
+                </span>
+              </td>
+            </>
+          ) : (
+            <>
+              <td className="hidden xl:table-cell">
+                <SlaBadge sla={ticket.sla} compact />
+              </td>
+              <td className="hidden pr-3 text-ink-3 sm:table-cell" title={new Date(ticket.updatedAt).toLocaleString("de-DE")}>
+                {formatRelative(ticket.updatedAt)}
+              </td>
+            </>
+          )}
         </tr>
       </ContextMenuTrigger>
-      <ContextMenuContent>
-        <ContextMenuItem onSelect={onOpen}>Ticket öffnen</ContextMenuItem>
-        <ContextMenuItem
-          onSelect={() => {
-            void navigator.clipboard.writeText(`${window.location.origin}/tickets/${ticket.number}`);
-            toast.success("Link kopiert");
-          }}
-        >
-          <Link2 /> Link kopieren
-        </ContextMenuItem>
-        <ContextMenuSeparator />
-        <ContextMenuItem disabled={closed || !meId || ticket.assignee?.id === meId} onSelect={() => onQuick({ assigneeId: meId })}>
-          <UserRoundCheck /> Mir zuweisen
-        </ContextMenuItem>
-        <ContextMenuSub>
-          <ContextMenuSubTrigger disabled={closed}>Status ändern</ContextMenuSubTrigger>
-          <ContextMenuSubContent>
-            {STATUS_ORDER.filter((s) => s !== "NEW" && s !== ticket.status).map((s) => (
-              <ContextMenuItem
-                key={s}
-                onSelect={async () => {
-                  if (s !== "CLOSED" || (await confirm(CLOSE_TICKET_CONFIRM()))) onQuick({ status: s });
-                }}
-              >
-                {STATUS_LABEL[s]}
+      {trash ? (
+        <ContextMenuContent>
+          <ContextMenuItem onSelect={onOpen}>Ticket öffnen</ContextMenuItem>
+          {onTrashAction.restore || onTrashAction.purge ? <ContextMenuSeparator /> : null}
+          {onTrashAction.restore ? (
+            <ContextMenuItem onSelect={onTrashAction.restore}>
+              <RotateCcw /> Wiederherstellen
+            </ContextMenuItem>
+          ) : null}
+          {onTrashAction.purge ? (
+            <ContextMenuItem onSelect={onTrashAction.purge} className="text-danger focus:text-danger">
+              <Trash2 /> Endgültig löschen
+            </ContextMenuItem>
+          ) : null}
+        </ContextMenuContent>
+      ) : (
+        <ContextMenuContent>
+          <ContextMenuItem onSelect={onOpen}>Ticket öffnen</ContextMenuItem>
+          <ContextMenuItem
+            onSelect={() => {
+              void navigator.clipboard.writeText(`${window.location.origin}/tickets/${ticket.number}`);
+              toast.success("Link kopiert");
+            }}
+          >
+            <Link2 /> Link kopieren
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem disabled={closed || !meId || ticket.assignee?.id === meId} onSelect={() => onQuick({ assigneeId: meId })}>
+            <UserRoundCheck /> Mir zuweisen
+          </ContextMenuItem>
+          <ContextMenuSub>
+            <ContextMenuSubTrigger disabled={closed}>Status ändern</ContextMenuSubTrigger>
+            <ContextMenuSubContent>
+              {STATUS_ORDER.filter((s) => s !== "NEW" && s !== ticket.status).map((s) => (
+                <ContextMenuItem
+                  key={s}
+                  onSelect={async () => {
+                    if (s !== "CLOSED" || (await confirm(CLOSE_TICKET_CONFIRM()))) onQuick({ status: s });
+                  }}
+                >
+                  {STATUS_LABEL[s]}
+                </ContextMenuItem>
+              ))}
+            </ContextMenuSubContent>
+          </ContextMenuSub>
+          <ContextMenuSub>
+            <ContextMenuSubTrigger disabled={closed}>Priorität ändern</ContextMenuSubTrigger>
+            <ContextMenuSubContent>
+              {[...PRIORITY_ORDER].reverse().filter((p) => p !== ticket.priority).map((p) => (
+                <ContextMenuItem key={p} onSelect={() => onQuick({ priority: p })}>
+                  {PRIORITY_LABEL[p]}
+                </ContextMenuItem>
+              ))}
+            </ContextMenuSubContent>
+          </ContextMenuSub>
+          {onTrashAction.delete ? (
+            <>
+              <ContextMenuSeparator />
+              <ContextMenuItem onSelect={onTrashAction.delete} className="text-danger focus:text-danger">
+                <Trash2 /> Löschen
               </ContextMenuItem>
-            ))}
-          </ContextMenuSubContent>
-        </ContextMenuSub>
-        <ContextMenuSub>
-          <ContextMenuSubTrigger disabled={closed}>Priorität ändern</ContextMenuSubTrigger>
-          <ContextMenuSubContent>
-            {[...PRIORITY_ORDER].reverse().filter((p) => p !== ticket.priority).map((p) => (
-              <ContextMenuItem key={p} onSelect={() => onQuick({ priority: p })}>
-                {PRIORITY_LABEL[p]}
-              </ContextMenuItem>
-            ))}
-          </ContextMenuSubContent>
-        </ContextMenuSub>
-      </ContextMenuContent>
+            </>
+          ) : null}
+        </ContextMenuContent>
+      )}
     </ContextMenu>
   );
 }
 
 // ───────────────────────────── Massenaktionen ─────────────────────────────
 
+/** Papierkorb: Massenaktionen Wiederherstellen und (Administratoren) Endgültig löschen. */
+function TrashBulkBar({ ids, onDone }: { ids: string[]; onDone: () => void }) {
+  const confirm = useConfirm();
+  const canRestore = useCan("ticket.delete");
+  const canPurge = useCan("ticket.purge");
+  const restore = useBulkTrash("restore");
+  const purge = useBulkTrash("purge");
+  const count = ids.length === 1 ? "1 Ticket" : `${ids.length} Tickets`;
+  return (
+    <div role="toolbar" aria-label="Massenaktionen" className="flex flex-wrap items-center gap-2 border-b border-accent/30 bg-accent-soft px-3 py-1.5">
+      <span className="font-medium text-accent">{count} ausgewählt</span>
+      {canRestore ? (
+        <Button size="sm" disabled={restore.isPending} onClick={() => restore.mutate(ids, { onSuccess: onDone })}>
+          <RotateCcw /> Wiederherstellen
+        </Button>
+      ) : null}
+      {canPurge ? (
+        <Button
+          size="sm"
+          variant="danger"
+          disabled={purge.isPending}
+          onClick={async () => {
+            const ok = await confirm({
+              title: `${count} endgültig löschen?`,
+              description: "Nachrichten, Anhänge und Verknüpfungen werden sofort und unwiderruflich gelöscht. Das Audit-Log bleibt erhalten.",
+              confirmLabel: "Endgültig löschen",
+              danger: true,
+            });
+            if (ok) purge.mutate(ids, { onSuccess: onDone });
+          }}
+        >
+          <Trash2 /> Endgültig löschen
+        </Button>
+      ) : null}
+      <Button variant="ghost" size="sm" onClick={onDone} className="ml-auto">
+        <X /> Auswahl aufheben
+      </Button>
+    </div>
+  );
+}
+
 function BulkBar({ ids, meta, onDone }: { ids: string[]; meta: MetaDto | undefined; onDone: () => void }) {
   const bulk = useBulkUpdate();
   const confirm = useConfirm();
+  const canDelete = useCan("ticket.delete");
+  const remove = useBulkTrash("delete");
   const apply = (changes: Parameters<typeof bulk.mutate>[0]["changes"]) => bulk.mutate({ ticketIds: ids, changes }, { onSuccess: onDone });
   const [tag, setTag] = React.useState("");
   return (
@@ -484,6 +612,25 @@ function BulkBar({ ids, meta, onDone }: { ids: string[]; meta: MetaDto | undefin
       >
         <Input value={tag} onChange={(e) => setTag(e.target.value)} placeholder="Tag hinzufügen" aria-label="Tag für Auswahl hinzufügen" className="h-7 w-32 text-[12px]" />
       </form>
+      {canDelete ? (
+        <Button
+          size="sm"
+          variant="danger"
+          disabled={remove.isPending}
+          onClick={async () => {
+            const count = ids.length === 1 ? "1 Ticket" : `${ids.length} Tickets`;
+            const ok = await confirm({
+              title: `${count} löschen?`,
+              description: `${ids.length === 1 ? "Das Ticket kommt" : "Die Tickets kommen"} in den Papierkorb und ${ids.length === 1 ? "wird" : "werden"} nach ${meta?.trashRetentionDays ?? 30} Tagen endgültig gelöscht. Bis dahin lässt sich alles wiederherstellen. Tickets mit Zeitbuchungen oder Timern bleiben bestehen.`,
+              confirmLabel: "In den Papierkorb",
+              danger: true,
+            });
+            if (ok) remove.mutate(ids, { onSuccess: onDone });
+          }}
+        >
+          <Trash2 /> Löschen
+        </Button>
+      ) : null}
       <Button variant="ghost" size="sm" onClick={onDone} className="ml-auto">
         <X /> Auswahl aufheben
       </Button>
@@ -508,9 +655,16 @@ export function TicketListScreen() {
   const defaultViewId = views.data?.find((v) => v.systemKey === "my_unsolved")?.id ?? views.data?.[0]?.id ?? null;
   // Unbekannte Ansicht in der URL (gelöscht oder nicht mehr freigegeben): auf die Standardansicht zurückfallen.
   const viewId = state.viewId && (!views.data || views.data.some((v) => v.id === state.viewId)) ? state.viewId : defaultViewId;
-  const activeView = views.data?.find((v) => v.id === viewId);
-  const sort = state.sort ?? activeView?.sortField ?? "updatedAt";
+  const trash = state.trash;
+  const activeView = trash ? undefined : views.data?.find((v) => v.id === viewId);
+  const sort = state.sort ?? activeView?.sortField ?? (trash ? "deletedAt" : "updatedAt");
   const dir = state.dir ?? activeView?.sortDir ?? "desc";
+  const canDelete = useCan("ticket.delete");
+  const canPurge = useCan("ticket.purge");
+  const confirm = useConfirm();
+  const deleteOne = useDeleteTicket();
+  const restoreOne = useRestoreTicket();
+  const purgeOne = usePurgeTicket();
 
   const [searchText, setSearchText] = React.useState(state.filter.q ?? "");
   const setState = React.useCallback(
@@ -530,7 +684,13 @@ export function TicketListScreen() {
     setLastListUrl(`${pathname}${toSearch(state)}`);
   }, [state, pathname, setLastListUrl]);
 
-  const tickets = useTickets({ viewId: viewId ?? undefined, filter: state.filter, sort: state.sort, dir: state.dir, page: state.page }, views.isSuccess);
+  // Papierkorb: keine gespeicherte Ansicht, nur gelöschte Tickets – standardmäßig zuletzt gelöschte zuerst.
+  const tickets = useTickets(
+    trash
+      ? { filter: { ...state.filter, trash: true }, sort: state.sort ?? "deletedAt", dir: state.dir ?? "desc", page: state.page }
+      : { viewId: viewId ?? undefined, filter: state.filter, sort: state.sort, dir: state.dir, page: state.page },
+    views.isSuccess,
+  );
   const items = tickets.data?.items ?? [];
   const options = useFilterOptions(meta.data);
 
@@ -560,7 +720,7 @@ export function TicketListScreen() {
 
   // Auswahl und Tastaturfokus gelten nur für die aktuelle Liste (Ansicht, Filter, Seite) –
   // wechselt diese, sind beide automatisch leer.
-  const scope = `${viewId ?? ""}|${searchParams.toString()}`;
+  const scope = `${trash ? "trash" : (viewId ?? "")}|${searchParams.toString()}`;
   const [selection, setSelection] = React.useState<{ scope: string; ids: Set<string> }>({ scope, ids: NO_SELECTION });
   const [focus, setFocus] = React.useState({ scope, index: -1 });
   const selected = selection.scope === scope ? selection.ids : NO_SELECTION;
@@ -613,6 +773,28 @@ export function TicketListScreen() {
   const from = total === 0 ? 0 : (state.page - 1) * pageSize + 1;
   const to = Math.min(total, state.page * pageSize);
 
+  const columns = trash ? TRASH_COLUMNS : COLUMNS;
+  const trashActions = (ticket: TicketListItemDto) => ({
+    delete: canDelete
+      ? async () => {
+          const ok = await confirm({
+            title: `Ticket #${ticket.number} löschen?`,
+            description: `Das Ticket kommt in den Papierkorb und wird nach ${meta.data?.trashRetentionDays ?? 30} Tagen endgültig gelöscht. Bis dahin lässt es sich wiederherstellen.`,
+            confirmLabel: "In den Papierkorb",
+            danger: true,
+          });
+          if (ok) deleteOne.mutate(ticket.id, { onSuccess: () => toast.success(`Ticket #${ticket.number} in den Papierkorb verschoben`, { action: { label: "Rückgängig", onClick: () => restoreOne.mutate(ticket.id) } }) });
+        }
+      : null,
+    restore: canDelete ? () => restoreOne.mutate(ticket.id) : null,
+    purge: canPurge
+      ? async () => {
+          const ok = await confirm({ title: `Ticket #${ticket.number} endgültig löschen?`, description: "Nachrichten, Anhänge und Verknüpfungen werden sofort und unwiderruflich gelöscht. Das Audit-Log bleibt erhalten.", confirmLabel: "Endgültig löschen", danger: true });
+          if (ok) purgeOne.mutate(ticket.id);
+        }
+      : null,
+  });
+
   const toggleSort = (field: TicketSortField) => {
     if (sort === field) setState({ sort: field, dir: dir === "asc" ? "desc" : "asc" });
     else setState({ sort: field, dir: field === "updatedAt" || field === "createdAt" || field === "priority" ? "desc" : "asc" });
@@ -625,10 +807,16 @@ export function TicketListScreen() {
         <ViewsSidebar
           views={views.data}
           activeId={viewId}
+          trashActive={trash}
           onSelect={(id) => {
             setSidebarOpen(false);
             clearSearch();
             router.replace(`${pathname}?view=${id}`, { scroll: false });
+          }}
+          onSelectTrash={() => {
+            setSidebarOpen(false);
+            clearSearch();
+            router.replace(`${pathname}?trash=1`, { scroll: false });
           }}
           onDeleted={(id) => {
             // Die gerade angezeigte Ansicht wurde gelöscht: zur Standardansicht wechseln.
@@ -646,8 +834,9 @@ export function TicketListScreen() {
           <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={() => setSidebarOpen((o) => !o)} aria-label="Ansichten ein- oder ausblenden">
             <PanelLeft />
           </Button>
-          <h1 className="truncate text-[15px] font-semibold">{activeView?.name ?? "Tickets"}</h1>
+          <h1 className="truncate text-[15px] font-semibold">{trash ? "Papierkorb" : (activeView?.name ?? "Tickets")}</h1>
           <span className="tnum text-ink-3">{tickets.data ? total : ""}</span>
+          {trash ? <span className="hidden truncate text-[12px] text-ink-3 md:inline">Gelöschte Tickets werden nach {meta.data?.trashRetentionDays ?? 30} Tagen endgültig gelöscht.</span> : null}
           <div className="ml-auto flex items-center gap-2">
             <Button variant="primary" size="sm" onClick={() => router.push("/tickets/new")}>
               <Plus /> Neues Ticket
@@ -674,14 +863,18 @@ export function TicketListScreen() {
               <Button variant="ghost" size="sm" onClick={resetFilters}>
                 Zurücksetzen
               </Button>
-              <Button variant="ghost" size="sm" onClick={() => setSaveOpen(true)}>
-                <BookmarkPlus /> Als Ansicht speichern
-              </Button>
+              {trash ? null : (
+                <Button variant="ghost" size="sm" onClick={() => setSaveOpen(true)}>
+                  <BookmarkPlus /> Als Ansicht speichern
+                </Button>
+              )}
             </>
           ) : null}
         </div>
 
-        {selected.size > 0 ? <BulkBar ids={[...selected]} meta={meta.data} onDone={() => setSelected(new Set())} /> : null}
+        {selected.size > 0 ? (
+          trash ? <TrashBulkBar ids={[...selected]} onDone={() => setSelected(new Set())} /> : <BulkBar ids={[...selected]} meta={meta.data} onDone={() => setSelected(new Set())} />
+        ) : null}
 
         {/* Tabelle */}
         <div className="scroll-thin min-h-0 flex-1 overflow-auto bg-surface">
@@ -697,7 +890,7 @@ export function TicketListScreen() {
                     disabled={items.length === 0}
                   />
                 </th>
-                {COLUMNS.map((col) => (
+                {columns.map((col) => (
                   <th key={col.key} className={cn("font-medium", col.className)} aria-sort={col.sort === sort ? (dir === "asc" ? "ascending" : "descending") : undefined}>
                     {col.sort ? (
                       <button type="button" onClick={() => toggleSort(col.sort!)} className={cn("inline-flex items-center gap-1 hover:text-ink", col.sort === sort && "text-ink")}>
@@ -715,7 +908,7 @@ export function TicketListScreen() {
               {tickets.isLoading || views.isLoading
                 ? Array.from({ length: 12 }, (_, i) => (
                     <tr key={i} className="h-10 border-b border-line">
-                      <td colSpan={COLUMNS.length + 1} className="px-3">
+                      <td colSpan={columns.length + 1} className="px-3">
                         <Skeleton className="h-4" />
                       </td>
                     </tr>
@@ -730,11 +923,20 @@ export function TicketListScreen() {
                       onToggle={(shift) => toggle(index, shift)}
                       onOpen={() => open(ticket)}
                       onQuick={(changes) => quick.mutate({ id: ticket.id, changes })}
+                      trash={trash}
+                      onTrashAction={trashActions(ticket)}
                     />
                   ))}
             </tbody>
           </table>
-          {tickets.isSuccess && items.length === 0 ? (
+          {tickets.isSuccess && items.length === 0 && trash ? (
+            <EmptyState
+              icon={<Trash2 />}
+              title={hasAdHocFilter ? "Keine gelöschten Tickets für diese Filter" : "Der Papierkorb ist leer"}
+              hint={`Gelöschte Tickets erscheinen hier und lassen sich ${meta.data?.trashRetentionDays ?? 30} Tage lang wiederherstellen.`}
+              action={hasAdHocFilter ? <Button onClick={resetFilters}>Filter zurücksetzen</Button> : undefined}
+            />
+          ) : tickets.isSuccess && items.length === 0 ? (
             <EmptyState
               icon={<Inbox />}
               title={hasAdHocFilter ? "Keine Tickets für diese Filter" : "Keine Tickets in dieser Ansicht"}

@@ -13,6 +13,7 @@ import { syncMailbox } from "@/modules/mail/inbound";
 import { sendMailForComment, sendQueuedMail } from "@/modules/mail/outbound";
 import { notify } from "@/modules/notifications/service";
 import { systemUpdateTicket } from "@/modules/tickets/service";
+import { purgeExpiredTickets } from "@/modules/tickets/trash";
 import { slaState } from "@/modules/tickets/sla";
 
 /**
@@ -34,9 +35,9 @@ type Handler<T extends DomainEventType> = (event: EventOf<T>) => Promise<void>;
 const handlers: { [T in DomainEventType]?: Handler<T> } = {
   "ticket.assigned": async (event) => {
     if (!event.assigneeId || event.assigneeId === event.actorUserId) return;
-    const ticket = await prisma.ticket.findUnique({ where: { id: event.ticketId }, select: { assigneeId: true } });
-    // Zwischenzeitlich wieder umgehängt? Dann keine Benachrichtigung.
-    if (!ticket || ticket.assigneeId !== event.assigneeId) return;
+    const ticket = await prisma.ticket.findUnique({ where: { id: event.ticketId }, select: { assigneeId: true, deletedAt: true } });
+    // Zwischenzeitlich wieder umgehängt oder gelöscht? Dann keine Benachrichtigung.
+    if (!ticket || ticket.deletedAt || ticket.assigneeId !== event.assigneeId) return;
     // Die Outbox-ID macht die Benachrichtigung idempotent, falls das Ereignis erneut verarbeitet wird.
     await notify(prisma, { userId: event.assigneeId, type: "TICKET_ASSIGNED", title: "Ihnen wurde ein Ticket zugewiesen", ticketId: event.ticketId, dedupeKey: `assigned:${event.eventId}` });
   },
@@ -93,7 +94,7 @@ async function recipientsFor(assigneeId: string | null, organizationId: string):
 /** Fällige Wiedervorlagen: benachrichtigen und wartende Tickets wieder öffnen. */
 export async function processFollowUps(now = new Date()): Promise<number> {
   const due = await prisma.ticket.findMany({
-    where: { followUpAt: { lte: now }, status: { in: ACTIVE_STATUSES }, mergedIntoId: null },
+    where: { followUpAt: { lte: now }, status: { in: ACTIVE_STATUSES }, mergedIntoId: null, deletedAt: null },
     select: { id: true, organizationId: true, number: true, status: true, assigneeId: true, followUpAt: true, followUpNote: true },
     take: 500,
   });
@@ -124,7 +125,7 @@ export async function processFollowUps(now = new Date()): Promise<number> {
 /** Manuell gesetzte Fälligkeit erreicht: einmalig benachrichtigen. */
 export async function processDueDates(now = new Date()): Promise<number> {
   const due = await prisma.ticket.findMany({
-    where: { dueAt: { lte: now }, status: { in: ACTIVE_STATUSES }, mergedIntoId: null },
+    where: { dueAt: { lte: now }, status: { in: ACTIVE_STATUSES }, mergedIntoId: null, deletedAt: null },
     select: { id: true, organizationId: true, assigneeId: true, dueAt: true },
     take: 500,
   });
@@ -142,7 +143,7 @@ export async function processDueDates(now = new Date()): Promise<number> {
 /** SLA-Überwachung: benachrichtigt einmalig bei gefährdeten und verletzten Fristen. */
 export async function scanSla(now = new Date()): Promise<{ atRisk: number; breached: number }> {
   const tickets = await prisma.ticket.findMany({
-    where: { status: { in: ACTIVE_STATUSES }, mergedIntoId: null, OR: [{ resolutionDueAt: { not: null } }, { firstResponseDueAt: { not: null } }] },
+    where: { status: { in: ACTIVE_STATUSES }, mergedIntoId: null, deletedAt: null, OR: [{ resolutionDueAt: { not: null } }, { firstResponseDueAt: { not: null } }] },
     select: { id: true, organizationId: true, number: true, status: true, assigneeId: true, firstResponseDueAt: true, firstRespondedAt: true, resolutionDueAt: true, slaPausedAt: true, solvedAt: true },
     take: 2000,
   });
@@ -172,7 +173,7 @@ export async function scanSla(now = new Date()): Promise<{ atRisk: number; breac
 export async function autoCloseSolved(now = new Date(), days = env().AUTO_CLOSE_SOLVED_AFTER_DAYS): Promise<number> {
   if (days <= 0) return 0;
   const cutoff = new Date(now.getTime() - days * 86_400_000);
-  const tickets = await prisma.ticket.findMany({ where: { status: "SOLVED", solvedAt: { lte: cutoff } }, select: { id: true, organizationId: true }, take: 500 });
+  const tickets = await prisma.ticket.findMany({ where: { status: "SOLVED", solvedAt: { lte: cutoff }, deletedAt: null }, select: { id: true, organizationId: true }, take: 500 });
   let closed = 0;
   for (const ticket of tickets) {
     try {
@@ -214,6 +215,8 @@ export const JOBS = {
   "due-dates.process": { everyMs: 60_000, run: () => processDueDates() },
   "sla.scan": { everyMs: 5 * 60_000, run: () => scanSla() },
   "tickets.auto-close": { everyMs: 60 * 60_000, run: () => autoCloseSolved() },
+  // Papierkorb: Tickets nach Ablauf der Aufbewahrungsfrist (TICKET_TRASH_RETENTION_DAYS) endgültig löschen.
+  "tickets.purge-trash": { everyMs: 60 * 60_000, run: () => purgeExpiredTickets() },
   // Kundenlogos: angeforderte Suchen (neue Domain) und Nachholen für Kunden ohne Logo; je Lauf höchstens 20 s.
   "logos.fetch": { everyMs: 2 * 60_000, run: () => processLogoQueue() },
   housekeeping: { everyMs: 60 * 60_000, run: () => housekeeping() },

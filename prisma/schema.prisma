@@ -51,6 +51,7 @@ model User {
   organizationAccess UserOrganizationAccess[]
   assignedTickets    Ticket[]                 @relation("TicketAssignee")
   createdTickets     Ticket[]                 @relation("TicketCreator")
+  deletedTickets     Ticket[]                 @relation("TicketDeleter")
   comments           Comment[]
   attachments        Attachment[]
   timeEntries        TimeEntry[]              @relation("TimeEntryUser")
@@ -405,7 +406,13 @@ model Ticket {
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
 
+  /// Papierkorb: gesetzt, solange das Ticket gelöscht ist. Gelöschte Tickets erscheinen nur in der Ansicht
+  /// „Papierkorb“ und werden nach TICKET_TRASH_RETENTION_DAYS Tagen endgültig entfernt (Worker).
+  deletedAt   DateTime?
+  deletedById String?
+
   organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  deletedBy    User?            @relation("TicketDeleter", fields: [deletedById], references: [id], onDelete: SetNull)
   contact      Contact?         @relation(fields: [contactId, organizationId], references: [id, organizationId], onDelete: Restrict)
   contract     SupportContract? @relation(fields: [contractId, organizationId], references: [id, organizationId], onDelete: Restrict)
   assignee     User?            @relation("TicketAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
@@ -432,6 +439,7 @@ model Ticket {
   @@index([followUpAt])
   @@index([resolutionDueAt])
   @@index([createdAt])
+  @@index([deletedAt])
 }
 
 enum CommentVisibility {
@@ -851,6 +859,9 @@ model MailMessage {
   sendRequestedAt   DateTime?
   /// Ausgang: automatische Eingangsbestätigung (statt einer Antwort eines Mitarbeiters).
   isAcknowledgement Boolean       @default(false)
+  /// Eingang: Das Ticket dieser E-Mail wurde endgültig gelöscht. Von der E-Mail bleiben nur die Kennungen
+  /// (Graph-ID, Message-ID), damit sie beim nächsten Abruf nicht erneut zum Ticket wird; Inhalt und Absender sind entfernt.
+  purgedAt          DateTime?
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
 

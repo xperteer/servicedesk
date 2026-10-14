@@ -15,6 +15,7 @@ import { queueOutboundMail } from "@/modules/mail/compose";
 import { indexDocument, parseTicketNumber, searchTicketHits } from "@/modules/search/service";
 import { recomputeBillingStatus } from "@/modules/time/billing-status";
 import { buildTicketOrderBy, buildTicketWhere } from "./filters";
+import { assertNotInTrash, purgeDate } from "./trash";
 import type { bulkUpdateSchema, CommentKind, createCommentSchema, createTicketSchema, TicketFilter, TicketSortField, updateTicketSchema } from "./schemas";
 import { addBusinessMinutes, businessMinutesBetween, slaState, type SlaPolicyLike } from "./sla";
 
@@ -39,6 +40,7 @@ const listInclude = {
   assignee: { select: { id: true, name: true } },
   category: { select: { id: true, name: true, color: true } },
   tags: { select: { tag: { select: { name: true } } } },
+  deletedBy: { select: { id: true, name: true } },
 } satisfies Prisma.TicketInclude;
 
 type ListRow = Prisma.TicketGetPayload<{ include: typeof listInclude }>;
@@ -68,6 +70,10 @@ function toListItem(t: ListRow, now: Date) {
     mergedIntoId: t.mergedIntoId,
     createdAt: t.createdAt,
     updatedAt: t.updatedAt,
+    /** Papierkorb: Zeitpunkt des Löschens, wer gelöscht hat und wann das Ticket endgültig entfernt wird (sonst null). */
+    deletedAt: t.deletedAt,
+    deletedBy: t.deletedBy,
+    purgeAt: t.deletedAt ? purgeDate(t.deletedAt) : null,
   };
 }
 export type TicketListItem = ReturnType<typeof toListItem>;
@@ -85,10 +91,14 @@ function ticketRefWhere(ref: string): Prisma.TicketWhereInput {
   return /^\d{1,9}$/.test(ref) ? { number: Number(ref) } : { id: ref };
 }
 
-/** Lädt ein Ticket anhand von ID oder Nummer – nur innerhalb des zulässigen Kundenumfangs. */
-async function loadTicket(db: Db, ctx: Ctx, ref: string): Promise<CoreTicket> {
+/**
+ * Lädt ein Ticket anhand von ID oder Nummer – nur innerhalb des zulässigen Kundenumfangs. Tickets im Papierkorb sind
+ * schreibgeschützt: Ohne `includeDeleted` (nur für Lesezugriffe) gibt es eine verständliche Meldung (409).
+ */
+async function loadTicket(db: Db, ctx: Ctx, ref: string, options: { includeDeleted?: boolean } = {}): Promise<CoreTicket> {
   const ticket = await db.ticket.findFirst({ where: { AND: [ticketRefWhere(ref), orgScopeWhere(ctx)] }, include: coreInclude });
   if (!ticket) throw new NotFoundError("Ticket");
+  if (!options.includeDeleted) assertNotInTrash(ticket);
   return ticket;
 }
 
@@ -174,7 +184,7 @@ export async function listTickets(
 /** Filterbedingung inklusive Volltextsuche – gemeinsam für Liste und Zähler, damit beide übereinstimmen. */
 async function ticketWhere(ctx: Ctx, filter: TicketFilter, now: Date): Promise<Prisma.TicketWhereInput> {
   const q = filter.q?.trim();
-  const textMatchIds = q ? (await searchTicketHits(ctx, q, 500)).map((h) => h.ticketId) : undefined;
+  const textMatchIds = q ? (await searchTicketHits(ctx, q, 500, prisma, { deleted: filter.trash ? "only" : "exclude" })).map((h) => h.ticketId) : undefined;
   return buildTicketWhere(filter, ctx, { now, textMatchIds, ticketNumber: q ? parseTicketNumber(q) : null });
 }
 
@@ -199,10 +209,12 @@ export async function getTicket(ctx: Ctx, ref: string) {
       },
       slaPolicy: { select: { id: true, name: true } },
       tags: { select: { tag: { select: { name: true } } } },
-      mergedInto: { select: { id: true, number: true, subject: true } },
-      mergedFrom: { select: { id: true, number: true, subject: true } },
-      linksOut: { include: { target: { select: { id: true, number: true, subject: true, status: true, organizationId: true, organization: { select: { name: true } } } } } },
-      linksIn: { include: { source: { select: { id: true, number: true, subject: true, status: true, organizationId: true, organization: { select: { name: true } } } } } },
+      // Tickets im Papierkorb erscheinen weder als Ziel einer Zusammenführung noch als Verknüpfung.
+      mergedInto: { select: { id: true, number: true, subject: true, deletedAt: true } },
+      mergedFrom: { where: { deletedAt: null }, select: { id: true, number: true, subject: true } },
+      linksOut: { where: { target: { deletedAt: null } }, include: { target: { select: { id: true, number: true, subject: true, status: true, organizationId: true, organization: { select: { name: true } } } } } },
+      linksIn: { where: { source: { deletedAt: null } }, include: { source: { select: { id: true, number: true, subject: true, status: true, organizationId: true, organization: { select: { name: true } } } } } },
+      deletedBy: { select: { id: true, name: true } },
     },
   });
   if (!t) throw new NotFoundError("Ticket");
@@ -258,9 +270,13 @@ export async function getTicket(ctx: Ctx, ref: string) {
     followUpNote: t.followUpNote,
     /** Standard-CC-Empfänger für E-Mail-Antworten. */
     ccEmails: t.ccEmails,
-    mergedInto: t.mergedInto,
+    mergedInto: t.mergedInto && !t.mergedInto.deletedAt ? { id: t.mergedInto.id, number: t.mergedInto.number, subject: t.mergedInto.subject } : null,
     mergedFrom: t.mergedFrom,
     links,
+    /** Papierkorb: gesetzt, solange das Ticket gelöscht ist – dann ist es schreibgeschützt. */
+    deletedAt: t.deletedAt,
+    deletedBy: t.deletedBy,
+    purgeAt: t.deletedAt ? purgeDate(t.deletedAt) : null,
     timeTotals: {
       durationMinutes: totals._sum.durationMinutes ?? 0,
       billableMinutes: totals._sum.billableMinutes ?? 0,
@@ -277,7 +293,7 @@ export type TicketDetail = Awaited<ReturnType<typeof getTicket>>;
 /** Verlauf eines Tickets: Nachrichten (öffentlich und intern, klar gekennzeichnet) und Änderungsprotokoll. */
 export async function getTimeline(ctx: Ctx, ref: string) {
   assertCan(ctx, "ticket.read");
-  const ticket = await loadTicket(prisma, ctx, ref);
+  const ticket = await loadTicket(prisma, ctx, ref, { includeDeleted: true });
   const [comments, events] = await Promise.all([
     prisma.comment.findMany({
       where: { ticketId: ticket.id },
@@ -292,7 +308,7 @@ export async function getTimeline(ctx: Ctx, ref: string) {
     prisma.auditLog.findMany({
       where: {
         ticketId: ticket.id,
-        action: { in: ["ticket.create", "ticket.update", "ticket.merge", "ticket.link", "ticket.unlink", "ticket.followup_due", "ticket.auto_close", "time_entry.create", "time_entry.approve", "mail.assign", "mail.retry", "mail.delivery_failed"] },
+        action: { in: ["ticket.create", "ticket.update", "ticket.merge", "ticket.link", "ticket.unlink", "ticket.followup_due", "ticket.auto_close", "ticket.delete", "ticket.restore", "time_entry.create", "time_entry.approve", "mail.assign", "mail.retry", "mail.delivery_failed"] },
       },
       orderBy: { at: "asc" },
       include: { actor: { select: { id: true, name: true } } },
@@ -492,7 +508,7 @@ export async function createTicket(ctx: Ctx, input: CreateTicketData, now = new 
     await indexTicket(tx, ticket);
 
     if (input.followUpOfTicketId) {
-      const origin = await tx.ticket.findFirst({ where: { AND: [{ id: input.followUpOfTicketId, organizationId: organization.id }, orgScopeWhere(ctx)] } });
+      const origin = await tx.ticket.findFirst({ where: { AND: [{ id: input.followUpOfTicketId, organizationId: organization.id, deletedAt: null }, orgScopeWhere(ctx)] } });
       if (!origin) throw new ValidationError("Das Ursprungsticket wurde nicht gefunden oder gehört zu einem anderen Kunden.");
       await tx.ticketLink.create({ data: { sourceId: ticket.id, targetId: origin.id, type: "FOLLOW_UP_OF", createdById: ctx.user?.id ?? null } });
     }
@@ -1075,6 +1091,7 @@ export async function systemUpdateTicket(ctx: Ctx, ticketId: string, patch: Tick
   return inTransaction(prisma, async (tx) => {
     const ticket = await tx.ticket.findUnique({ where: { id: ticketId }, include: coreInclude });
     if (!ticket) throw new NotFoundError("Ticket");
+    assertNotInTrash(ticket);
     return applyTicketPatch(tx, ctx, ticket, patch, now);
   });
 }
@@ -1085,7 +1102,8 @@ export async function systemUpdateTicket(ctx: Ctx, ticketId: string, patch: Tick
  */
 export async function unassignOutOfScope(ctx: Ctx, userId: string, allowedOrganizationIds: string[]): Promise<number> {
   const tickets = await prisma.ticket.findMany({
-    where: { assigneeId: userId, status: { not: "CLOSED" }, organizationId: { notIn: allowedOrganizationIds } },
+    // Tickets im Papierkorb nicht: Beim Wiederherstellen wird die Zuweisung ohnehin geprüft.
+    where: { assigneeId: userId, status: { not: "CLOSED" }, organizationId: { notIn: allowedOrganizationIds }, deletedAt: null },
     select: { id: true },
   });
   for (const ticket of tickets) await systemUpdateTicket(ctx, ticket.id, { assigneeId: null });

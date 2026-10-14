@@ -5,6 +5,10 @@ import type { UserRole } from "@/generated/prisma/enums";
 export const PERMISSIONS = [
   "ticket.read",
   "ticket.write",
+  /** Tickets in den Papierkorb verschieben und wiederherstellen. */
+  "ticket.delete",
+  /** Tickets aus dem Papierkorb sofort endgültig löschen (nur Administratoren). */
+  "ticket.purge",
   "customer.read",
   "customer.write",
   "contract.write",
@@ -23,7 +27,7 @@ export const PERMISSIONS = [
 
 export type Permission = (typeof PERMISSIONS)[number];
 
-const AGENT: Permission[] = ["ticket.read", "ticket.write", "customer.read", "customer.write", "time.read", "time.write"];
+const AGENT: Permission[] = ["ticket.read", "ticket.write", "ticket.delete", "customer.read", "customer.write", "time.read", "time.write"];
 
 export const ROLE_PERMISSIONS: Record<UserRole, ReadonlySet<Permission>> = {
   ADMIN: new Set(PERMISSIONS),

@@ -115,6 +115,8 @@ export const bulkUpdateSchema = z.object({
 export type BulkUpdateInput = z.input<typeof bulkUpdateSchema>;
 
 export const mergeSchema = z.object({ targetTicketId: id });
+/** Papierkorb-Massenaktionen: Löschen, Wiederherstellen, endgültig Löschen. */
+export const ticketIdsSchema = z.object({ ticketIds: z.array(id).min(1).max(200) });
 export const linkSchema = z.object({ targetTicketId: id, type: z.enum(LinkType) });
 
 // ───────────── Filter & Ansichten ─────────────
@@ -141,11 +143,13 @@ export const ticketFilterSchema = z
     inactiveDays: z.number().int().min(1).max(3650),
     /** Zusammengeführte Tickets einschließen (Standard: ausgeblendet) */
     includeMerged: z.boolean(),
+    /** Papierkorb: nur gelöschte Tickets (Standard: gelöschte sind überall ausgeblendet) */
+    trash: z.boolean(),
   })
   .partial();
 export type TicketFilter = z.infer<typeof ticketFilterSchema>;
 
-export const TICKET_SORT_FIELDS = ["number", "subject", "status", "priority", "updatedAt", "createdAt", "resolutionDueAt", "organization", "assignee"] as const;
+export const TICKET_SORT_FIELDS = ["number", "subject", "status", "priority", "updatedAt", "createdAt", "resolutionDueAt", "organization", "assignee", "deletedAt"] as const;
 export const ticketSortFieldSchema = z.enum(TICKET_SORT_FIELDS);
 export type TicketSortField = z.infer<typeof ticketSortFieldSchema>;
 export const sortDirSchema = z.enum(["asc", "desc"]);

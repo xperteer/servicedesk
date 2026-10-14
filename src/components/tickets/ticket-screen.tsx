@@ -1,19 +1,22 @@
 "use client";
 
-import { CopyPlus, GitMerge, Link2, MoreHorizontal, PanelRight } from "lucide-react";
+import { CopyPlus, GitMerge, Link2, MoreHorizontal, PanelRight, RotateCcw, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 import { toast } from "sonner";
 import { BillingBadge, SlaBadge } from "@/components/common/badges";
 import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/ui/confirm";
 import { EmptyState, Skeleton } from "@/components/ui/misc";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/overlays";
 import { ApiError } from "@/lib/client/api";
 import { useHotkeys } from "@/lib/client/hotkeys";
 import { useTicketMail } from "@/lib/client/mail";
-import { useMeta, useTicket, useTimeline, useUpdateTicket, type TicketDto } from "@/lib/client/queries";
+import { useCan, useMeta, useTicket, useTimeline, useUpdateTicket, type TicketDto } from "@/lib/client/queries";
 import { useWorkspace } from "@/lib/client/store";
+import { useDeleteTicket, usePurgeTicket, useRestoreTicket } from "@/lib/client/trash";
+import { formatDate, formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Composer, Timeline, type ComposerHandle } from "./conversation";
 import { CustomerPanel } from "./customer-panel";
@@ -26,7 +29,8 @@ function SubjectField({ ticket }: { ticket: TicketDto }) {
   const update = useUpdateTicket(ticket.number);
   const [editing, setEditing] = React.useState(false);
   const [value, setValue] = React.useState(ticket.subject);
-  const closed = ticket.status === "CLOSED";
+  // Geschlossen oder im Papierkorb: Der Betreff ist nicht mehr änderbar.
+  const closed = ticket.status === "CLOSED" || ticket.deletedAt !== null;
   const commit = () => {
     setEditing(false);
     const next = value.trim();
@@ -63,6 +67,61 @@ function SubjectField({ ticket }: { ticket: TicketDto }) {
   );
 }
 
+/** Hinweis an einem Ticket im Papierkorb – mit Wiederherstellen und (für Administratoren) Endgültig löschen. */
+function TrashBanner({ ticket }: { ticket: TicketDto }) {
+  const router = useRouter();
+  const confirm = useConfirm();
+  const canRestore = useCan("ticket.delete");
+  const canPurge = useCan("ticket.purge");
+  const restore = useRestoreTicket();
+  const purge = usePurgeTicket();
+  const closeTab = useWorkspace((s) => s.closeTab);
+  if (!ticket.deletedAt || !ticket.purgeAt) return null;
+  return (
+    <div role="region" aria-label="Papierkorb" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-danger/30 bg-danger-soft px-4 py-2 text-[13px]">
+      <Trash2 className="size-4 shrink-0 text-danger" aria-hidden />
+      <p className="min-w-0 flex-1">
+        <span className="font-semibold text-danger">Im Papierkorb – wird am {formatDate(ticket.purgeAt)} endgültig gelöscht.</span>{" "}
+        <span className="text-ink-2">
+          Gelöscht am {formatDateTime(ticket.deletedAt)}
+          {ticket.deletedBy ? ` von ${ticket.deletedBy.name}` : ""}. Bis dahin ist das Ticket schreibgeschützt.
+        </span>
+      </p>
+      <div className="flex gap-1.5">
+        {canRestore ? (
+          <Button size="sm" variant="primary" disabled={restore.isPending} onClick={() => restore.mutate(ticket.id)}>
+            <RotateCcw /> Wiederherstellen
+          </Button>
+        ) : null}
+        {canPurge ? (
+          <Button
+            size="sm"
+            variant="danger"
+            disabled={purge.isPending}
+            onClick={async () => {
+              const ok = await confirm({
+                title: `Ticket #${ticket.number} endgültig löschen?`,
+                description: "Nachrichten, Anhänge und Verknüpfungen werden sofort und unwiderruflich gelöscht. Das Audit-Log bleibt erhalten.",
+                confirmLabel: "Endgültig löschen",
+                danger: true,
+              });
+              if (!ok) return;
+              purge.mutate(ticket.id, {
+                onSuccess: () => {
+                  closeTab(ticket.number);
+                  router.push("/tickets?trash=1");
+                },
+              });
+            }}
+          >
+            <Trash2 /> Endgültig löschen
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 /** Dreispaltige Ticketansicht: Eigenschaften, Verlauf mit Editor, Kontext (Zeit und Kunde). */
 export function TicketScreen({ number }: { number: number }) {
   const router = useRouter();
@@ -79,11 +138,18 @@ export function TicketScreen({ number }: { number: number }) {
   const [linkOpen, setLinkOpen] = React.useState(false);
   const [mergeOpen, setMergeOpen] = React.useState(false);
   const [contextOpen, setContextOpen] = React.useState(false);
+  const confirm = useConfirm();
+  const canDelete = useCan("ticket.delete");
+  const remove = useDeleteTicket();
+  const restore = useRestoreTicket();
+  const lastListUrl = useWorkspace((s) => s.lastListUrl);
 
   const data = ticket.data;
   React.useEffect(() => {
-    if (data) openTab({ number: data.number, subject: data.subject });
-  }, [data, openTab]);
+    // Tickets im Papierkorb bekommen keinen Tab (und verlieren ihn beim Löschen).
+    if (data && !data.deletedAt) openTab({ number: data.number, subject: data.subject });
+    if (data?.deletedAt) closeTab(data.number);
+  }, [data, openTab, closeTab]);
 
   const notFound = ticket.error instanceof ApiError && ticket.error.status === 404;
   React.useEffect(() => {
@@ -97,7 +163,8 @@ export function TicketScreen({ number }: { number: number }) {
       a: () => data && data.status !== "CLOSED" && meta.data && data.assignee?.id !== meta.data.me.id && update.mutate({ assigneeId: meta.data.me.id }),
       t: () => timeRef.current?.toggleTimer(),
     },
-    Boolean(data),
+    // Im Papierkorb ist das Ticket schreibgeschützt – keine Tastaturkürzel für Änderungen.
+    Boolean(data) && !data?.deletedAt,
   );
 
   if (notFound) {
@@ -125,6 +192,24 @@ export function TicketScreen({ number }: { number: number }) {
   }
 
   const closed = data.status === "CLOSED";
+  const deleted = data.deletedAt !== null;
+  const moveToTrash = async () => {
+    const days = meta.data?.trashRetentionDays ?? 30;
+    const ok = await confirm({
+      title: `Ticket #${data.number} löschen?`,
+      description: `Das Ticket kommt in den Papierkorb und wird nach ${days} Tagen endgültig gelöscht. Bis dahin lässt es sich wiederherstellen.`,
+      confirmLabel: "In den Papierkorb",
+      danger: true,
+    });
+    if (!ok) return;
+    remove.mutate(data.id, {
+      onSuccess: () => {
+        closeTab(data.number);
+        toast.success(`Ticket #${data.number} in den Papierkorb verschoben`, { action: { label: "Rückgängig", onClick: () => restore.mutate(data.id) } });
+        router.push(lastListUrl);
+      },
+    });
+  };
 
   return (
     <div className="flex h-full flex-col">
@@ -134,7 +219,7 @@ export function TicketScreen({ number }: { number: number }) {
         <span className="tnum shrink-0 pl-1 text-ink-3 max-sm:pt-px">#{data.number}</span>
         <SubjectField key={data.subject} ticket={data} />
         <div className="flex shrink-0 items-center gap-1.5 max-sm:w-full max-sm:pl-1">
-          <SlaBadge sla={data.sla} />
+          {deleted ? null : <SlaBadge sla={data.sla} />}
           {data.billingStatus !== "NO_TIME" ? (
             <span className="hidden items-center gap-1 text-[12px] text-ink-3 sm:flex">
               Abrechnung <BillingBadge status={data.billingStatus} />
@@ -150,16 +235,20 @@ export function TicketScreen({ number }: { number: number }) {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => setLinkOpen(true)}>
-                <Link2 /> Mit Ticket verknüpfen
-              </DropdownMenuItem>
-              <DropdownMenuItem disabled={closed} onSelect={() => setMergeOpen(true)}>
-                <GitMerge /> In anderes Ticket zusammenführen
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => router.push(`/tickets/new?followUpOf=${data.number}`)}>
-                <CopyPlus /> Folgeticket anlegen
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
+              {!deleted ? (
+                <>
+                  <DropdownMenuItem onSelect={() => setLinkOpen(true)}>
+                    <Link2 /> Mit Ticket verknüpfen
+                  </DropdownMenuItem>
+                  <DropdownMenuItem disabled={closed} onSelect={() => setMergeOpen(true)}>
+                    <GitMerge /> In anderes Ticket zusammenführen
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => router.push(`/tickets/new?followUpOf=${data.number}`)}>
+                    <CopyPlus /> Folgeticket anlegen
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                </>
+              ) : null}
               <DropdownMenuItem
                 onSelect={() => {
                   void navigator.clipboard.writeText(`${window.location.origin}/tickets/${data.number}`);
@@ -168,10 +257,20 @@ export function TicketScreen({ number }: { number: number }) {
               >
                 Link kopieren
               </DropdownMenuItem>
+              {canDelete && !deleted ? (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => void moveToTrash()} className="text-danger focus:text-danger">
+                    <Trash2 /> Löschen
+                  </DropdownMenuItem>
+                </>
+              ) : null}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
       </div>
+
+      <TrashBanner ticket={data} />
 
       {data.mergedInto ? (
         <div className="border-b border-line bg-surface-2 px-4 py-1.5 text-[12px] text-ink-2">
@@ -193,8 +292,8 @@ export function TicketScreen({ number }: { number: number }) {
 
           {/* Mitte: Verlauf und Editor */}
           <section className="flex min-w-0 flex-1 flex-col max-md:h-[76dvh] max-md:flex-none" aria-label="Unterhaltung">
-            <Timeline timeline={timeline.data} loading={timeline.isLoading} ticketNumber={data.number} />
-            <Composer ref={composerRef} ticket={data} />
+            <Timeline timeline={timeline.data} loading={timeline.isLoading} ticketNumber={data.number} readOnly={deleted} />
+            {deleted ? null : <Composer ref={composerRef} ticket={data} />}
           </section>
         </div>
 
@@ -206,7 +305,7 @@ export function TicketScreen({ number }: { number: number }) {
           )}
           aria-label="Zeiterfassung und Kunde"
         >
-          <TimePanel ref={timeRef} ticket={data} />
+          {deleted ? null : <TimePanel ref={timeRef} ticket={data} />}
           <CustomerPanel ticket={data} />
         </aside>
       </div>

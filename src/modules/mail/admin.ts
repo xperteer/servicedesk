@@ -25,10 +25,11 @@ export async function getMailStatus(ctx: Ctx) {
   const tickets = can(ctx, "ticket.read");
   const scope = orgScopeWhere(ctx);
   const [unassigned, failedInbound, failedOutbound, queuedOutbound] = await Promise.all([
-    triage ? prisma.mailMessage.count({ where: { direction: "INBOUND", status: "UNASSIGNED", ticketId: null } }) : 0,
-    triage ? prisma.mailMessage.count({ where: { direction: "INBOUND", status: "FAILED", ticketId: null } }) : 0,
-    tickets ? prisma.mailMessage.count({ where: { direction: "OUTBOUND", status: "FAILED", ...scope } }) : 0,
-    tickets ? prisma.mailMessage.count({ where: { direction: "OUTBOUND", status: { in: ["QUEUED", "SENDING"] }, ...scope } }) : 0,
+    triage ? prisma.mailMessage.count({ where: { direction: "INBOUND", status: "UNASSIGNED", ticketId: null, purgedAt: null } }) : 0,
+    triage ? prisma.mailMessage.count({ where: { direction: "INBOUND", status: "FAILED", ticketId: null, purgedAt: null } }) : 0,
+    // E-Mails von Tickets im Papierkorb zählen nicht mit.
+    tickets ? prisma.mailMessage.count({ where: { direction: "OUTBOUND", status: "FAILED", ...scope, ticket: { is: { deletedAt: null } } } }) : 0,
+    tickets ? prisma.mailMessage.count({ where: { direction: "OUTBOUND", status: { in: ["QUEUED", "SENDING"] }, ...scope, ticket: { is: { deletedAt: null } } } }) : 0,
   ]);
   return {
     /** false: `MAIL_MAILBOX` ist nicht gesetzt – kein Abruf, kein Versand. */

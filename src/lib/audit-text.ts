@@ -1,4 +1,4 @@
-import { formatBytes, formatDateTime, formatMinutes, formatMoney } from "@/lib/format";
+import { formatBytes, formatDate, formatDateTime, formatMinutes, formatMoney } from "@/lib/format";
 import {
   AUDIT_FIELD_LABEL,
   CHANNEL_LABEL,
@@ -36,6 +36,9 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   "ticket.unlink": "Verknüpfung entfernt",
   "ticket.followup_due": "Wiedervorlage fällig",
   "ticket.auto_close": "Ticket automatisch geschlossen",
+  "ticket.delete": "Ticket in den Papierkorb verschoben",
+  "ticket.restore": "Ticket wiederhergestellt",
+  "ticket.purge": "Ticket endgültig gelöscht",
   "comment.create": "Nachricht geschrieben",
   "attachment.upload": "Anhang hochgeladen",
   "attachment.delete": "Anhang entfernt",
@@ -195,6 +198,22 @@ export function describeAuditEntry(entry: AuditEntryLike): string {
     case "ticket.auto_close":
       parts.push(`${plural(Number(m.afterDays), "Tag", "Tage")} nach „Gelöst“`);
       break;
+    case "ticket.delete":
+      parts.push(`#${text("number")}`);
+      if (m.purgeAt) parts.push(`endgültige Löschung am ${formatDate(text("purgeAt"))}`);
+      break;
+    case "ticket.restore":
+      parts.push(`#${text("number")} aus dem Papierkorb`);
+      if (m.unassigned) parts.push(`Zuweisung an ${text("unassigned")} aufgehoben (kein Zugriff mehr)`);
+      break;
+    case "ticket.purge": {
+      parts.push(`#${text("number")}`, m.reason === "retention" ? "nach Ablauf der Aufbewahrungsfrist im Papierkorb" : "sofort aus dem Papierkorb");
+      const attachments = Number(m.attachments ?? 0);
+      const mails = Number(m.mails ?? 0);
+      if (attachments > 0) parts.push(plural(attachments, "Anhang", "Anhänge"));
+      if (mails > 0) parts.push(plural(mails, "E-Mail", "E-Mails"));
+      break;
+    }
     case "comment.create": {
       parts.push(COMMENT_KIND_LABEL[text("kind")] ?? text("kind"));
       const attachments = Number(m.attachments ?? 0);

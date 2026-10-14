@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AUDIT_ACTION_LABEL, auditActionLabel, auditValue, describeAuditEntry } from "./audit-text";
-import { formatDateTime } from "./format";
+import { formatDate, formatDateTime } from "./format";
 
 /** Währungsbeträge enthalten ein geschütztes Leerzeichen vor dem Euro-Zeichen. */
 const plain = (text: string) => text.replace(/\u00a0/g, " ");
@@ -15,7 +15,7 @@ describe("Audit-Log: lesbare Darstellung", () => {
   it("kennt eine Bezeichnung für jede Aktion, die die Anwendung protokolliert", () => {
     const written = [
       "auth.login", "auth.login_denied", "auth.logout",
-      "ticket.create", "ticket.update", "ticket.merge", "ticket.link", "ticket.unlink", "ticket.followup_due", "ticket.auto_close",
+      "ticket.create", "ticket.update", "ticket.merge", "ticket.link", "ticket.unlink", "ticket.followup_due", "ticket.auto_close", "ticket.delete", "ticket.restore", "ticket.purge",
       "comment.create", "attachment.upload", "attachment.delete",
       "time_entry.create", "time_entry.update", "time_entry.delete", "time_entry.approve", "time_entry.unapprove",
       "export.create", "export.download",
@@ -53,6 +53,13 @@ describe("Audit-Log: lesbare Darstellung", () => {
     expect(plain(describeAuditEntry({ action: "export.create", metadata: { number: 3, entryCount: 1, totalBillableMinutes: 30, totalAmountCents: 6250 } }))).toBe("Export 3; 1 Buchung; 0:30 h; 62,50 €");
     expect(describeAuditEntry({ action: "time_entry.update", changes: { billable: { from: true, to: false }, description: { from: "alt", to: "neu" } } })).toBe("Abrechenbar: ja → nein; Tätigkeit: alt → neu");
     expect(auditValue("followUpAt", "2026-10-11T07:00:00.000Z")).toBe(formatDateTime("2026-10-11T07:00:00.000Z"));
+  });
+
+  it("beschreibt Papierkorb, Wiederherstellen und endgültiges Löschen", () => {
+    expect(describeAuditEntry({ action: "ticket.delete", metadata: { number: 1042, purgeAt: "2026-11-14T10:00:00.000Z" } })).toBe(`#1042; endgültige Löschung am ${formatDate("2026-11-14T10:00:00.000Z")}`);
+    expect(describeAuditEntry({ action: "ticket.restore", metadata: { number: 1042, deletedAt: "2026-10-15T10:00:00.000Z", unassigned: "Kim Beispiel" } })).toBe("#1042 aus dem Papierkorb; Zuweisung an Kim Beispiel aufgehoben (kein Zugriff mehr)");
+    expect(describeAuditEntry({ action: "ticket.purge", metadata: { number: 1042, reason: "retention", attachments: 2, mails: 1 } })).toBe("#1042; nach Ablauf der Aufbewahrungsfrist im Papierkorb; 2 Anhänge; 1 E-Mail");
+    expect(describeAuditEntry({ action: "ticket.purge", metadata: { number: 7, reason: "manual", attachments: 0, mails: 0 } })).toBe("#7; sofort aus dem Papierkorb");
   });
 
   it("beschreibt die Aktionen zum Kundenlogo", () => {

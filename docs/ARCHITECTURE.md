@@ -33,7 +33,7 @@ Jede Service-Funktion erhält als erstes Argument einen `Ctx` (`src/lib/context.
 | Modul | Aufgabe | Wichtige Dateien |
 |---|---|---|
 | `auth` | Entra-ID-Anmeldung (OIDC, PKCE), Sitzungen, Rollen, Kundentrennung | `entra.ts`, `session.ts`, `permissions.ts` |
-| `tickets` | Tickets, Nachrichten, Statusregeln, SLA, Zusammenführen, Verknüpfen, Ansichten, Filter | `service.ts`, `sla.ts`, `filters.ts`, `views.ts`, `schemas.ts` |
+| `tickets` | Tickets, Nachrichten, Statusregeln, SLA, Zusammenführen, Verknüpfen, Ansichten, Filter, Papierkorb (Abschnitt 11) | `service.ts`, `sla.ts`, `filters.ts`, `views.ts`, `schemas.ts`, `trash.ts` |
 | `organizations` | Kunden und Ansprechpartner | `service.ts`, `schemas.ts` |
 | `logos` | Kundenlogos: Suche auf der Website der Kunden-Domain (SSRF-geschützt), Prüfung am Inhalt, Ablage, Hochladen, Entfernen (Abschnitt 10) | `net.ts`, `image.ts`, `fetch.ts`, `service.ts` |
 | `contracts` | Supportverträge und Sätze | `service.ts` |
@@ -97,9 +97,11 @@ Fachliche Kernregeln sind doppelt abgesichert: in der Service-Schicht (mit verst
 | Ein Exportstapel ändert sich nach dem Befüllen nicht mehr | keine Funktion dafür | Trigger `ExportBatch_guard` |
 | Audit-Einträge werden nie geändert oder gelöscht | nur Einfügen | Trigger `AuditLog_immutable` |
 | Höchstens ein laufender Timer je Benutzer | laufender Timer wird pausiert | Partieller Unique-Index |
+| Tickets im Papierkorb sind schreibgeschützt und überall ausgeblendet | `assertNotInTrash` bei jedem schreibenden Zugriff, `deletedAt: null` in allen Abfragen (Abschnitt 11) | CHECK `Ticket_deleted_by_requires_deleted_at` |
+| Von E-Mails endgültig gelöschter Tickets bleiben nur Kennungen | Endgültiges Löschen (`trash.ts`) | CHECK `MailMessage_purged_has_no_ticket` |
 | Höchstens ein Standardvertrag je Kunde, eine Standard-SLA-Richtlinie | Umschalten im Service | Partielle Unique-Indizes |
 
-Trigger, CHECK-Constraints und partielle Indizes stehen in der Migration `20261012170100_integrity_and_search`, die der E-Mail-Anbindung in `20261013160000_mail` – weil sie sich im Prisma-Schema nicht ausdrücken lassen.
+Trigger, CHECK-Constraints und partielle Indizes stehen in der Migration `20261012170100_integrity_and_search`, die der E-Mail-Anbindung in `20261013160000_mail`, die des Papierkorbs in `20261015120000_ticket_trash` – weil sie sich im Prisma-Schema nicht ausdrücken lassen.
 
 ### Ticketstatus
 
@@ -134,7 +136,7 @@ Eine Richtlinie definiert Geschäftszeiten (Zeitzone, Wochentage, Beginn/Ende) u
 
 ### Rechte der Rolle „Agent“ bei kaufmännischen Daten
 
-Agenten bearbeiten Tickets, Kunden, Ansprechpartner und eigene Zeiten. Administratoren vorbehalten sind: Supportverträge und alle Stundensätze (auch der Standard-Stundensatz am Kunden), Freigabe fremder Zeitbuchungen, Abrechnungsexport, Stammdaten, Benutzer, geteilte Ansichten und das Audit-Log. Benutzer mit eingeschränktem Kundenzugriff können außerdem keine Kunden anlegen und weder Kundennummer noch E-Mail-Domains ändern, weil diese Angaben kundenübergreifend wirken.
+Agenten bearbeiten Tickets, Kunden, Ansprechpartner und eigene Zeiten. Administratoren vorbehalten sind: Supportverträge und alle Stundensätze (auch der Standard-Stundensatz am Kunden), Freigabe fremder Zeitbuchungen, Abrechnungsexport, Stammdaten, Benutzer, geteilte Ansichten, das Audit-Log und das sofortige endgültige Löschen von Tickets aus dem Papierkorb (in den Papierkorb verschieben und wiederherstellen dürfen auch Agenten). Benutzer mit eingeschränktem Kundenzugriff können außerdem keine Kunden anlegen und weder Kundennummer noch E-Mail-Domains ändern, weil diese Angaben kundenübergreifend wirken.
 
 ## 4. Sicherheit
 
@@ -172,6 +174,7 @@ Fachliche Ereignisse (`ticket.created`, `ticket.updated`, `ticket.assigned`, `ti
 | `due-dates.process` | 1 min | Erreichte Fälligkeitstermine einmalig melden |
 | `sla.scan` | 5 min | Gefährdete und verletzte Fristen einmalig melden |
 | `tickets.auto-close` | 1 h | Gelöste Tickets nach Frist schließen |
+| `tickets.purge-trash` | 1 h | Tickets, die länger als `TICKET_TRASH_RETENTION_DAYS` (Standard 30) im Papierkorb liegen, endgültig löschen (Abschnitt 11) |
 | `logos.fetch` | 2 min | Kundenlogos suchen: angeforderte Suchen (neue Domain) und – höchstens alle 7 Tage – Kunden ohne Logo; je Lauf höchstens 5 Kunden und 20 s (Abschnitt 10) |
 | `housekeeping` | 1 h | Verwaiste Uploads, abgelaufene Sitzungen, alte Outbox-Einträge und gelesene Benachrichtigungen entfernen |
 
@@ -438,4 +441,32 @@ Die Domain stammt letztlich aus nicht vertrauenswürdigen Daten (Absender eingeh
 | Auslieferung | `GET /api/v1/organizations/:id/logo` nur angemeldet und im Kundenumfang, mit festem Typ, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cross-Origin-Resource-Policy: same-origin`; zwischengespeichert nur privat, die Adresse enthält die Prüfsumme |
 
 Proxy-Variablen der Umgebung werden für diese Abrufe nicht verwendet, weil die Prüfung der Zieladresse sonst beim Proxy läge. Getestet ist das mit Unit-Tests (Adressbereiche, URL-Regeln, Formaterkennung, Auswahl der Icons) und gegen einen lokalen HTTPS-Server mit eingesetzter Namensauflösung (`tests/integration/logos.test.ts`) – nicht gegen echte Websites.
+
+## 11. Papierkorb für Tickets
+
+„Löschen“ (Ticketansicht → „Weitere Aktionen“, Kontextmenü und Massenaktion der Ticketliste) verschiebt ein Ticket in den Papierkorb: `Ticket.deletedAt` und `deletedById` werden gesetzt, sonst ändert sich nichts. Wiederherstellen setzt beides zurück. Nach `TICKET_TRASH_RETENTION_DAYS` Tagen (Standard 30) löscht der Worker das Ticket endgültig; Administratoren können das im Papierkorb sofort tun. Rechte: `ticket.delete` (Löschen und Wiederherstellen – Agenten und Administratoren), `ticket.purge` (endgültig löschen – nur Administratoren). Jeder Schritt steht im Audit-Log (`ticket.delete`, `ticket.restore`, `ticket.purge`).
+
+### Ausgeblendet heißt: überall
+
+Gelöschte Tickets erscheinen nur in der Ansicht „Papierkorb“ der Ticketliste (`filter.trash = true`). Ausgeblendet sind sie in allen Ticketlisten und gespeicherten Ansichten samt Zählern, in der Volltext- und der globalen Suche, bei Verknüpfungen und Zusammenführungen anderer Tickets, auf der Kundenseite (Zähler, offene Tickets), in Benachrichtigungen (sie ruhen und sind nach dem Wiederherstellen wieder da), im Ausgang und in den Zählern des E-Mail-Eingangs sowie in den Jobs des Workers (Wiedervorlagen, Fälligkeiten, SLA-Überwachung, Auto-Schließen, Benachrichtigung bei Zuweisung). Direkt geöffnet zeigt die Ticketansicht das Ticket schreibgeschützt mit dem Hinweis „Im Papierkorb – wird am … endgültig gelöscht“; jeder schreibende Aufruf (Eigenschaften, Nachrichten, Anhänge, Zeiten, Timer, Verknüpfen, Zusammenführen, E-Mail zuordnen oder erneut senden) endet mit 409 und dieser Meldung. Ein Kundenportal oder eine Ticketausgabe für Kunden gibt es nicht; der Abrechnungsexport enthält nur Zeitbuchungen, und die verhindern das Löschen (unten).
+
+### Was das Löschen verhindert
+
+| Lage | Entscheidung | Begründung |
+|---|---|---|
+| Zeitbuchungen – gleich welchen Status | Löschen abgelehnt: „Zeiten vorher entfernen“ (bei exportierten: das Ticket bleibt) | Freigegebene und exportierte Buchungen sind Abrechnungsbelege, exportierte lassen sich gar nicht löschen. Auch Entwürfe sind erfasste Arbeitszeit: Sie würden beim endgültigen Löschen stillschweigend verloren gehen und stünden bis dahin ohne sichtbares Ticket in der Zeiterfassung. Wer wirklich löschen will, nimmt Freigaben zurück und löscht die Buchungen – bewusst und protokolliert |
+| Timer (laufend oder pausiert) | Löschen abgelehnt, mit Namen des Mitarbeiters | Ein Timer enthält noch nicht gebuchte Arbeitszeit; erst stoppen und buchen oder verwerfen |
+| E-Mail wird gerade gesendet (`QUEUED`, `SENDING`) | Löschen abgelehnt, bis der Versand abgeschlossen ist | Eine Antwort ist unterwegs; danach kann gelöscht werden |
+| Zusammengeführtes Quellticket | erlaubt | Es enthält nur noch die Systemnotiz; Nachrichten und Zeiten liegen im Zielticket |
+| Zielticket einer Zusammenführung, verknüpfte Tickets | erlaubt | Die Verweise der anderen Tickets werden ausgeblendet; beim endgültigen Löschen entfallen Verknüpfungen, Quelltickets verlieren den Verweis |
+
+Beim Wiederherstellen wird die Zuweisung aufgehoben, wenn der Bearbeiter inzwischen deaktiviert ist oder keinen Zugriff mehr auf den Kunden hat.
+
+### Endgültig löschen
+
+In einer Transaktion (Zeile gesperrt, Zustand erneut geprüft): Anhänge, ausgehende E-Mails, Nachrichten, Suchindex, Tags, Verknüpfungen, Benachrichtigungen und das Ticket selbst werden gelöscht; Quelltickets verlieren den Verweis auf das Zielticket. Eingegangene E-Mails werden nicht gelöscht, sondern auf ihre Kennungen reduziert (`MailMessage.purgedAt`: Graph-ID, Message-ID, Absenderadresse und Eingangszeit bleiben – genau das, woran der Abruf eine bereits übernommene E-Mail erkennt; Betreff, Text, Empfänger und Kopfzeilen werden geleert). So wird die E-Mail beim nächsten Abruf oder nach einem Neubeginn der Synchronisation nicht erneut zum Ticket; die Reste erscheinen in keiner Liste und lassen sich nicht erneut verarbeiten. Erst nach dem Abschluss der Transaktion werden die Dateien der Anhänge aus der Ablage entfernt (schlägt das fehl, bleibt nur eine verwaiste Datei, nie ein Verweis ins Leere).
+
+Das Audit-Log bleibt vollständig: `AuditLog.ticketId` ist eine einfache Spalte ohne Fremdschlüssel, und der Trigger `AuditLog_immutable` verhindert Änderungen und Löschungen ohnehin. Die Einträge zu `ticket.delete` und `ticket.purge` enthalten bewusst nur die Ticketnummer, keinen Betreff.
+
+E-Mails zu Tickets im Papierkorb: siehe [MAIL.md](MAIL.md), Abschnitt 6.2 – eine Antwort wird behandelt, als gäbe es das Ticket nicht (bekannter Absender: neues Ticket, unbekannter: „Nicht zugeordnet“).
 

@@ -17,7 +17,7 @@ import { ApiError, apiFetch } from "@/lib/client/api";
 import { useReplyTemplates, useTicketMail } from "@/lib/client/mail";
 import { useAddComment, useCan, type TicketDto, type TimelineDto } from "@/lib/client/queries";
 import { useWorkspace, type MailDraft } from "@/lib/client/store";
-import { formatBytes, formatDateTime, formatMinutes, formatRelative } from "@/lib/format";
+import { formatBytes, formatDate, formatDateTime, formatMinutes, formatRelative } from "@/lib/format";
 import { AUDIT_FIELD_LABEL, LINK_LABEL, PRIORITY_LABEL, STATUS_LABEL, CHANNEL_LABEL } from "@/lib/labels";
 import { formatMegabytes, summarizeRecipients, validateRecipients } from "@/lib/mail-ui";
 import { cn } from "@/lib/utils";
@@ -160,6 +160,10 @@ function describeEvent(e: EventDto): string[] {
       return ["Wiedervorlage fällig"];
     case "ticket.auto_close":
       return ["Automatisch geschlossen"];
+    case "ticket.delete":
+      return [`hat das Ticket in den Papierkorb verschoben${m.purgeAt ? ` (endgültige Löschung am ${formatDate(String(m.purgeAt))})` : ""}`];
+    case "ticket.restore":
+      return [`hat das Ticket aus dem Papierkorb wiederhergestellt${m.unassigned ? ` (Zuweisung an ${String(m.unassigned)} aufgehoben – kein Zugriff mehr)` : ""}`];
     case "time_entry.create":
       return [`hat ${formatMinutes(Number(m.durationMinutes))} gebucht (${String(m.serviceType)})`];
     case "time_entry.approve":
@@ -193,9 +197,10 @@ function EventLine({ event }: { event: EventDto }) {
   );
 }
 
-export function Timeline({ timeline, loading, ticketNumber }: { timeline: TimelineDto | undefined; loading: boolean; ticketNumber: number }) {
+export function Timeline({ timeline, loading, ticketNumber, readOnly = false }: { timeline: TimelineDto | undefined; loading: boolean; ticketNumber: number; readOnly?: boolean }) {
   const [showEvents, setShowEvents] = React.useState(false);
-  const canWrite = useCan("ticket.write");
+  // Schreibgeschützt (Ticket im Papierkorb): kein „Erneut senden“.
+  const canWrite = useCan("ticket.write") && !readOnly;
   const endRef = React.useRef<HTMLDivElement>(null);
   const count = timeline?.comments.length ?? 0;
   React.useEffect(() => {

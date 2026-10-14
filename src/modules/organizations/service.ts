@@ -41,7 +41,7 @@ export async function listOrganizations(ctx: Ctx, query: { q?: string; includeIn
   });
   const open = await prisma.ticket.groupBy({
     by: ["organizationId"],
-    where: { organizationId: { in: orgs.map((o) => o.id) }, status: { in: ACTIVE_STATUSES }, mergedIntoId: null },
+    where: { organizationId: { in: orgs.map((o) => o.id) }, status: { in: ACTIVE_STATUSES }, mergedIntoId: null, deletedAt: null },
     _count: { _all: true },
   });
   const openById = new Map(open.map((o) => [o.organizationId, o._count._all]));
@@ -64,7 +64,7 @@ export async function getOrganization(ctx: Ctx, id: string) {
   });
   if (!org) throw new NotFoundError("Kunde");
   const [ticketCounts, usage] = await Promise.all([
-    prisma.ticket.groupBy({ by: ["status"], where: { organizationId: id, mergedIntoId: null }, _count: { _all: true } }),
+    prisma.ticket.groupBy({ by: ["status"], where: { organizationId: id, mergedIntoId: null, deletedAt: null }, _count: { _all: true } }),
     Promise.all(org.contracts.map((c) => contractUsage(prisma, c))),
   ]);
   return {

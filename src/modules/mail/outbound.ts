@@ -8,6 +8,7 @@ import { audit } from "@/modules/audit/audit";
 import { assertCan, assertOrgAccess, orgScopeWhere } from "@/modules/auth/permissions";
 import { emit } from "@/modules/events/outbox";
 import { notify } from "@/modules/notifications/service";
+import { assertNotInTrash } from "@/modules/tickets/trash";
 import { parseStoredRecipients } from "./addresses";
 import { threadMessagesWhere, wrapMailDocument } from "./compose";
 import { AUTO_RESPONSE_SUPPRESS_HEADER, describeMailError, GraphError, isGraphNotFound, type GraphDraftContent, type GraphMailClient, type GraphMessageState } from "./graph";
@@ -388,7 +389,7 @@ export async function sendMailForComment(commentId: string): Promise<void> {
 export async function listOutboundMessages(ctx: Ctx, query: { status: "FAILED" | "QUEUED" | "SENDING" | "SENT"; cursor?: string; limit: number }) {
   assertCan(ctx, "ticket.read");
   const rows = await prisma.mailMessage.findMany({
-    where: { direction: "OUTBOUND", status: query.status, ...orgScopeWhere(ctx) },
+    where: { direction: "OUTBOUND", status: query.status, ...orgScopeWhere(ctx), ticket: { is: { deletedAt: null } } },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: query.limit + 1,
     ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
@@ -445,10 +446,11 @@ export async function retryOutboundMail(ctx: Ctx, messageId: string, now = new D
   return inTransaction(prisma, async (tx) => {
     const message = await tx.mailMessage.findUnique({
       where: { id: messageId },
-      select: { id: true, direction: true, status: true, subject: true, organizationId: true, ticketId: true, sentAt: true, sendRequestedAt: true, toRecipients: true, mailbox: { select: { isActive: true } } },
+      select: { id: true, direction: true, status: true, subject: true, organizationId: true, ticketId: true, sentAt: true, sendRequestedAt: true, toRecipients: true, mailbox: { select: { isActive: true } }, ticket: { select: { number: true, deletedAt: true } } },
     });
     if (!message || message.direction !== "OUTBOUND" || !message.ticketId || !message.organizationId) throw new NotFoundError("E-Mail");
     assertOrgAccess(ctx, message.organizationId, "E-Mail");
+    if (message.ticket) assertNotInTrash(message.ticket);
     if (message.status !== "FAILED") throw new ConflictError("Nur fehlgeschlagene E-Mails können erneut gesendet werden.");
     if (!message.mailbox.isActive) throw new MailDisabledError(MAIL_PAUSED_MESSAGE);
     // Wurde die E-Mail bereits gesendet (und z. B. als unzustellbar gemeldet), entsteht ein neuer Entwurf; Message-ID

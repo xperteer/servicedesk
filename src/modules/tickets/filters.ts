@@ -16,7 +16,8 @@ export function buildTicketWhere(
   options: { now?: Date; textMatchIds?: string[]; ticketNumber?: number | null } = {},
 ): Prisma.TicketWhereInput {
   const now = options.now ?? new Date();
-  const and: Prisma.TicketWhereInput[] = [orgScopeWhere(ctx)];
+  // Papierkorb: gelöschte Tickets erscheinen ausschließlich mit `trash: true` – dann nur sie.
+  const and: Prisma.TicketWhereInput[] = [orgScopeWhere(ctx), filter.trash ? { deletedAt: { not: null } } : { deletedAt: null }];
 
   if (!filter.includeMerged) and.push({ mergedIntoId: null });
   if (filter.status?.length) and.push({ status: { in: filter.status } });
@@ -98,6 +99,8 @@ export function buildTicketOrderBy(sort: TicketSortField, dir: "asc" | "desc"): 
       return [{ resolutionDueAt: { sort: dir, nulls: "last" } }, tieBreak];
     case "number":
       return [{ number: dir }];
+    case "deletedAt":
+      return [{ deletedAt: { sort: dir, nulls: "last" } }, tieBreak];
     default:
       return [{ [sort]: dir }, tieBreak];
   }

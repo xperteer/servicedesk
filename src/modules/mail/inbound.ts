@@ -112,12 +112,12 @@ type Classification =
   | { kind: "unassigned"; reason: string }
   | { kind: "accept"; target: AcceptTarget };
 
-/** Folgt Zusammenführungen bis zum Zielticket. */
+/** Folgt Zusammenführungen bis zum Zielticket. Ein Ticket im Papierkorb gilt als nicht vorhanden. */
 async function resolveLiveTicket(db: Db, ticketId: string): Promise<TicketRef | null> {
   let currentId: string | null = ticketId;
   for (let hop = 0; hop < 10 && currentId; hop++) {
-    const ticket: (TicketRef & { mergedIntoId: string | null }) | null = await db.ticket.findUnique({
-      where: { id: currentId },
+    const ticket: (TicketRef & { mergedIntoId: string | null }) | null = await db.ticket.findFirst({
+      where: { id: currentId, deletedAt: null },
       select: { id: true, number: true, status: true, organizationId: true, mergedIntoId: true },
     });
     if (!ticket) return null;
@@ -134,12 +134,16 @@ async function resolveLiveTicket(db: Db, ticketId: string): Promise<TicketRef | 
  *  (b) der Betreff nennt eine Ticketkennung UND der Absender gehört zum Kunden dieses Tickets;
  *  (c) dieselbe Exchange-Unterhaltung wie eine E-Mail mit Ticket UND der Absender gehört zu dessen Kunden.
  * Kennung oder Unterhaltung allein genügen nie: Sonst könnte ein Fremder Nachrichten in fremde Tickets einschleusen.
+ *
+ * Tickets im Papierkorb werden nie getroffen: Eine Antwort auf ein gelöschtes Ticket wird behandelt, als gäbe es das
+ * Ticket nicht – bekannter Absender: neues Ticket, unbekannter: „Nicht zugeordnet“. Sie landet nie unbemerkt in einem
+ * Ticket, das niemand mehr sieht, und holt es auch nicht aus dem Papierkorb zurück.
  */
 async function matchTicket(db: Db, mailboxId: string, mail: ParsedMail, sender: SenderMapping): Promise<{ ticketId: string; matchedBy: string } | null> {
   const referenced = [...new Set([mail.inReplyTo, ...mail.references].filter((id): id is string => Boolean(id)))];
   if (referenced.length) {
     const hit = await db.mailMessage.findFirst({
-      where: { mailboxId, internetMessageId: { in: referenced }, ticketId: { not: null } },
+      where: { mailboxId, internetMessageId: { in: referenced }, ticketId: { not: null }, ticket: { deletedAt: null } },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       select: { ticketId: true },
     });
@@ -148,12 +152,12 @@ async function matchTicket(db: Db, mailboxId: string, mail: ParsedMail, sender: 
   if (sender.kind === "none") return null;
 
   for (const number of findTicketNumbers(mail.subject, env().MAIL_TICKET_TAG).slice(0, 5)) {
-    const ticket = await db.ticket.findUnique({ where: { number }, select: { id: true, organizationId: true } });
+    const ticket = await db.ticket.findFirst({ where: { number, deletedAt: null }, select: { id: true, organizationId: true } });
     if (ticket && ticket.organizationId === sender.organizationId) return { ticketId: ticket.id, matchedBy: "betreff" };
   }
   if (mail.conversationId) {
     const hit = await db.mailMessage.findFirst({
-      where: { mailboxId, conversationId: mail.conversationId, ticketId: { not: null }, organizationId: sender.organizationId },
+      where: { mailboxId, conversationId: mail.conversationId, ticketId: { not: null }, organizationId: sender.organizationId, ticket: { deletedAt: null } },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       select: { ticketId: true },
     });
@@ -162,16 +166,19 @@ async function matchTicket(db: Db, mailboxId: string, mail: ParsedMail, sender: 
   return null;
 }
 
-/** Zu einem Unzustellbarkeitsbericht die gesendete E-Mail finden (über In-Reply-To/References, sonst über die Unterhaltung). */
+/**
+ * Zu einem Unzustellbarkeitsbericht die gesendete E-Mail finden (über In-Reply-To/References, sonst über die Unterhaltung).
+ * E-Mails von Tickets im Papierkorb bleiben unberührt (der Bericht wird dann aussortiert).
+ */
 async function findBouncedOutbound(db: Db, mailboxId: string, mail: ParsedMail): Promise<string | null> {
   const referenced = [...new Set([mail.inReplyTo, ...mail.references].filter((id): id is string => Boolean(id)))];
   if (referenced.length) {
-    const hit = await db.mailMessage.findFirst({ where: { mailboxId, direction: "OUTBOUND", internetMessageId: { in: referenced } }, select: { id: true } });
+    const hit = await db.mailMessage.findFirst({ where: { mailboxId, direction: "OUTBOUND", internetMessageId: { in: referenced }, ticket: { deletedAt: null } }, select: { id: true } });
     if (hit) return hit.id;
   }
   if (mail.conversationId) {
     const hit = await db.mailMessage.findFirst({
-      where: { mailboxId, direction: "OUTBOUND", conversationId: mail.conversationId, sentAt: { not: null } },
+      where: { mailboxId, direction: "OUTBOUND", conversationId: mail.conversationId, sentAt: { not: null }, ticket: { deletedAt: null } },
       orderBy: [{ sentAt: "desc" }, { id: "desc" }],
       select: { id: true },
     });

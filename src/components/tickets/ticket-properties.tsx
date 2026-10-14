@@ -71,7 +71,9 @@ export function TicketProperties({ ticket, onLink }: { ticket: TicketDto; onLink
   const meta = useMeta();
   const options = useOrganizationOptions(ticket.organization.id);
   const update = useUpdateTicket(ticket.number);
-  const closed = ticket.status === "CLOSED";
+  // Geschlossen oder im Papierkorb: alle Eigenschaften schreibgeschützt.
+  const deleted = ticket.deletedAt !== null;
+  const closed = ticket.status === "CLOSED" || deleted;
   const confirm = useConfirm();
   const patch = (changes: Parameters<typeof update.mutate>[0]) => update.mutate(changes);
   /** Ergänzt den aktuell gesetzten Wert, falls er (z. B. weil inzwischen deaktiviert) nicht mehr zur Auswahl steht. */
@@ -315,9 +317,11 @@ export function TicketProperties({ ticket, onLink }: { ticket: TicketDto; onLink
           <h2 id="links-title" className="font-semibold">
             Verknüpfte Tickets
           </h2>
-          <Button variant="ghost" size="sm" onClick={onLink}>
-            <Link2 /> Verknüpfen
-          </Button>
+          {deleted ? null : (
+            <Button variant="ghost" size="sm" onClick={onLink}>
+              <Link2 /> Verknüpfen
+            </Button>
+          )}
         </div>
         {ticket.mergedInto ? (
           <p className="mb-1.5 text-ink-2">
@@ -347,9 +351,11 @@ export function TicketProperties({ ticket, onLink }: { ticket: TicketDto; onLink
                 </Link>
               </span>
               <StatusBadge status={link.ticket.status} />
-              <button type="button" onClick={() => unlink.mutate(link.id)} aria-label={`Verknüpfung zu Ticket ${link.ticket.number} entfernen`} className="rounded p-0.5 text-ink-3 opacity-0 group-hover:opacity-100 hover:bg-surface-2 hover:text-danger focus-visible:opacity-100">
-                <X className="size-3.5" />
-              </button>
+              {deleted ? null : (
+                <button type="button" onClick={() => unlink.mutate(link.id)} aria-label={`Verknüpfung zu Ticket ${link.ticket.number} entfernen`} className="rounded p-0.5 text-ink-3 opacity-0 group-hover:opacity-100 hover:bg-surface-2 hover:text-danger focus-visible:opacity-100">
+                  <X className="size-3.5" />
+                </button>
+              )}
             </li>
           ))}
         </ul>

@@ -34,6 +34,8 @@ const schema = z.object({
   MAX_UPLOAD_MB: z.coerce.number().int().min(1).max(200).default(25),
 
   AUTO_CLOSE_SOLVED_AFTER_DAYS: z.coerce.number().int().min(0).max(365).default(14),
+  /** Gelöschte Tickets bleiben so viele Tage im Papierkorb und lassen sich wiederherstellen; danach endgültig gelöscht. */
+  TICKET_TRASH_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
 
   /**
    * Kundenlogos auf der Website der Kundendomain suchen (Standard: an). Mit `false` ruft die Anwendung keine

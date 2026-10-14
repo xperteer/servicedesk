@@ -7,6 +7,7 @@ import { ForbiddenError, NotFoundError, ValidationError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
 import { audit } from "@/modules/audit/audit";
 import { assertCan, orgScopeWhere, requireUser } from "@/modules/auth/permissions";
+import { assertNotInTrash } from "@/modules/tickets/trash";
 import { storage } from "./storage";
 
 /** Nur diese Typen dürfen im Browser direkt angezeigt werden; alles andere wird als Download ausgeliefert. */
@@ -43,9 +44,10 @@ export async function uploadAttachment(ctx: Ctx, input: { ticketRef: string; com
 
   const ticket = await prisma.ticket.findFirst({
     where: { AND: [/^\d{1,9}$/.test(input.ticketRef) ? { number: Number(input.ticketRef) } : { id: input.ticketRef }, orgScopeWhere(ctx)] },
-    select: { id: true, organizationId: true, createdById: true },
+    select: { id: true, number: true, organizationId: true, createdById: true, deletedAt: true },
   });
   if (!ticket) throw new NotFoundError("Ticket");
+  assertNotInTrash(ticket);
 
   let commentId: string | null = null;
   if (input.commentId) {
