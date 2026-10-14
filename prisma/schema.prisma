@@ -113,6 +113,26 @@ model Organization {
   createdAt              DateTime @default(now())
   updatedAt              DateTime @updatedAt
 
+  // Logo (Anzeige in Ticketansicht und Kundenseite). Die Datei liegt in der Dateiablage und wird nur über die
+  // angemeldete API ausgeliefert. Gesucht wird ausschließlich auf der Website der Kundendomain (modules/logos).
+  logoStorageKey       String?             @unique
+  /// Aus dem Inhalt ermittelt (PNG, JPEG, GIF, WebP, ICO) – nie aus der Angabe des Servers.
+  logoMimeType         String?
+  logoSizeBytes        Int?
+  logoSha256           String?
+  logoSource           OrganizationLogoSource?
+  /// Gefundene Logos: Adresse der Datei und Domain, über die sie gefunden wurde.
+  logoSourceUrl        String?
+  logoDomain           String?
+  logoUpdatedAt        DateTime?
+  /// false nach „Logo entfernen“: keine automatische Suche, bis jemand „Logo neu suchen“ wählt.
+  logoAutoFetch        Boolean             @default(true)
+  /// Suche angefordert (Domain hinzugefügt oder geändert); der Worker erledigt sie beim nächsten Lauf.
+  logoFetchRequestedAt DateTime?
+  /// Letzter Suchversuch und – falls erfolglos – sein Grund. Erneuter Versuch frühestens nach 7 Tagen.
+  logoCheckedAt        DateTime?
+  logoError            String?
+
   contacts     Contact[]
   contracts    SupportContract[]
   tickets      Ticket[]
@@ -123,6 +143,13 @@ model Organization {
   mailMessages MailMessage[]
 
   @@index([name])
+}
+
+enum OrganizationLogoSource {
+  /// Automatisch auf der Website der Kundendomain gefunden.
+  FETCHED
+  /// Von einem Mitarbeiter hochgeladen – wird nie automatisch ersetzt.
+  UPLOADED
 }
 
 model Contact {

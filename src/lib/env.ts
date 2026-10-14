@@ -35,6 +35,15 @@ const schema = z.object({
 
   AUTO_CLOSE_SOLVED_AFTER_DAYS: z.coerce.number().int().min(0).max(365).default(14),
 
+  /**
+   * Kundenlogos auf der Website der Kundendomain suchen (Standard: an). Mit `false` ruft die Anwendung keine
+   * Kunden-Websites ab; Logos lassen sich dann nur hochladen.
+   */
+  LOGO_FETCH_ENABLED: z
+    .enum(["true", "false", "1", "0"])
+    .optional()
+    .transform((v) => v === undefined || v === "true" || v === "1"),
+
   // ── E-Mail über Microsoft Graph (Phase 2) ──
   /** Adresse des gemeinsamen Support-Postfachs. Leer = E-Mail-Anbindung ausgeschaltet. */
   MAIL_MAILBOX: z.email("MAIL_MAILBOX muss eine gültige E-Mail-Adresse sein").optional(),

@@ -6,6 +6,7 @@ import { ACTIVE_STATUSES } from "@/lib/labels";
 import { audit, diffFields } from "@/modules/audit/audit";
 import { assertCan, assertOrgAccess, can, orgIdWhere } from "@/modules/auth/permissions";
 import { currentContractWhere, isContractCurrent } from "@/modules/contracts/validity";
+import { logoFieldsOnDomainChange, logoUrlSelect, organizationLogoInfo, organizationLogoUrl } from "@/modules/logos/service";
 import { contractUsage } from "@/modules/time/quota";
 import type { contactSchema, organizationSchema, updateContactSchema, updateOrganizationSchema } from "./schemas";
 
@@ -36,7 +37,7 @@ export async function listOrganizations(ctx: Ctx, query: { q?: string; includeIn
     },
     orderBy: { name: "asc" },
     take: 500,
-    select: { id: true, name: true, customerNumber: true, phone: true, isActive: true, _count: { select: { contacts: true } } },
+    select: { id: true, name: true, customerNumber: true, phone: true, isActive: true, ...logoUrlSelect, _count: { select: { contacts: true } } },
   });
   const open = await prisma.ticket.groupBy({
     by: ["organizationId"],
@@ -44,7 +45,7 @@ export async function listOrganizations(ctx: Ctx, query: { q?: string; includeIn
     _count: { _all: true },
   });
   const openById = new Map(open.map((o) => [o.organizationId, o._count._all]));
-  return orgs.map((o) => ({ id: o.id, name: o.name, customerNumber: o.customerNumber, phone: o.phone, isActive: o.isActive, contactCount: o._count.contacts, openTicketCount: openById.get(o.id) ?? 0 }));
+  return orgs.map((o) => ({ id: o.id, name: o.name, customerNumber: o.customerNumber, phone: o.phone, isActive: o.isActive, logoUrl: organizationLogoUrl(o), contactCount: o._count.contacts, openTicketCount: openById.get(o.id) ?? 0 }));
 }
 export type OrganizationListItem = Awaited<ReturnType<typeof listOrganizations>>[number];
 
@@ -79,6 +80,7 @@ export async function getOrganization(ctx: Ctx, id: string) {
     defaultHourlyRateCents: org.defaultHourlyRateCents,
     isActive: org.isActive,
     createdAt: org.createdAt,
+    logo: organizationLogoInfo(org),
     contacts: org.contacts.map((c) => ({
       id: c.id,
       firstName: c.firstName,
@@ -142,7 +144,7 @@ export async function createOrganization(ctx: Ctx, input: OrgData) {
   if (ctx.scope.kind !== "all") throw new ForbiddenError("Mit eingeschränktem Kundenzugriff können Sie keine Kunden anlegen.");
   assertOrganizationFieldRights(ctx, input);
   return inTransaction(prisma, async (tx) => {
-    const org = await tx.organization.create({ data: input });
+    const org = await tx.organization.create({ data: { ...input, ...logoFieldsOnDomainChange(null, input.domains) } });
     await audit(tx, ctx, { action: "organization.create", entityType: "organization", entityId: org.id, organizationId: org.id, metadata: { name: org.name } });
     return { id: org.id };
   });
@@ -155,7 +157,8 @@ export async function updateOrganization(ctx: Ctx, id: string, patch: OrgPatch) 
     const before = await tx.organization.findUnique({ where: { id } });
     if (!before) throw new NotFoundError("Kunde");
     assertOrganizationFieldRights(ctx, patch, before);
-    await tx.organization.update({ where: { id }, data: patch });
+    // Neue Kundendomain: Logosuche anfordern (der Worker erledigt sie; hier wird nichts abgerufen).
+    await tx.organization.update({ where: { id }, data: { ...patch, ...logoFieldsOnDomainChange(before, patch.domains) } });
     await audit(tx, ctx, { action: "organization.update", entityType: "organization", entityId: id, organizationId: id, changes: diffFields(before, patch, ORG_FIELDS) });
     return { id };
   });

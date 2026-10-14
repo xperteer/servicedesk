@@ -157,7 +157,11 @@ describe("Zuordnungsliste für E-Mails ohne Kunden", () => {
     const ticket = await getTicket(f.agentCtx, result.ticketId);
     expect(ticket).toMatchObject({ channel: "EMAIL", subject: "Anfrage Schnittstelle", ccEmails: ["technik@gamma-werke.example"], organization: { id: gamma.id } });
     expect(ticket.contact).toMatchObject({ name: "Carla Neu", email: "carla.neu@gamma-werke.example", position: "IT-Leitung" });
-    expect((await prisma.organization.findUniqueOrThrow({ where: { id: gamma.id } })).domains).toEqual(["gamma-werke.example"]);
+    const gammaAfter = await prisma.organization.findUniqueOrThrow({ where: { id: gamma.id } });
+    expect(gammaAfter.domains).toEqual(["gamma-werke.example"]);
+    // Die neue Domain fordert die Logosuche nur an – erledigt wird sie später vom Worker, nie im E-Mail-Eingang.
+    expect(gammaAfter.logoFetchRequestedAt).not.toBeNull();
+    expect(gammaAfter.logoCheckedAt).toBeNull();
 
     const { comments, events } = await getTimeline(f.agentCtx, ticket.id);
     expect(comments[0]!.attachments.map((a) => a.fileName)).toEqual(["logo.png", "lastenheft.txt"]);

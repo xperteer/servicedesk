@@ -35,6 +35,7 @@ Jede Service-Funktion erhält als erstes Argument einen `Ctx` (`src/lib/context.
 | `auth` | Entra-ID-Anmeldung (OIDC, PKCE), Sitzungen, Rollen, Kundentrennung | `entra.ts`, `session.ts`, `permissions.ts` |
 | `tickets` | Tickets, Nachrichten, Statusregeln, SLA, Zusammenführen, Verknüpfen, Ansichten, Filter | `service.ts`, `sla.ts`, `filters.ts`, `views.ts`, `schemas.ts` |
 | `organizations` | Kunden und Ansprechpartner | `service.ts`, `schemas.ts` |
+| `logos` | Kundenlogos: Suche auf der Website der Kunden-Domain (SSRF-geschützt), Prüfung am Inhalt, Ablage, Hochladen, Entfernen (Abschnitt 10) | `net.ts`, `image.ts`, `fetch.ts`, `service.ts` |
 | `contracts` | Supportverträge und Sätze | `service.ts` |
 | `catalog` | Kategorien, Leistungsarten, SLA-Richtlinien, Stammdaten für Formulare | `service.ts` |
 | `time` | Timer, Zeitbuchungen, Rundung, Sätze, Kontingente, Freigabe, CSV-Export | `service.ts`, `rounding.ts`, `quota.ts`, `csv.ts` |
@@ -152,6 +153,7 @@ Agenten bearbeiten Tickets, Kunden, Ansprechpartner und eigene Zeiten. Administr
 | XSS | HTML aus dem Editor wird serverseitig auf eine kleine Positivliste reduziert. Zusätzlich Content-Security-Policy mit Nonce (`src/proxy.ts`): eingebettete Skripte ohne Nonce führt der Browser nicht aus. |
 | Uploads | Größenlimit, Typ-Erkennung aus dem Inhalt (nicht aus Dateiname oder Browserangabe), bereinigte Dateinamen, zufällige Speicherschlüssel, Schutz gegen Pfadausbruch. Auslieferung standardmäßig als Download mit `nosniff` und eigener CSP; nur Rasterbilder dürfen eingebettet angezeigt werden. |
 | CSV-Export | Zellen, die mit `= + - @` beginnen, werden entschärft (Formel-Injektion). |
+| Abrufe fremder Websites (Kundenlogos) | Nur `https:` auf Port 443 zu öffentlichen Domainnamen; der Server löst den Namen selbst auf, akzeptiert nur öffentliche Adressen und verbindet sich genau mit der geprüften (kein DNS-Rebinding); höchstens 3 Weiterleitungen, jede erneut geprüft; Gesamtfrist 5 s; Größen begrenzt; Bildformat aus dem Inhalt, SVG nie (Abschnitt 10). |
 | Audit | Schreibende Vorgänge an Tickets, Nachrichten, Kunden, Verträgen, Zeiten, Stammdaten und Benutzern sowie Anmeldungen (auch abgelehnte), Uploads, Downloads von Exporten und Exporte werden mit Akteur, Zeit, IP und Änderungen protokolliert; Einträge lassen sich in der Datenbank weder ändern noch löschen. Die IP stammt aus dem letzten Eintrag von `X-Forwarded-For`, also vom eigenen Reverse Proxy – sie ist nur so verlässlich wie dessen Konfiguration. |
 | Geheimnisse | Ausschließlich über Umgebungsvariablen; nichts im Code, nichts in der Datenbank. Zugriffstoken für Microsoft Graph liegen nur im Arbeitsspeicher. Logs schwärzen Token, Cookies, Clientschlüssel und Kennwörter. |
 
@@ -170,6 +172,7 @@ Fachliche Ereignisse (`ticket.created`, `ticket.updated`, `ticket.assigned`, `ti
 | `due-dates.process` | 1 min | Erreichte Fälligkeitstermine einmalig melden |
 | `sla.scan` | 5 min | Gefährdete und verletzte Fristen einmalig melden |
 | `tickets.auto-close` | 1 h | Gelöste Tickets nach Frist schließen |
+| `logos.fetch` | 2 min | Kundenlogos suchen: angeforderte Suchen (neue Domain) und – höchstens alle 7 Tage – Kunden ohne Logo; je Lauf höchstens 5 Kunden und 20 s (Abschnitt 10) |
 | `housekeeping` | 1 h | Verwaiste Uploads, abgelaufene Sitzungen, alte Outbox-Einträge und gelesene Benachrichtigungen entfernen |
 
 Alle Jobs sind idempotent und als einfache Funktionen testbar (`src/worker/jobs.ts`). Die Web-Anwendung benötigt Redis nicht; fällt der Worker aus, bleiben Ereignisse in der Outbox liegen und werden nachgeholt. Redis enthält nur die Zeitpläne: Gehen sie verloren (Neustart ohne Persistenz), legt der Worker sie bei seiner minütlichen Prüfung neu an (`src/worker/schedulers.ts`); ein in den Einstellungen geändertes Intervall übernimmt er dabei.
@@ -388,3 +391,51 @@ Die Endpunkte (`/mail/status`, `/mail/test`, `/mail/inbox`, `/mail/outbox`, `/ma
 | Entwurf anlegen und senden statt direktem Senden | Wiederaufsetzbar ohne doppelte E-Mails; große Anhänge über Upload-Sitzungen; die Antwort erscheint beim Empfänger im Verlauf. |
 | Berechtigung in Exchange Online statt in Entra ID | Zugriff nur auf das eine Postfach (siehe [MAIL.md](MAIL.md), Abschnitt 3). Die Bereitstellungsskripte erteilen deshalb keine Graph-Berechtigungen. |
 | E-Mail hängt an der Nachricht des Tickets | Ein Verlauf für alle Kanäle; Berechtigung, Suche und Audit gelten ohne Sonderweg. |
+
+## 10. Kundenlogos
+
+Die Ticketansicht (rechte Spalte, neben dem Kundennamen), die Ticketliste, die Kundenliste und die Kundenseite zeigen das Logo des Kunden; ohne Logo erscheinen wie bisher Initialen. Das Logo kommt auf zwei Wegen zustande:
+
+- **Automatisch** von der Website der Kunden-Domain – derselben Domain, über die eingehende E-Mails dem Kunden zugeordnet werden (`Organization.domains`). Freemail- und Zugangsanbieter (eine Liste: `isPublicMailDomain` in `mail/addresses.ts`) kommen nie in Frage.
+- **Von Hand** auf der Kundenseite: „Logo hochladen“ (PNG, JPEG, GIF, WebP oder ICO, höchstens 256 KB), „Logo neu suchen“ und „Logo entfernen“ – für alle mit `customer.write` und Zugriff auf den Kunden. Jede dieser Aktionen und jede erfolgreiche automatische Suche steht im Audit-Log (`organization.logo_upload`, `organization.logo_fetch`, `organization.logo_remove`).
+
+### Ablauf der Suche
+
+```
+Domain kommt hinzu (Kunde anlegen/ändern, E-Mail zuordnen mit „Domain hinterlegen“)
+  └─ in derselben Transaktion: logoFetchRequestedAt = jetzt   (nur anfordern – nichts wird abgerufen)
+
+Job logos.fetch (2 min, Datenbanksperre)          „Logo neu suchen“ (sofort, im Webprozess)
+  Kandidaten: aktiv, logoAutoFetch, nicht hochgeladen, mit Domain
+    und (angefordert  oder  ohne Logo und letzter Versuch > 7 Tage)
+  je Kunde, höchstens 3 Domains, je Domain 5 s gesamt:
+    https://<domain>/  (≤ 512 KB, Weiterleitungen ≤ 3)
+      ├─ <link rel="apple-touch-icon">  (bevorzugt, meist 180 × 180)
+      ├─ <link rel="icon"> mit sizes ≥ 64, dann übrige Icons (SVG und data: übergangen)
+      ├─ og:image – nur annähernd quadratisch und ≤ 1024 px
+      └─ /favicon.ico
+    je Bild ≤ 256 KB, Format aus den ersten Bytes (PNG, JPEG, GIF, WebP, ICO), mindestens 16 px;
+    das erste Bild ab 64 px gewinnt, sonst das größte
+  gefunden ──► Datei in der Ablage (logos/<kunde>/<zufällig>), Spalten logo*, Audit
+  nicht gefunden ──► logoCheckedAt, logoError (Grund); vorhandenes Logo bleibt –
+                     außer es stammt von einer Domain, die der Kunde nicht mehr hat
+```
+
+Der E-Mail-Eingang ruft nie eine Website ab und wartet nie auf die Suche; ein Seitenaufruf löst keine aus. Ein hochgeladenes Logo ersetzt die automatische Suche nie; „Logo entfernen“ schaltet sie ab (`logoAutoFetch = false`), bis jemand „Logo neu suchen“ wählt. „Logo neu suchen“ ersetzt bei einem Fund auch ein hochgeladenes Logo und lässt ohne Fund das vorhandene stehen. `LOGO_FETCH_ENABLED=false` schaltet jede Suche ab (Hochladen bleibt).
+
+### Schutz gegen Server-Side Request Forgery
+
+Die Domain stammt letztlich aus nicht vertrauenswürdigen Daten (Absender eingehender E-Mails). `logos/net.ts` setzt deshalb für jede Anfrage und jede Weiterleitung durch:
+
+| Regel | Umsetzung |
+|---|---|
+| Nur `https:`, Port 443, keine Zugangsdaten in der URL, keine IP-Adressen als Host, nur Namen mit Punkt | `validateFetchUrl` |
+| Nur öffentliche Zieladressen | eigene Namensauflösung; abgelehnt werden u. a. 0/8, 10/8, 100.64/10 (CGNAT), 127/8, 169.254/16 (inkl. 169.254.169.254, Metadatendienst), 172.16/12, 192.168/16, Dokumentations-, Benchmark-, Multicast- und reservierte Bereiche; IPv6 nur global (2000::/3) ohne Teredo, 6to4 und Dokumentation; IPv4 in IPv6 (`::ffff:…`, NAT64) wird an der eingebetteten IPv4-Adresse gemessen (`isPublicAddress`) |
+| Kein DNS-Rebinding | Der Socket erhält die Adresse ausschließlich über die eigene `lookup`-Funktion – genau die geprüfte; nach dem Verbindungsaufbau wird die Gegenstelle erneut geprüft |
+| Begrenzter Aufwand | Gesamtfrist 5 s je Domain, Startseite ≤ 512 KB (nur der Anfang wird gelesen), Bild ≤ 256 KB – beides auch nach dem Entpacken (gzip, deflate, br), höchstens 6 Bilddateien |
+| Kein aktiver Inhalt | Das Format bestimmen allein die ersten Bytes; SVG und alles außer PNG, JPEG, GIF, WebP, ICO wird verworfen – der `Content-Type` des fremden Servers zählt nicht |
+| Gültiges Zertifikat | Standardprüfung von Node.js (`rejectUnauthorized`) |
+| Auslieferung | `GET /api/v1/organizations/:id/logo` nur angemeldet und im Kundenumfang, mit festem Typ, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cross-Origin-Resource-Policy: same-origin`; zwischengespeichert nur privat, die Adresse enthält die Prüfsumme |
+
+Proxy-Variablen der Umgebung werden für diese Abrufe nicht verwendet, weil die Prüfung der Zieladresse sonst beim Proxy läge. Getestet ist das mit Unit-Tests (Adressbereiche, URL-Regeln, Formaterkennung, Auswahl der Icons) und gegen einen lokalen HTTPS-Server mit eingesetzter Namensauflösung (`tests/integration/logos.test.ts`) – nicht gegen echte Websites.
+

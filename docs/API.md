@@ -35,6 +35,39 @@ Codes: `unauthorized` (401), `forbidden` (403), `not_found` (404), `conflict` (4
 | `GET /organizations/:id/options` | Aktive Ansprechpartner und aktuell gültige Verträge für Auswahlfelder | `customer.read` |
 | `POST /organizations/:id/contacts`, `PATCH /contacts/:id` | Ansprechpartner. Seit Phase 2 bestimmt `email`, welchem Kunden eingehende E-Mails zugeordnet werden: Benutzer mit eingeschränktem Kundenumfang können keine Adresse hinterlegen, die bereits Ansprechpartner oder Domain eines anderen Kunden ist (403) | `customer.write` |
 | `POST /organizations/:id/contracts`, `PUT /contracts/:id` | Supportverträge (vollständiger Ersatz inkl. Sätze) | `contract.write` |
+| `GET /organizations/:id/logo` | Logo des Kunden (Bilddatei aus der eigenen Ablage) | `customer.read` |
+| `POST /organizations/:id/logo` | Logo hochladen (`multipart/form-data`, Feld `file`) | `customer.write` |
+| `DELETE /organizations/:id/logo` | Logo entfernen und automatische Suche abschalten | `customer.write` |
+| `POST /organizations/:id/logo/search` | Logo sofort auf der Website der Kunden-Domain suchen | `customer.write` |
+
+### Kundenlogos
+
+Lesemodelle mit Kunde tragen die Adresse des Logos: `GET /organizations` je Eintrag `logoUrl`, `GET /tickets` und `GET /tickets/:id` in `organization.logoUrl` (`string` oder `null` ohne Logo). Die Adresse lautet `/api/v1/organizations/:id/logo?v=<Prüfsumme>` und ändert sich mit jeder neuen Datei. `GET /organizations/:id` liefert zusätzlich:
+
+```ts
+logo: {
+  url: string | null;
+  source: "FETCHED" | "UPLOADED" | null;   // gefunden bzw. hochgeladen
+  sourceUrl: string | null;                // gefunden: Adresse der Datei
+  domain: string | null;                   // gefunden: Domain, auf der gesucht wurde
+  format: "PNG" | "JPEG" | "GIF" | "WebP" | "ICO" | null;
+  sizeBytes: number | null;
+  updatedAt: string | null;
+  autoFetch: boolean;                      // false nach „Logo entfernen“ – keine automatische Suche
+  pending: boolean;                        // Suche angefordert (neue Domain), folgt mit dem nächsten Lauf des Workers
+  checkedAt: string | null;                // letzter Suchversuch
+  error: string | null;                    // Grund des letzten erfolglosen Versuchs, z. B. "kunde.de ist nicht auflösbar."
+  searchDomains: string[];                 // Domains, auf denen gesucht wird (ohne Freemail-Anbieter)
+  searchEnabled: boolean;                  // false bei LOGO_FETCH_ENABLED=false
+}
+```
+
+- **`GET …/logo`** liefert die Datei mit dem aus dem Inhalt ermittelten Typ (`image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/x-icon`), `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `ETag` und – mit passendem `v` – `Cache-Control: private, max-age=604800, immutable`. Ohne Logo oder bei fremdem Kunden: 404.
+- **`POST …/logo`**: PNG, JPEG, GIF, WebP oder ICO, mindestens 16 × 16 Pixel, höchstens 256 KB; maßgeblich ist der Inhalt, nicht Dateiname oder Typangabe. SVG und andere Formate: 400 `validation`; zu groß: 413 `too_large`. Antwort: das `logo`-Objekt. Ein hochgeladenes Logo wird nie automatisch ersetzt.
+- **`DELETE …/logo`**: Antwort das `logo`-Objekt mit `autoFetch: false`.
+- **`POST …/logo/search`** – ohne Körper; sucht sofort (höchstens drei Domains, je 5 s) und schaltet die automatische Suche wieder ein. Antwort immer 200: `{ found: boolean, reason: string | null, logo }` – ohne Fund nennt `reason` den Grund, ein vorhandenes Logo bleibt. Mit `LOGO_FETCH_ENABLED=false`: 409 `conflict`.
+
+Wie gesucht wird und welche Schutzmaßnahmen gelten, beschreibt [ARCHITECTURE.md](ARCHITECTURE.md), Abschnitt 10.
 
 ## Anhänge
 

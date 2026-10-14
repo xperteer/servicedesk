@@ -7,6 +7,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import * as React from "react";
 import { toast } from "sonner";
 import { PriorityMark, SlaBadge, StatusBadge, TagChip } from "@/components/common/badges";
+import { OrgLogo } from "@/components/common/org-logo";
 import { Picker, type PickerOption } from "@/components/common/picker";
 import { Button } from "@/components/ui/button";
 import { CLOSE_TICKET_CONFIRM, useConfirm } from "@/components/ui/confirm";
@@ -347,7 +348,12 @@ function TicketRow({
             </div>
             <div className="truncate text-[12px] text-ink-3 md:hidden">{ticket.organization.name}</div>
           </td>
-          <td className="hidden max-w-0 truncate pr-3 text-ink-2 md:table-cell">{ticket.organization.name}</td>
+          <td className="hidden max-w-0 pr-3 text-ink-2 md:table-cell">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <OrgLogo name={ticket.organization.name} logoUrl={ticket.organization.logoUrl} size={16} />
+              <span className="truncate">{ticket.organization.name}</span>
+            </span>
+          </td>
           <td className="hidden max-w-0 pr-3 lg:table-cell">
             {ticket.assignee ? (
               <span className="flex items-center gap-1.5">

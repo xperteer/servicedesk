@@ -4,6 +4,7 @@ import { Building2, Plus, Search } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import * as React from "react";
+import { OrgLogo } from "@/components/common/org-logo";
 import { Button } from "@/components/ui/button";
 import { Checkbox, Input } from "@/components/ui/input";
 import { EmptyState, ErrorNote, Skeleton } from "@/components/ui/misc";
@@ -69,10 +70,13 @@ export function CustomerListScreen() {
               : items.map((o) => (
                   <tr key={o.id} onClick={() => router.push(`/customers/${o.id}`)} className="h-10 cursor-pointer border-b border-line hover:bg-surface-2/70">
                     <td className="pl-4">
-                      <Link href={`/customers/${o.id}`} onClick={(e) => e.stopPropagation()} className={cn("font-medium", !o.isActive && "text-ink-3")}>
-                        {o.name}
-                      </Link>
-                      {!o.isActive ? <span className="ml-2 text-[12px] text-ink-3">inaktiv</span> : null}
+                      <span className="flex items-center gap-2">
+                        <OrgLogo name={o.name} logoUrl={o.logoUrl} size={20} />
+                        <Link href={`/customers/${o.id}`} onClick={(e) => e.stopPropagation()} className={cn("font-medium", !o.isActive && "text-ink-3")}>
+                          {o.name}
+                        </Link>
+                        {!o.isActive ? <span className="text-[12px] text-ink-3">inaktiv</span> : null}
+                      </span>
                     </td>
                     <td className="tnum text-ink-2">{o.customerNumber ?? "–"}</td>
                     <td className="hidden text-ink-2 md:table-cell">{o.phone ?? "–"}</td>

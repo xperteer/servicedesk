@@ -4,6 +4,7 @@ import { ChevronLeft, Globe, MapPin, Pencil, Phone, Plus, Star } from "lucide-re
 import Link from "next/link";
 import * as React from "react";
 import { PriorityMark, StatusBadge } from "@/components/common/badges";
+import { OrgLogo } from "@/components/common/org-logo";
 import { QuotaBar } from "@/components/tickets/customer-panel";
 import { Button } from "@/components/ui/button";
 import { EmptyState, Skeleton } from "@/components/ui/misc";
@@ -14,6 +15,7 @@ import { formatDate, formatMinutes, formatMoney, formatRelative } from "@/lib/fo
 import { ACTIVE_STATUSES, CONTRACT_STATUS_LABEL, QUOTA_PERIOD_LABEL, ROUNDING_LABEL, STATUS_LABEL, STATUS_ORDER } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 import { ContactDialog, ContractDialog, OrganizationDialog } from "./customer-dialogs";
+import { LogoPanel } from "./logo-panel";
 
 function Section({ title, action, children }: { title: string; action?: React.ReactNode; children: React.ReactNode }) {
   const id = React.useId();
@@ -67,14 +69,17 @@ export function CustomerScreen({ id }: { id: string }) {
           <ChevronLeft className="size-3.5" /> Kunden
         </Link>
         <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h1 className="text-[20px] leading-tight font-semibold tracking-tight">
-              {org.name}
-              {!org.isActive ? <span className="ml-2 align-middle text-[12px] font-normal text-ink-3">inaktiv</span> : null}
-            </h1>
-            <p className="mt-0.5 text-ink-2">
-              {org.customerNumber ? `Kundennummer ${org.customerNumber}` : "Ohne Kundennummer"}, Kunde seit {formatDate(org.createdAt)}
-            </p>
+          <div className="flex min-w-0 items-center gap-3">
+            <OrgLogo name={org.name} logoUrl={org.logo.url} size={44} />
+            <div className="min-w-0">
+              <h1 className="text-[20px] leading-tight font-semibold tracking-tight">
+                {org.name}
+                {!org.isActive ? <span className="ml-2 align-middle text-[12px] font-normal text-ink-3">inaktiv</span> : null}
+              </h1>
+              <p className="mt-0.5 text-ink-2">
+                {org.customerNumber ? `Kundennummer ${org.customerNumber}` : "Ohne Kundennummer"}, Kunde seit {formatDate(org.createdAt)}
+              </p>
+            </div>
           </div>
           <div className="flex gap-2">
             {canWrite ? (
@@ -267,6 +272,9 @@ export function CustomerScreen({ id }: { id: string }) {
                 {org.defaultHourlyRateCents != null ? <p className="text-[12px] text-ink-3">Standard-Stundensatz {formatMoney(org.defaultHourlyRateCents)}</p> : null}
                 {!org.address && !org.phone && !org.website ? <p className="text-ink-3">Keine Kontaktdaten hinterlegt.</p> : null}
               </div>
+            </Section>
+            <Section title="Logo">
+              <LogoPanel organization={org} canWrite={canWrite} />
             </Section>
             <Section title="Systemlandschaft">
               <p className={cn("px-4 py-3 whitespace-pre-line", !org.technicalNotes && "text-ink-3")}>{org.technicalNotes ?? "Noch nichts hinterlegt. Hier gehören SAP-Version, Datenbank, Schnittstellen und Zugangswege hin."}</p>

@@ -4,6 +4,7 @@ import { Mail, Phone } from "lucide-react";
 import Link from "next/link";
 import * as React from "react";
 import { StatusBadge } from "@/components/common/badges";
+import { OrgLogo } from "@/components/common/org-logo";
 import { Avatar } from "@/components/ui/misc";
 import { useOrganization, useTickets, type TicketDto } from "@/lib/client/queries";
 import { formatDate, formatMinutes, formatMoney, formatRelative } from "@/lib/format";
@@ -47,10 +48,15 @@ export function CustomerPanel({ ticket }: { ticket: TicketDto }) {
         <h2 id="customer-title" className="mb-2 font-semibold">
           Kunde
         </h2>
-        <Link href={`/customers/${ticket.organization.id}`} className="font-medium text-accent hover:underline">
-          {ticket.organization.name}
-        </Link>
-        {ticket.organization.customerNumber ? <span className="ml-2 text-[12px] text-ink-3">{ticket.organization.customerNumber}</span> : null}
+        <div className="flex items-center gap-2.5">
+          <OrgLogo name={ticket.organization.name} logoUrl={ticket.organization.logoUrl} size={32} />
+          <div className="min-w-0">
+            <Link href={`/customers/${ticket.organization.id}`} className="font-medium text-accent hover:underline">
+              {ticket.organization.name}
+            </Link>
+            {ticket.organization.customerNumber ? <span className="ml-2 text-[12px] text-ink-3">{ticket.organization.customerNumber}</span> : null}
+          </div>
+        </div>
 
         {ticket.contact ? (
           <div className="mt-2.5 flex gap-2.5">

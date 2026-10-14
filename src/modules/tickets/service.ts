@@ -9,6 +9,7 @@ import { audit, type FieldChanges } from "@/modules/audit/audit";
 import { assertCan, assertOrgAccess, hasOrgAccess, orgScopeWhere, requireUser } from "@/modules/auth/permissions";
 import { currentContractWhere } from "@/modules/contracts/validity";
 import { emit } from "@/modules/events/outbox";
+import { logoUrlSelect, organizationLogoUrl } from "@/modules/logos/service";
 import { parseStoredRecipients } from "@/modules/mail/addresses";
 import { queueOutboundMail } from "@/modules/mail/compose";
 import { indexDocument, parseTicketNumber, searchTicketHits } from "@/modules/search/service";
@@ -33,7 +34,7 @@ type BulkData = z.output<typeof bulkUpdateSchema>;
 // ───────────────────────────── Lesemodelle ─────────────────────────────
 
 const listInclude = {
-  organization: { select: { id: true, name: true } },
+  organization: { select: { id: true, name: true, ...logoUrlSelect } },
   contact: { select: { id: true, firstName: true, lastName: true, email: true } },
   assignee: { select: { id: true, name: true } },
   category: { select: { id: true, name: true, color: true } },
@@ -56,7 +57,7 @@ function toListItem(t: ListRow, now: Date) {
     priority: t.priority,
     channel: t.channel,
     billingStatus: t.billingStatus,
-    organization: t.organization,
+    organization: { id: t.organization.id, name: t.organization.name, logoUrl: organizationLogoUrl(t.organization) },
     contact: t.contact ? { id: t.contact.id, name: contactName(t.contact)!, email: t.contact.email } : null,
     assignee: t.assignee,
     category: t.category,
@@ -188,7 +189,7 @@ export async function getTicket(ctx: Ctx, ref: string) {
   const t = await prisma.ticket.findFirst({
     where: { AND: [ticketRefWhere(ref), orgScopeWhere(ctx)] },
     include: {
-      organization: { select: { id: true, name: true, customerNumber: true, phone: true, technicalNotes: true, notes: true } },
+      organization: { select: { id: true, name: true, customerNumber: true, phone: true, technicalNotes: true, notes: true, ...logoUrlSelect } },
       contact: { select: { id: true, firstName: true, lastName: true, email: true, phone: true, mobile: true, position: true } },
       assignee: { select: { id: true, name: true, email: true } },
       createdBy: { select: { id: true, name: true } },
@@ -229,7 +230,15 @@ export async function getTicket(ctx: Ctx, ref: string) {
     priority: t.priority,
     channel: t.channel,
     billingStatus: t.billingStatus,
-    organization: t.organization,
+    organization: {
+      id: t.organization.id,
+      name: t.organization.name,
+      customerNumber: t.organization.customerNumber,
+      phone: t.organization.phone,
+      technicalNotes: t.organization.technicalNotes,
+      notes: t.organization.notes,
+      logoUrl: organizationLogoUrl(t.organization),
+    },
     contact: t.contact ? { ...t.contact, name: contactName(t.contact)! } : null,
     assignee: t.assignee,
     createdBy: t.createdBy,

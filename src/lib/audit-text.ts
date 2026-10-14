@@ -48,6 +48,9 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   "export.download": "Abrechnungsexport abgerufen",
   "organization.create": "Kunde angelegt",
   "organization.update": "Kunde geändert",
+  "organization.logo_fetch": "Kundenlogo gesucht",
+  "organization.logo_upload": "Kundenlogo hochgeladen",
+  "organization.logo_remove": "Kundenlogo entfernt",
   "contact.create": "Ansprechpartner angelegt",
   "contact.update": "Ansprechpartner geändert",
   "contract.create": "Supportvertrag angelegt",
@@ -237,6 +240,16 @@ export function describeAuditEntry(entry: AuditEntryLike): string {
       break;
     case "mail.test":
       parts.push(m.ok ? "erfolgreich" : `fehlgeschlagen im Schritt „${text("failedStep")}“`);
+      break;
+    case "organization.logo_fetch":
+      if (m.found) parts.push(`gefunden auf ${text("domain")}`, shorten(text("sourceUrl")), [text("format"), m.width ? `${text("width")} × ${text("height")} px` : ""].filter(Boolean).join(", "));
+      else parts.push(`kein Logo gefunden: ${shorten(text("reason"))}`);
+      break;
+    case "organization.logo_upload":
+      parts.push(`${text("format")}, ${formatBytes(Number(m.sizeBytes))}${m.width ? `, ${text("width")} × ${text("height")} px` : ""}`);
+      break;
+    case "organization.logo_remove":
+      parts.push(m.hadLogo ? "automatische Suche abgeschaltet" : "kein Logo vorhanden; automatische Suche abgeschaltet");
       break;
     case "attachment.upload":
       parts.push(`${shorten(text("fileName"))} (${formatBytes(Number(m.sizeBytes))})`);

@@ -7,6 +7,7 @@ import { logger } from "@/lib/logger";
 import { cleanupOrphanAttachments } from "@/modules/attachments/service";
 import { audit } from "@/modules/audit/audit";
 import { deleteExpiredSessions } from "@/modules/auth/session";
+import { processLogoQueue } from "@/modules/logos/service";
 import type { DomainEvent, DomainEventType } from "@/modules/events/outbox";
 import { syncMailbox } from "@/modules/mail/inbound";
 import { sendMailForComment, sendQueuedMail } from "@/modules/mail/outbound";
@@ -213,6 +214,8 @@ export const JOBS = {
   "due-dates.process": { everyMs: 60_000, run: () => processDueDates() },
   "sla.scan": { everyMs: 5 * 60_000, run: () => scanSla() },
   "tickets.auto-close": { everyMs: 60 * 60_000, run: () => autoCloseSolved() },
+  // Kundenlogos: angeforderte Suchen (neue Domain) und Nachholen für Kunden ohne Logo; je Lauf höchstens 20 s.
+  "logos.fetch": { everyMs: 2 * 60_000, run: () => processLogoQueue() },
   housekeeping: { everyMs: 60 * 60_000, run: () => housekeeping() },
 } satisfies Record<string, { everyMs: number; run: () => Promise<unknown> }>;
 

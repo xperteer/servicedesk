@@ -19,7 +19,7 @@ describe("Audit-Log: lesbare Darstellung", () => {
       "comment.create", "attachment.upload", "attachment.delete",
       "time_entry.create", "time_entry.update", "time_entry.delete", "time_entry.approve", "time_entry.unapprove",
       "export.create", "export.download",
-      "organization.create", "organization.update", "contact.create", "contact.update", "contract.create", "contract.update",
+      "organization.create", "organization.update", "organization.logo_fetch", "organization.logo_upload", "organization.logo_remove", "contact.create", "contact.update", "contract.create", "contract.update",
       "category.create", "category.update", "service_type.create", "service_type.update",
       "sla_policy.create", "sla_policy.update", "sla_policy.delete",
       "user.create", "user.update", "view.create", "view.update", "view.delete",
@@ -53,6 +53,15 @@ describe("Audit-Log: lesbare Darstellung", () => {
     expect(plain(describeAuditEntry({ action: "export.create", metadata: { number: 3, entryCount: 1, totalBillableMinutes: 30, totalAmountCents: 6250 } }))).toBe("Export 3; 1 Buchung; 0:30 h; 62,50 €");
     expect(describeAuditEntry({ action: "time_entry.update", changes: { billable: { from: true, to: false }, description: { from: "alt", to: "neu" } } })).toBe("Abrechenbar: ja → nein; Tätigkeit: alt → neu");
     expect(auditValue("followUpAt", "2026-10-11T07:00:00.000Z")).toBe(formatDateTime("2026-10-11T07:00:00.000Z"));
+  });
+
+  it("beschreibt die Aktionen zum Kundenlogo", () => {
+    expect(describeAuditEntry({ action: "organization.logo_fetch", metadata: { found: true, domain: "kunde.de", sourceUrl: "https://www.kunde.de/apple-touch-icon.png", format: "PNG", width: 180, height: 180 } })).toBe(
+      "gefunden auf kunde.de; https://www.kunde.de/apple-touch-icon.png; PNG, 180 × 180 px",
+    );
+    expect(describeAuditEntry({ action: "organization.logo_fetch", metadata: { found: false, reason: "kunde.de ist nicht auflösbar." } })).toBe("kein Logo gefunden: kunde.de ist nicht auflösbar.");
+    expect(plain(describeAuditEntry({ action: "organization.logo_upload", metadata: { format: "PNG", sizeBytes: 2048, width: 64, height: 64 } }))).toBe("PNG, 2 KB, 64 × 64 px");
+    expect(describeAuditEntry({ action: "organization.logo_remove", metadata: { hadLogo: true, source: "FETCHED" } })).toBe("automatische Suche abgeschaltet");
   });
 
   it("beschreibt Anmeldungen, Nachrichten und Anhänge", () => {

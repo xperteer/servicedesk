@@ -29,6 +29,7 @@ In `.env` setzen:
 | `APP_BIND`, `APP_PORT` | Adresse und Port auf dem Host (Standard `127.0.0.1` und `3000`). Nur ändern, wenn der Reverse Proxy auf einem anderen Rechner läuft – die Anwendung darf nie ohne TLS-Proxy erreichbar sein |
 | `MAX_UPLOAD_MB` | Maximale Dateigröße (Standard 25) – das Limit des Reverse Proxys muss mindestens so groß sein |
 | `AUTO_CLOSE_SOLVED_AFTER_DAYS` | Gelöste Tickets nach N Tagen schließen (0 = aus) |
+| `LOGO_FETCH_ENABLED` | `true` (Standard): Kundenlogos auf der Website der Kunden-Domain suchen; `false`: keine Abrufe von Kunden-Websites, Logos nur per Hochladen (siehe Abschnitt 8). Die Installationsskripte für Host und Azure setzen den Wert nicht – dort gilt der Standard, abschalten über einen Eintrag in der Umgebungsdatei |
 | `MAIL_MAILBOX` | Adresse des Support-Postfachs in Exchange Online. Leer (Standard): E-Mail-Anbindung ausgeschaltet. Einrichtung, Berechtigung für das Postfach und erster Test: [MAIL.md](MAIL.md) |
 | `MAIL_TICKET_TAG`, `MAIL_SYNC_INTERVAL_SECONDS`, `MAIL_MAX_ATTACHMENTS_MB` | Kürzel der Ticketkennung im Betreff (Standard `SD`), Abstand des Abrufs in Sekunden (Standard 60, mindestens 30), Obergrenze für die Anhänge einer ausgehenden E-Mail in MB (Standard 20) |
 | `MAIL_GRAPH_TENANT_ID`, `MAIL_GRAPH_CLIENT_ID`, `MAIL_GRAPH_CLIENT_SECRET` | Nur bei eigener App-Registrierung für das Postfach; leer gelten die `ENTRA_…`-Werte |
@@ -47,7 +48,7 @@ Danach: mit einem Konto aus `INITIAL_ADMIN_EMAILS` anmelden, unter *Verwaltung* 
 | Dienst | Aufgabe | Zustand |
 |---|---|---|
 | `app` | Web-Oberfläche und API | `GET /api/health` liefert 200, wenn die Datenbank erreichbar ist |
-| `worker` | Wiedervorlagen, Fälligkeiten, SLA-Überwachung, Auto-Schließen, Aufräumen; mit eingerichtetem Postfach Abruf und Versand von E-Mails | Log-Einträge „Job ausgeführt“ |
+| `worker` | Wiedervorlagen, Fälligkeiten, SLA-Überwachung, Auto-Schließen, Aufräumen, Suche nach Kundenlogos; mit eingerichtetem Postfach Abruf und Versand von E-Mails | Log-Einträge „Job ausgeführt“ |
 | `db` | PostgreSQL 16 (Image mit pgvector; die Erweiterung wird erst ab Phase 3 aktiviert) | Volume `db-data` |
 | `redis` | Job-Planung des Workers | Volume `redis-data` (unkritisch, kann neu aufgebaut werden) |
 | `migrate` | Einmaliger Lauf je Start | muss mit Exit-Code 0 enden |
@@ -142,7 +143,8 @@ Empfohlen: Zugriff zusätzlich auf das Firmennetz bzw. VPN beschränken – die 
 
 ## 8. Datenschutz
 
-- **Datenhaltung**: Sämtliche Daten liegen in der eigenen PostgreSQL-Datenbank und im Anhang-Volume. Externe Verbindungen gibt es nur zu Microsoft: die Anmeldung bei Microsoft Entra ID und – wenn ein Support-Postfach eingerichtet ist – Abruf und Versand von E-Mails über Microsoft Graph. An andere Dritte überträgt die Anwendung keine Daten. Für DSGVO-konforme Datenhaltung den Host in der EU betreiben und Datenträger verschlüsseln.
+- **Datenhaltung**: Sämtliche Daten liegen in der eigenen PostgreSQL-Datenbank und im Anhang-Volume. Externe Verbindungen gibt es zu Microsoft – die Anmeldung bei Microsoft Entra ID und, wenn ein Support-Postfach eingerichtet ist, Abruf und Versand von E-Mails über Microsoft Graph – und für die Kundenlogos zu den Websites der Kunden selbst (nächster Punkt). An andere Dritte überträgt die Anwendung keine Daten. Für DSGVO-konforme Datenhaltung den Host in der EU betreiben und Datenträger verschlüsseln.
+- **Kundenlogos**: Für Kunden mit hinterlegter E-Mail-Domain sucht der Server einmalig nach einem Logo – ausschließlich auf `https://<domain>` selbst: die Startseite (höchstens 512 KB), die dort verlinkten Icons bzw. `/favicon.ico` (je höchstens 256 KB). Es werden keine Logo-Dienste Dritter (etwa Google oder Clearbit) befragt; dadurch erfährt niemand außer dem Kunden selbst, welche Kunden das Unternehmen betreut. Die Website sieht dabei einen gewöhnlichen Abruf von der IP-Adresse des Servers (Kennung `xperteer-ServiceDesk-Logo`), ohne Cookies und ohne personenbezogene Daten. Freemail-Domains (gmail.com, gmx.de, t-online.de …) werden nie abgerufen. Das Logo wird in der eigenen Dateiablage gespeichert und nur angemeldeten Benutzern ausgeliefert; Browser laden es nie von der Kunden-Website. Erneute Versuche ohne Erfolg frühestens nach 7 Tagen, nach „Logo entfernen“ gar nicht mehr. Abschalten mit `LOGO_FETCH_ENABLED=false`.
 - **E-Mails**: Inhalte eingehender E-Mails gelten als nicht vertrauenswürdig; entfernte Inhalte (auch Zählpixel) werden nie nachgeladen. Gespeichert wird der bereinigte Text jeder verarbeiteten E-Mail – auch aussortierter und nicht zugeordneter – samt Absender, Empfängern und Anhängen übernommener E-Mails; das Original bleibt im Postfach. Einzelheiten: [MAIL.md](MAIL.md), Abschnitt 8.
 - **Zugriff**: Rollen und Kundentrennung siehe [ARCHITECTURE.md](ARCHITECTURE.md), Abschnitt 4. Benutzer lassen sich auf einzelne Kunden beschränken.
 - **Nachvollziehbarkeit**: Audit-Log unter *Verwaltung → Audit-Log* – einschließlich abgelehnter Anmeldungen und jedes Abrufs eines Abrechnungsexports.

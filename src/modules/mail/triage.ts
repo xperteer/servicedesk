@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db";
 import { ConflictError, ForbiddenError, MailServiceError, NotFoundError, ValidationError } from "@/lib/errors";
 import { audit } from "@/modules/audit/audit";
 import { assertCan, canTriageMail, hasOrgAccess, orgScopeWhere, requireUser } from "@/modules/auth/permissions";
+import { logoFieldsOnDomainChange } from "@/modules/logos/service";
 import { domainOf, isPublicMailDomain, normalizeAddress, parseStoredRecipients } from "./addresses";
 import { parseGraphMessage, type ParsedMail } from "./content";
 import { GraphError, isGraphNotFound, type GraphMailClient } from "./graph";
@@ -221,10 +222,11 @@ async function buildAssignTarget(ctx: Ctx, input: AssignInput, sender: string): 
 }
 
 async function addOrganizationDomain(tx: Tx, ctx: Ctx, organizationId: string, domain: string): Promise<void> {
-  const before = await tx.organization.findUniqueOrThrow({ where: { id: organizationId }, select: { domains: true } });
+  const before = await tx.organization.findUniqueOrThrow({ where: { id: organizationId }, select: { domains: true, logoSource: true, logoAutoFetch: true } });
   if (before.domains.includes(domain)) return;
   const domains = [...before.domains, domain];
-  await tx.organization.update({ where: { id: organizationId }, data: { domains } });
+  // Die Logosuche wird nur angefordert; der Worker erledigt sie später – die Zuordnung wartet nie auf eine Website.
+  await tx.organization.update({ where: { id: organizationId }, data: { domains, ...logoFieldsOnDomainChange(before, domains) } });
   await audit(tx, ctx, { action: "organization.update", entityType: "organization", entityId: organizationId, organizationId, changes: { domains: { from: before.domains, to: domains } } });
 }
 

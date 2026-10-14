@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { solidPng } from "../support/png";
 import { composer, createTicket, login, pick } from "./helpers";
 
 test.describe("Zeiterfassung und Abrechnung", () => {
@@ -157,6 +158,45 @@ test.describe("Kunden", () => {
     await page.waitForURL(/\/tickets\/\d+$/);
     await expect(page.getByRole("region", { name: "Kunde", exact: true })).toContainText("Erika Mustermann");
     await expect(page.getByRole("region", { name: "Systemlandschaft" })).toContainText("SAP Business One 10.0 auf HANA");
+  });
+
+  test("Kundenlogo: hochladen, in Kundenseite, Kundenliste und Ticketansicht sehen, entfernen", async ({ page }) => {
+    await login(page, "agent");
+    const name = "Hansen Elektrotechnik GmbH";
+    await page.goto("/customers");
+    await page.getByRole("link", { name }).click();
+    await expect(page.getByRole("heading", { name })).toBeVisible();
+    const panel = page.getByRole("region", { name: "Logo" });
+    // Ohne Logo: Initialen. Die Suche läuft nur auf der Kunden-Domain – im Testnetz ist sie nicht auflösbar.
+    await expect(panel.getByTestId("org-initials")).toHaveText("HG");
+    await panel.getByRole("button", { name: "Logo neu suchen" }).click();
+    await expect(page.getByText(/Kein Logo gefunden: hansen-elektro\.example ist nicht auflösbar/).first()).toBeVisible({ timeout: 15_000 });
+    await expect(panel).toContainText("hansen-elektro.example ist nicht auflösbar");
+
+    // Hochladen: SVG wird abgelehnt, ein PNG übernommen.
+    await panel.getByTestId("logo-file").setInputFiles({ name: "logo.svg", mimeType: "image/svg+xml", buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>') });
+    await expect(page.getByText(/SVG und andere Formate werden nicht angenommen/)).toBeVisible();
+    await panel.getByTestId("logo-file").setInputFiles({ name: "hansen.png", mimeType: "image/png", buffer: solidPng(120, 120, [230, 120, 20]) });
+    const logo = panel.getByRole("img", { name: `Logo ${name}` });
+    await expect(logo).toBeVisible();
+    await expect(panel).toContainText("Hochgeladen am");
+    await expect(page.getByRole("main").getByRole("img", { name: `Logo ${name}` })).toHaveCount(2); // Kopf und Logo-Bereich
+    expect(await logo.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(120);
+
+    // Kundenliste und Ticketansicht zeigen dasselbe Logo.
+    await page.goto("/customers");
+    await expect(page.getByRole("row", { name: new RegExp(name) }).getByRole("img", { name: `Logo ${name}` })).toBeVisible();
+    await createTicket(page, { customer: name, subject: `E2E Logo ${Date.now()}`, description: "Logo in der Ticketansicht." });
+    const customer = page.getByRole("region", { name: "Kunde", exact: true });
+    await expect(customer.getByRole("img", { name: `Logo ${name}` })).toBeVisible();
+    expect(await customer.getByRole("img", { name: `Logo ${name}` }).evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBe(120);
+
+    // Entfernen (mit Rückfrage): wieder Initialen, keine automatische Suche mehr.
+    await customer.getByRole("link", { name }).click();
+    await page.getByRole("region", { name: "Logo" }).getByRole("button", { name: "Logo entfernen" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Logo entfernen" }).click();
+    await expect(page.getByRole("region", { name: "Logo" })).toContainText("Entfernt – es wird nicht automatisch gesucht.");
+    await expect(page.getByRole("region", { name: "Logo" }).getByTestId("org-initials")).toBeVisible();
   });
 
   test("Agenten können keine Verträge anlegen", async ({ page }) => {

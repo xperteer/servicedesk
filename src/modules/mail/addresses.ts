@@ -116,14 +116,15 @@ function splitName(name: string | null | undefined, address: string): { firstNam
 }
 
 /**
- * Öffentliche Freemail- und Zugangsanbieter. Solche Domains identifizieren keinen Kunden: Sie werden weder
- * für die automatische Zuordnung herangezogen noch lassen sie sich einem Kunden als Domain hinterlegen.
+ * Öffentliche Freemail- und Zugangsanbieter – die einzige Liste dafür im System. Solche Domains identifizieren
+ * keinen Kunden: Sie werden weder für die automatische Zuordnung herangezogen noch lassen sie sich einem Kunden als
+ * Domain hinterlegen, und auf ihren Websites wird nie nach einem Kundenlogo gesucht (modules/logos).
  */
 const PUBLIC_MAIL_DOMAINS = new Set([
-  "gmail.com", "googlemail.com", "outlook.com", "outlook.de", "outlook.at", "outlook.fr", "hotmail.com", "hotmail.de", "hotmail.fr", "hotmail.co.uk", "live.com", "live.de", "live.at", "msn.com", "windowslive.com",
+  "gmail.com", "googlemail.com", "outlook.com", "outlook.de", "outlook.at", "outlook.fr", "outlook.es", "outlook.it", "hotmail.com", "hotmail.de", "hotmail.fr", "hotmail.co.uk", "hotmail.it", "hotmail.es", "hotmail.ch", "hotmail.at", "live.com", "live.de", "live.at", "live.fr", "live.co.uk", "live.nl", "msn.com", "windowslive.com",
   "yahoo.com", "yahoo.de", "yahoo.fr", "yahoo.co.uk", "ymail.com", "rocketmail.com", "aol.com", "aol.de", "aim.com",
   "icloud.com", "me.com", "mac.com", "gmx.de", "gmx.net", "gmx.at", "gmx.ch", "gmx.com", "gmx.eu", "gmx.info", "gmx.org", "web.de", "email.de", "mail.de", "mail.com", "online.de", "freenet.de", "arcor.de",
-  "t-online.de", "magenta.de", "vodafone.de", "vodafonemail.de", "kabelmail.de", "unitybox.de", "o2online.de", "o2mail.de", "ewe.net", "ewetel.net", "osnanet.de", "htp-tel.de", "netcologne.de", "nexgo.de", "1und1.de", "online.ms",
+  "t-online.de", "magenta.de", "vodafone.de", "vodafonemail.de", "kabelmail.de", "unitybox.de", "o2online.de", "o2mail.de", "ewe.net", "ewetel.net", "osnanet.de", "htp-tel.de", "netcologne.de", "nexgo.de", "1und1.de", "ionos.de", "online.ms",
   "posteo.de", "posteo.net", "mailbox.org", "proton.me", "protonmail.com", "protonmail.ch", "pm.me", "tutanota.com", "tutanota.de", "tuta.io", "tutamail.com", "hey.com", "fastmail.com", "zoho.com", "zohomail.eu", "yandex.com", "yandex.ru", "mail.ru", "qq.com", "163.com",
   "bluewin.ch", "hispeed.ch", "sunrise.ch", "a1.net", "aon.at", "chello.at", "orange.fr", "wanadoo.fr", "free.fr", "laposte.net", "libero.it", "virgilio.it", "btinternet.com", "comcast.net", "verizon.net", "att.net",
 ]);
