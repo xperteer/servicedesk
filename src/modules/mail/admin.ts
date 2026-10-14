@@ -1,9 +1,11 @@
 import type { z } from "zod";
 import type { Ctx } from "@/lib/context";
 import { prisma } from "@/lib/db";
+import { ValidationError } from "@/lib/errors";
 import { isEmptyHtml, sanitizeRichText } from "@/lib/html";
 import { audit } from "@/modules/audit/audit";
 import { assertCan, can, canTriageMail, orgScopeWhere, requireUser } from "@/modules/auth/permissions";
+import { ACKNOWLEDGEMENT_INTERVAL_MINUTES, ACKNOWLEDGEMENT_PLACEHOLDERS, acknowledgementExample, cleanAcknowledgementHtml, DEFAULT_ACKNOWLEDGEMENT_HTML } from "./acknowledgement";
 import { renderSignature } from "./compose";
 import { describeMailError, tokenRoles } from "./graph";
 import { ensureMailbox, findConfiguredMailbox, graphClient, mailConfig, requireMailConfig } from "./mailbox";
@@ -70,6 +72,18 @@ export async function getMailSettings(ctx: Ctx) {
     placeholders: SIGNATURE_PLACEHOLDERS,
     /** Nur lesbar: Nachrichten vor diesem Zeitpunkt werden nie importiert. */
     syncFromAt: mailbox?.syncFromAt ?? null,
+    acknowledgement: {
+      enabled: mailbox?.acknowledgementEnabled ?? false,
+      /** Gespeicherter Text (`null` = noch keiner). Zum Einschalten muss ein Text gespeichert sein. */
+      bodyHtml: mailbox?.acknowledgementHtml ?? null,
+      /** Vorschlag für den ersten Text. */
+      defaultBodyHtml: DEFAULT_ACKNOWLEDGEMENT_HTML,
+      placeholders: ACKNOWLEDGEMENT_PLACEHOLDERS,
+      /** Höchstens eine Bestätigung je Empfängeradresse in diesem Zeitraum. */
+      intervalMinutes: ACKNOWLEDGEMENT_INTERVAL_MINUTES,
+      /** Beispielwerte (Platzhalter ohne Klammern → Wert) und Betreff für die Vorschau. */
+      example: acknowledgementExample(),
+    },
   };
 }
 export type MailSettings = Awaited<ReturnType<typeof getMailSettings>>;
@@ -78,12 +92,19 @@ export async function updateMailSettings(ctx: Ctx, patch: z.output<typeof mailSe
   assertCan(ctx, "mail.manage");
   requireMailConfig();
   const mailbox = await ensureMailbox();
-  const data: { displayName?: string | null; signatureHtml?: string | null; isActive?: boolean } = {};
+  const data: { displayName?: string | null; signatureHtml?: string | null; isActive?: boolean; acknowledgementEnabled?: boolean; acknowledgementHtml?: string | null } = {};
   if (patch.displayName !== undefined) data.displayName = patch.displayName;
   if (patch.isActive !== undefined) data.isActive = patch.isActive;
   if (patch.signatureHtml !== undefined) {
     const clean = patch.signatureHtml === null ? "" : sanitizeRichText(patch.signatureHtml);
     data.signatureHtml = isEmptyHtml(clean) ? null : clean;
+  }
+  if (patch.acknowledgementHtml !== undefined) data.acknowledgementHtml = cleanAcknowledgementHtml(patch.acknowledgementHtml);
+  if (patch.acknowledgementEnabled !== undefined) data.acknowledgementEnabled = patch.acknowledgementEnabled;
+  const ackEnabled = data.acknowledgementEnabled ?? mailbox.acknowledgementEnabled;
+  const ackHtml = data.acknowledgementHtml !== undefined ? data.acknowledgementHtml : mailbox.acknowledgementHtml;
+  if (ackEnabled && !ackHtml) {
+    throw new ValidationError("Für die Eingangsbestätigung ist noch kein Text hinterlegt. Bitte zuerst einen Text speichern.");
   }
   await prisma.mailbox.update({ where: { id: mailbox.id }, data });
   await audit(prisma, ctx, {
@@ -94,6 +115,8 @@ export async function updateMailSettings(ctx: Ctx, patch: z.output<typeof mailSe
       ...(data.displayName !== undefined && data.displayName !== mailbox.displayName ? { displayName: data.displayName } : {}),
       ...(data.isActive !== undefined && data.isActive !== mailbox.isActive ? { isActive: data.isActive } : {}),
       ...(data.signatureHtml !== undefined && data.signatureHtml !== mailbox.signatureHtml ? { signatureChanged: true } : {}),
+      ...(data.acknowledgementEnabled !== undefined && data.acknowledgementEnabled !== mailbox.acknowledgementEnabled ? { acknowledgementEnabled: data.acknowledgementEnabled } : {}),
+      ...(data.acknowledgementHtml !== undefined && data.acknowledgementHtml !== mailbox.acknowledgementHtml ? { acknowledgementTextChanged: true } : {}),
     },
   });
   return getMailSettings(ctx);

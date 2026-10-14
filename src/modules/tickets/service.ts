@@ -117,6 +117,7 @@ const timelineMailSelect = {
   attempts: true,
   lastError: true,
   nextAttemptAt: true,
+  isAcknowledgement: true,
 } satisfies Prisma.MailMessageSelect;
 
 /** E-Mail-Angaben zu einer Nachricht im Verlauf. `messageId` führt zu „Original anzeigen“ (`GET /mail/messages/:id`). */
@@ -132,6 +133,8 @@ function toTimelineMail(m: Prisma.MailMessageGetPayload<{ select: typeof timelin
     subject: m.subject,
     /** QUEUED, SENDING, SENT oder FAILED */
     status: m.status,
+    /** Automatische Eingangsbestätigung (Nachricht des Systems) statt Antwort eines Mitarbeiters. */
+    acknowledgement: m.isAcknowledgement,
     statusReason: m.statusReason,
     to,
     cc,
@@ -897,16 +900,31 @@ export async function addInboundCustomerMessage(
 }
 
 /** Interne Systemnotiz (z. B. „E-Mail konnte nicht zugestellt werden“) – in der Transaktion des Aufrufers. */
-export async function addSystemNote(tx: Tx, ticket: { id: string; subject: string; organizationId: string }, text: string, now = new Date()) {
-  const comment = await systemNote(tx, ticket, text);
+export async function addSystemNote(tx: Tx, ticket: { id: string; subject: string; organizationId: string }, text: string, now = new Date(), options: { createdAt?: Date } = {}) {
+  const comment = await systemNote(tx, ticket, text, options.createdAt);
   await tx.ticket.update({ where: { id: ticket.id }, data: { updatedAt: now } });
   return { commentId: comment.id };
 }
 
+/**
+ * Automatische Eingangsbestätigung als öffentliche Nachricht des Systems – in der Transaktion des E-Mail-Eingangs.
+ * Sie ist keine Antwort eines Mitarbeiters: Erste Reaktion (SLA), letzte Antwort, Status und Bearbeiter bleiben
+ * unverändert. Der Standardtext kommt nicht in den Suchindex – er stünde sonst in jedem Ticket.
+ */
+export async function addAcknowledgementComment(tx: Tx, ticket: { id: string; organizationId: string }, bodyHtml: string, now: Date) {
+  const clean = sanitizeRichText(bodyHtml);
+  const bodyText = htmlToText(clean);
+  if (!bodyText) throw new ValidationError("Der Text der Eingangsbestätigung ist leer.");
+  return tx.comment.create({
+    data: { ticketId: ticket.id, organizationId: ticket.organizationId, visibility: "PUBLIC", authorType: "SYSTEM", bodyHtml: clean, bodyText, createdAt: now },
+    select: { id: true, bodyHtml: true },
+  });
+}
+
 // ───────────────────────────── Zusammenführen & Verknüpfen ─────────────────────────────
 
-async function systemNote(tx: Tx, ticket: { id: string; subject: string; organizationId: string }, text: string) {
-  return insertComment(tx, ticket, { visibility: "INTERNAL", authorType: "SYSTEM", bodyHtml: `<p>${text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</p>` });
+async function systemNote(tx: Tx, ticket: { id: string; subject: string; organizationId: string }, text: string, createdAt?: Date) {
+  return insertComment(tx, ticket, { visibility: "INTERNAL", authorType: "SYSTEM", bodyHtml: `<p>${text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</p>`, createdAt });
 }
 
 /**

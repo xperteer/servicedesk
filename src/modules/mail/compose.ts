@@ -121,29 +121,65 @@ export async function queueOutboundMail(
 
   const mailbox = await ensureMailbox(tx, input.now);
   if (!mailbox.isActive) throw new MailDisabledError(`Die Antwort kann nicht per E-Mail gesendet werden: ${MAIL_PAUSED_MESSAGE}`);
-  const subject = buildOutboundSubject({ ticketSubject: input.ticket.subject, ticketNumber: input.ticket.number, threadSubject: await threadSubject(tx, input.ticket.id), tag: env().MAIL_TICKET_TAG });
+  const subject = await outboundSubject(tx, input.ticket);
   const bodyHtml = composeMailHtml(input.comment.bodyHtml, renderSignature(mailbox.signatureHtml, input.author));
-  const message = await tx.mailMessage.create({
+  const message = await insertOutboundMessage(tx, {
+    mailbox,
+    ticket: input.ticket,
+    commentId: input.comment.id,
+    recipients,
+    subject,
+    bodyHtml,
+    hasAttachments: attachments._count._all > 0,
+    now: input.now,
+  });
+  return { id: message.id, recipients, subject };
+}
+
+/** Betreff der nächsten ausgehenden E-Mail eines Tickets: Betreff des Verlaufs (mit „AW:“) bzw. des Tickets, immer mit Ticketkennung. */
+export async function outboundSubject(db: Db, ticket: { id: string; number: number; subject: string }): Promise<string> {
+  return buildOutboundSubject({ ticketSubject: ticket.subject, ticketNumber: ticket.number, threadSubject: await threadSubject(db, ticket.id), tag: env().MAIL_TICKET_TAG });
+}
+
+/**
+ * Legt die ausgehende E-Mail an (Status QUEUED). Der Datenbank-Trigger `MailMessage_guard` lässt sie nur zu einer
+ * öffentlichen Nachricht desselben Tickets zu.
+ */
+export async function insertOutboundMessage(
+  tx: Tx,
+  input: {
+    mailbox: { id: string; address: string; displayName: string | null };
+    ticket: { id: string; organizationId: string };
+    commentId: string;
+    recipients: MailRecipients;
+    subject: string;
+    bodyHtml: string;
+    hasAttachments: boolean;
+    now: Date;
+    isAcknowledgement?: boolean;
+  },
+): Promise<{ id: string }> {
+  return tx.mailMessage.create({
     data: {
-      mailboxId: mailbox.id,
+      mailboxId: input.mailbox.id,
       direction: "OUTBOUND",
       status: "QUEUED",
-      fromAddress: mailbox.address,
-      fromName: mailbox.displayName,
-      toRecipients: (await recipientNames(tx, input.ticket.organizationId, recipients.to)) as Prisma.InputJsonValue,
-      ccRecipients: (await recipientNames(tx, input.ticket.organizationId, recipients.cc)) as Prisma.InputJsonValue,
-      subject,
-      bodyHtml,
-      bodyText: htmlToText(bodyHtml),
-      hasAttachments: attachments._count._all > 0,
+      fromAddress: input.mailbox.address,
+      fromName: input.mailbox.displayName,
+      toRecipients: (await recipientNames(tx, input.ticket.organizationId, input.recipients.to)) as Prisma.InputJsonValue,
+      ccRecipients: (await recipientNames(tx, input.ticket.organizationId, input.recipients.cc)) as Prisma.InputJsonValue,
+      subject: input.subject,
+      bodyHtml: input.bodyHtml,
+      bodyText: htmlToText(input.bodyHtml),
+      hasAttachments: input.hasAttachments,
       organizationId: input.ticket.organizationId,
       ticketId: input.ticket.id,
-      commentId: input.comment.id,
+      commentId: input.commentId,
       nextAttemptAt: input.now,
+      ...(input.isAcknowledgement ? { isAcknowledgement: true, createdAt: input.now } : {}),
     },
     select: { id: true },
   });
-  return { id: message.id, recipients, subject };
 }
 
 /** Vorschau der Signatur für den angemeldeten Benutzer (leer, wenn keine Signatur hinterlegt ist). */

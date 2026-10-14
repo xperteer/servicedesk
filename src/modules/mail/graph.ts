@@ -176,6 +176,8 @@ const ATTACHMENT_SELECT = "id,name,contentType,size,isInline";
 /** Eigenschaftssatz „Internet Headers“: Eine benannte Eigenschaft darin wird beim Senden als Kopfzeile ausgegeben. */
 const INTERNET_HEADERS_PROPERTY_SET = "{00020386-0000-0000-C000-000000000046}";
 export const SERVICEDESK_HEADER = "x-servicedesk-message";
+/** Bittet Exchange und Outlook des Empfängers, auf diese E-Mail keine Abwesenheitsnotiz o. Ä. zu senden (Eingangsbestätigungen). */
+export const AUTO_RESPONSE_SUPPRESS_HEADER: GraphHeader = { name: "x-auto-response-suppress", value: "All" };
 
 type CachedToken = { token: string; expiresAt: number };
 const tokenCache = new Map<string, CachedToken>();
@@ -597,9 +599,9 @@ export class GraphMailClient {
   }
 
   /** Neuer Entwurf im Postfach (Mail.ReadWrite). Eigene Kopfzeilen sind nur mit Präfix `x-` zulässig. */
-  async createDraft(content: GraphDraftContent, marker: string): Promise<{ id: string }> {
+  async createDraft(content: GraphDraftContent, marker: string, extraHeaders: readonly GraphHeader[] = []): Promise<{ id: string }> {
     const created = await this.json<{ id: string }>("Entwurf anlegen", "POST", `${this.userBase}/messages`, {
-      json: { ...this.draftPayload(content), internetMessageHeaders: [{ name: SERVICEDESK_HEADER, value: marker }] },
+      json: { ...this.draftPayload(content), internetMessageHeaders: [{ name: SERVICEDESK_HEADER, value: marker }, ...extraHeaders] },
       // Nicht idempotent: Eine Wiederholung nach unklarem Ausgang könnte einen zweiten (nie gesendeten) Entwurf hinterlassen.
       retry: "throttle-only",
       mailboxScope: true,
@@ -625,9 +627,10 @@ export class GraphMailClient {
    * Kennzeichnet einen Antwortentwurf mit der Kopfzeile `x-servicedesk-message`. `createReply` übernimmt
    * `internetMessageHeaders` nicht; die Kopfzeile wird deshalb als benannte Eigenschaft gesetzt.
    */
-  async tagDraft(id: string, marker: string): Promise<void> {
+  async tagDraft(id: string, marker: string, extraHeaders: readonly GraphHeader[] = []): Promise<void> {
+    const headers = [{ name: SERVICEDESK_HEADER, value: marker }, ...extraHeaders];
     await this.json("Entwurf kennzeichnen", "PATCH", this.messageUrl(id), {
-      json: { singleValueExtendedProperties: [{ id: `String ${INTERNET_HEADERS_PROPERTY_SET} Name ${SERVICEDESK_HEADER}`, value: marker }] },
+      json: { singleValueExtendedProperties: headers.map((h) => ({ id: `String ${INTERNET_HEADERS_PROPERTY_SET} Name ${h.name}`, value: h.value })) },
     });
   }
 

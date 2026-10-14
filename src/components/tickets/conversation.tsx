@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, ChevronRight, FileText, Lock, MessageSquareReply, PhoneIncoming } from "lucide-react";
+import { ChevronDown, ChevronRight, FileText, Lock, MailCheck, MessageSquareReply, PhoneIncoming } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
 import { RichTextEditor, type RichTextEditorHandle } from "@/components/common/editor";
@@ -41,8 +41,44 @@ function SystemMailLink({ messageId }: { messageId: string }) {
   );
 }
 
+/**
+ * Automatische Eingangsbestätigung: eine öffentliche Nachricht des Systems, die per E-Mail an den Absender ging.
+ * Kompakt dargestellt – der Text ist ein Standardtext und lässt sich bei Bedarf aufklappen.
+ */
+function AcknowledgementMessage({ comment, ticketNumber, canWrite }: { comment: CommentDto; ticketNumber: number; canWrite: boolean }) {
+  const mail = comment.mail;
+  const [open, setOpen] = React.useState(false);
+  return (
+    <li className="flex gap-3" data-visibility="PUBLIC" data-delivery="acknowledgement">
+      <span className="mt-0.5 flex size-[30px] shrink-0 items-center justify-center rounded-full bg-surface-2 text-ink-3" aria-hidden>
+        <MailCheck className="size-4" />
+      </span>
+      <article className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-3.5 py-2" aria-label="Eingangsbestätigung">
+        <header className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span className="font-semibold">Eingangsbestätigung</span>
+          <span className="text-[12px] text-ink-3" title="Automatisch gesendet, weil aus der E-Mail des Kunden ein neues Ticket entstanden ist. Zählt nicht als Antwort.">
+            automatisch per E-Mail
+          </span>
+          <time className="ml-auto text-[12px] text-ink-3" dateTime={comment.createdAt} title={formatDateTime(comment.createdAt)}>
+            {formatRelative(comment.createdAt)}
+          </time>
+        </header>
+        {mail?.direction === "OUTBOUND" ? <OutboundMailLine mail={mail} ticketNumber={ticketNumber} canRetry={canWrite} /> : null}
+        <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="inline-flex items-center gap-0.5 rounded text-[12px] text-ink-2 hover:text-ink">
+          {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />} Text der Bestätigung
+        </button>
+        {/* Das HTML wurde beim Speichern serverseitig bereinigt (sanitizeRichText). */}
+        {open ? <div className="rich-text mt-1.5 text-ink-2" dangerouslySetInnerHTML={{ __html: comment.bodyHtml }} /> : null}
+      </article>
+    </li>
+  );
+}
+
 function Message({ comment, ticketNumber, canWrite }: { comment: CommentDto; ticketNumber: number; canWrite: boolean }) {
   const mail = comment.mail;
+  if (comment.authorType === "SYSTEM" && comment.visibility === "PUBLIC") {
+    return <AcknowledgementMessage comment={comment} ticketNumber={ticketNumber} canWrite={canWrite} />;
+  }
   if (comment.authorType === "SYSTEM") {
     return (
       <li className="flex items-center gap-3 py-1 text-[12px] text-ink-3">

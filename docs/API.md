@@ -161,10 +161,11 @@ email?: {
 // eingegangene E-Mail (Kundennachricht; bei einem Unzustellbarkeitsbericht eine interne Systemnotiz)
 { direction: "INBOUND"; messageId: string; subject: string; from: MailAddress; to: MailAddress[]; cc: MailAddress[]; receivedAt: string | null }
 
-// per E-Mail gesendete öffentliche Antwort
+// per E-Mail gesendete öffentliche Antwort bzw. automatische Eingangsbestätigung
 {
   direction: "OUTBOUND"; messageId: string; subject: string;
   status: "QUEUED" | "SENDING" | "SENT" | "FAILED";
+  acknowledgement: boolean;       // true: Eingangsbestätigung (Nachricht des Systems), keine Antwort eines Mitarbeiters
   statusReason: string | null;    // z. B. "Versuch 2 von 5 fehlgeschlagen: …", "Versand fehlgeschlagen: …", "Unzustellbar: …"
   to: MailAddress[]; cc: MailAddress[];
   sentAt: string | null;
@@ -314,10 +315,20 @@ Ablauf des Versands, soweit für die Anzeige von Belang: `QUEUED` → `SENDING` 
   signaturePreviewHtml: string;     // Vorschau mit den Angaben des angemeldeten Benutzers
   placeholders: string[];           // ["{{agent.name}}", "{{agent.email}}"]
   syncFromAt: string | null;        // nur lesbar
+  acknowledgement: {                // automatische Eingangsbestätigung für neue Tickets aus E-Mails
+    enabled: boolean;               // Standard: false
+    bodyHtml: string | null;        // gespeicherter Text (null = noch keiner)
+    defaultBodyHtml: string;        // Vorschlag für den ersten Text
+    placeholders: string[];         // ["{{ticket.number}}", "{{ticket.subject}}", "{{contact.name}}"]
+    intervalMinutes: number;        // höchstens eine Bestätigung je Empfängeradresse in diesem Zeitraum (60)
+    example: { values: Record<string, string>; subject: string }; // Beispielwerte (Platzhalter ohne Klammern → Wert) und Betreff für die Vorschau
+  };
 }
 ```
 
-`PATCH` nimmt eine beliebige Teilmenge von `{ displayName: string | null (höchstens 120), signatureHtml: string | null (höchstens 20.000), isActive: boolean }`. Die Signatur wird bereinigt (Bilder entfallen); leer oder `null` entfernt sie. Ohne eingerichtete Anbindung: 409 `mail_disabled`.
+`PATCH` nimmt eine beliebige Teilmenge von `{ displayName: string | null (höchstens 120), signatureHtml: string | null (höchstens 20.000), isActive: boolean, acknowledgementEnabled: boolean, acknowledgementHtml: string | null (höchstens 20.000) }`. Signatur und Bestätigungstext werden bereinigt (Bilder in der Signatur entfallen); leer oder `null` entfernt sie. Unbekannte Platzhalter im Bestätigungstext: 400 `validation`. Einschalten ohne gespeicherten oder mitgesendeten Text sowie Entfernen des Textes bei eingeschalteter Bestätigung: 400 `validation`. Ohne eingerichtete Anbindung: 409 `mail_disabled`.
+
+Die Eingangsbestätigung erscheint im Verlauf (`GET /tickets/:id/timeline`) als Nachricht mit `authorType: "SYSTEM"`, `visibility: "PUBLIC"` und einem `mail`-Objekt der Richtung `OUTBOUND` mit `acknowledgement: true`. Dasselbe Feld `acknowledgement` tragen die Einträge von `GET /mail/outbox` und `GET /mail/messages/:id`; bei allen anderen E-Mails ist es `false`.
 
 **`POST /mail/test`** – ohne Körper; führt echte Aufrufe gegen Microsoft Graph aus, sendet aber nichts (ein Testentwurf wird angelegt und sofort wieder gelöscht). Antwort immer 200:
 

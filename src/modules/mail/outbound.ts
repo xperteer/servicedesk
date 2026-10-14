@@ -10,7 +10,7 @@ import { emit } from "@/modules/events/outbox";
 import { notify } from "@/modules/notifications/service";
 import { parseStoredRecipients } from "./addresses";
 import { threadMessagesWhere, wrapMailDocument } from "./compose";
-import { describeMailError, GraphError, isGraphNotFound, type GraphDraftContent, type GraphMailClient, type GraphMessageState } from "./graph";
+import { AUTO_RESPONSE_SUPPRESS_HEADER, describeMailError, GraphError, isGraphNotFound, type GraphDraftContent, type GraphMailClient, type GraphMessageState } from "./graph";
 import { normalizeMessageId } from "./headers";
 import { ensureMailbox, graphClient, MAIL_PAUSED_MESSAGE, mailConfig, requireMailConfig } from "./mailbox";
 
@@ -143,7 +143,12 @@ async function createDraftForThread(client: GraphMailClient, message: OutboundMe
       if (!isGraphNotFound(err)) throw err;
     }
   }
-  return { id: (await client.createDraft(content, message.id)).id, reply: false };
+  return { id: (await client.createDraft(content, message.id, extraHeadersFor(message))).id, reply: false };
+}
+
+/** Zusätzliche Kopfzeilen: Eingangsbestätigungen bitten den Empfänger, nicht automatisch zu antworten. */
+function extraHeadersFor(message: { isAcknowledgement: boolean }) {
+  return message.isAcknowledgement ? [AUTO_RESPONSE_SUPPRESS_HEADER] : [];
 }
 
 async function postpone(messageId: string, until: Date): Promise<void> {
@@ -220,7 +225,7 @@ async function runDelivery(client: GraphMailClient, message: OutboundMessage, no
   await client.updateDraft(graphId, content);
   if (replyDraftCreated) {
     // Die Kennzeichnung ist rein informativ; scheitert sie, wird trotzdem gesendet.
-    await client.tagDraft(graphId, message.id).catch((err: unknown) => logger.warn({ err: describeMailError(err), mailMessageId: message.id }, "Antwortentwurf konnte nicht gekennzeichnet werden"));
+    await client.tagDraft(graphId, message.id, extraHeadersFor(message)).catch((err: unknown) => logger.warn({ err: describeMailError(err), mailMessageId: message.id }, "Antwortentwurf konnte nicht gekennzeichnet werden"));
   }
 
   // Anhänge: Vorhandene zuerst entfernen (Antwortentwürfe übernehmen eingebettete Bilder der Vorlage; nach einem
@@ -400,6 +405,7 @@ export async function listOutboundMessages(ctx: Ctx, query: { status: "FAILED" |
       sentAt: true,
       createdAt: true,
       commentId: true,
+      isAcknowledgement: true,
       ticket: { select: { id: true, number: true, subject: true, status: true, organization: { select: { id: true, name: true } } } },
     },
   });
@@ -418,6 +424,8 @@ export async function listOutboundMessages(ctx: Ctx, query: { status: "FAILED" |
       sentAt: m.sentAt,
       createdAt: m.createdAt,
       commentId: m.commentId,
+      /** Automatische Eingangsbestätigung statt Antwort eines Mitarbeiters. */
+      acknowledgement: m.isAcknowledgement,
       ticket: m.ticket,
     })),
     nextCursor: rows.length > query.limit ? (page.at(-1)?.id ?? null) : null,

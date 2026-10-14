@@ -14,6 +14,7 @@ import { domainOf, fromGraphRecipient, isPublicMailDomain, normalizeAddress, par
 import { cleanSubject, formatMegabytes, isBlankHtml, limitHtml, MAX_COMMENT_HTML_CHARS, MAX_STORED_HTML_CHARS, noteHtml, parseGraphMessage, referencedContentIds, renderMailBody, type ParsedMail } from "./content";
 import { describeMailError, GraphError, isGraphNotFound, SERVICEDESK_HEADER, type GraphDeltaItem, type GraphMailClient } from "./graph";
 import { classifyAutomaticMail, headerValue, normalizeMessageId, summarizeHeaders } from "./headers";
+import { queueAcknowledgement } from "./acknowledgement";
 import { ensureMailbox, graphClient, mailConfig } from "./mailbox";
 import { findTicketNumbers, ticketSubjectFromMail } from "./subject";
 
@@ -442,7 +443,14 @@ export async function acceptMail(
   deps: InboundDeps,
   mail: ParsedMail,
   target: AcceptTarget,
-  options: { existing?: ExistingRow; extraNotes?: string[]; beforeWrite?: (tx: Tx) => Promise<void>; afterWrite?: (tx: Tx, result: AcceptResult) => Promise<void> } = {},
+  options: {
+    existing?: ExistingRow;
+    extraNotes?: string[];
+    beforeWrite?: (tx: Tx) => Promise<void>;
+    afterWrite?: (tx: Tx, result: AcceptResult) => Promise<void>;
+    /** Eingangsbestätigung an den Absender, falls ein neues Ticket entsteht (nur bei automatischer Zuordnung). */
+    acknowledge?: boolean;
+  } = {},
 ): Promise<AcceptResult> {
   if (!mail.from) throw new AppError("validation", "Die E-Mail hat keine gültige Absenderadresse.");
   const from = mail.from;
@@ -474,11 +482,12 @@ export async function acceptMail(
 
       let ticket: { id: string; number: number; assigneeId: string | null };
       let commentId: string;
+      const newTicketSubject = ticketSubjectFromMail(mail.subject, env().MAIL_TICKET_TAG);
       if (target.kind === "newTicket") {
         const created = await createTicket(
           deps.ctx,
           createTicketSchema.parse({
-            subject: ticketSubjectFromMail(mail.subject, env().MAIL_TICKET_TAG),
+            subject: newTicketSubject,
             descriptionHtml: commentHtml,
             organizationId: target.organizationId,
             contactId,
@@ -515,6 +524,17 @@ export async function acceptMail(
         ticketId: ticket.id,
         metadata: { from: from.address, result: target.kind === "reply" ? "Antwort" : target.followUpOfTicketId ? "Folgeticket" : "Neues Ticket", matchedBy: target.matchedBy ?? null, attachments: prepared.files.length },
       });
+      // Eingangsbestätigung nur an Absender, die als Ansprechpartner des Kunden feststehen (nicht z. B. an einen
+      // fremden Absender, dessen Antwort auf ein geschlossenes Ticket ein Folgeticket ausgelöst hat).
+      if (options.acknowledge && target.kind === "newTicket" && contactId) {
+        await queueAcknowledgement(tx, deps.ctx, {
+          mailboxId: deps.mailbox.id,
+          ticket: { id: ticket.id, number: ticket.number, subject: newTicketSubject, organizationId: target.organizationId },
+          contactId,
+          to: from.address,
+          now: deps.now,
+        });
+      }
 
       // Benachrichtigungen: neues Ticket → alle mit Zugriff auf den Kunden; Antwort → Bearbeiter, sonst dieselbe Gruppe.
       const withAccess = await usersWithOrganizationAccess(tx, target.organizationId);
@@ -562,7 +582,9 @@ export async function processParsedMail(deps: InboundDeps, mail: ParsedMail, opt
       return { outcome: "bounce", mailMessageId: bounce.mailMessageId, ticketId: bounce.ticketId, ticketNumber: null };
     }
     case "accept": {
-      const accepted = await acceptMail(deps, mail, decision.target, { existing: options.existing, extraNotes: options.extraNotes });
+      // Eingangsbestätigung nur bei regulärer Klassifikation – nicht, wenn ein Mitarbeiter eine aussortierte
+      // (womöglich automatische) Nachricht ausdrücklich erneut verarbeiten lässt.
+      const accepted = await acceptMail(deps, mail, decision.target, { existing: options.existing, extraNotes: options.extraNotes, acknowledge: !options.force });
       return { outcome: accepted.createdTicket ? "ticket" : "reply", mailMessageId: accepted.mailMessageId, ticketId: accepted.ticketId, ticketNumber: accepted.ticketNumber };
     }
   }

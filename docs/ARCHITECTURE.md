@@ -236,6 +236,7 @@ Das Modul `src/modules/mail` bindet ein gemeinsames Support-Postfach in Exchange
 | `inbound.ts` | Abgleich des Posteingangs, Klassifikation, Übernahme in Tickets, Unzustellbarkeitsberichte |
 | `headers.ts`, `subject.ts`, `addresses.ts`, `content.ts` | Erkennen automatischer Nachrichten, Ticketkennung im Betreff, Adressen und öffentliche E-Mail-Domains, Bereinigen und Begrenzen des Inhalts |
 | `compose.ts` | Empfänger prüfen, Betreff und Signatur bilden, E-Mail in der Transaktion der Antwort vormerken |
+| `acknowledgement.ts` | Eingangsbestätigung für neue Tickets aus E-Mails: Text mit Platzhaltern, Begrenzung je Adresse, Vormerken in der Transaktion des Eingangs |
 | `outbound.ts` | Versand als wiederaufsetzbare Zustandsmaschine, erneutes Senden |
 | `triage.ts` | Manuelle Bearbeitung: zuordnen, aussortieren, erneut verarbeiten |
 | `admin.ts`, `mailbox.ts`, `templates.ts` | Zustand, Postfach-Einstellungen (Anzeigename, Signatur, Pause), Verbindungstest, Antwortvorlagen |
@@ -255,9 +256,9 @@ erDiagram
 
 | Tabelle | Inhalt |
 |---|---|
-| `Mailbox` | Das angebundene Postfach: Adresse (eindeutig, klein geschrieben), Anzeigename, `isActive` (Pause durch einen Administrator), `syncFromAt` (Stichtag: ältere E-Mails werden nie importiert; gesetzt beim ersten Anlegen), Signatur, Stand des Abrufs (`lastSyncAt`, `lastSyncError`, `lastSyncErrorAt`) |
+| `Mailbox` | Das angebundene Postfach: Adresse (eindeutig, klein geschrieben), Anzeigename, `isActive` (Pause durch einen Administrator), `syncFromAt` (Stichtag: ältere E-Mails werden nie importiert; gesetzt beim ersten Anlegen), Signatur, Eingangsbestätigung (`acknowledgementEnabled`, `acknowledgementHtml`), Stand des Abrufs (`lastSyncAt`, `lastSyncError`, `lastSyncErrorAt`) |
 | `MailSyncState` | Je Postfach und Ordner die Fortsetzungsadresse der Delta-Abfrage |
-| `MailMessage` | Jede ein- oder ausgehende E-Mail: Richtung, Status mit Grund, Kennungen (unveränderliche Graph-ID, Message-ID, Unterhaltung, `In-Reply-To`, `References`), Absender, Empfänger, Betreff, bereinigter Inhalt (HTML und Text), Auswahl der Kopfzeilen, Zeitpunkte, Zuordnung (Kunde, Ticket, Nachricht) und der Stand von Wiederholungen (`attempts`, `lastError`, `nextAttemptAt`, `sendRequestedAt`) |
+| `MailMessage` | Jede ein- oder ausgehende E-Mail: Richtung, Status mit Grund, Kennungen (unveränderliche Graph-ID, Message-ID, Unterhaltung, `In-Reply-To`, `References`), Absender, Empfänger, Betreff, bereinigter Inhalt (HTML und Text), Auswahl der Kopfzeilen, Zeitpunkte, Zuordnung (Kunde, Ticket, Nachricht), der Stand von Wiederholungen (`attempts`, `lastError`, `nextAttemptAt`, `sendRequestedAt`) und `isAcknowledgement` (automatische Eingangsbestätigung) |
 | `ReplyTemplate` | Antwortvorlagen (Stammdaten) |
 | Erweiterungen | `Ticket.ccEmails` (CC-Vorgabe für Antworten), `Notification.mailMessageId` und vier weitere Benachrichtigungsarten (`TICKET_CREATED_BY_EMAIL`, `CUSTOMER_REPLY`, `MAIL_UNASSIGNED`, `MAIL_DELIVERY_FAILED`) |
 
@@ -315,6 +316,13 @@ Die Übernahme ruft dieselben Services auf wie die manuelle Erfassung (`createTi
 Öffentliche Antwort mit gewähltem Versand
   └─ eine Transaktion: Comment (PUBLIC) + MailMessage (QUEUED: Empfänger, Betreff, Text mit Signatur)
                        + Ticket.ccEmails + Outbox-Ereignis comment.created
+
+Neues Ticket aus einer E-Mail, Eingangsbestätigung eingeschaltet (acknowledgement.ts)
+  └─ in der Transaktion, die das Ticket anlegt: Comment (PUBLIC, authorType SYSTEM, nicht im Suchindex)
+                       + MailMessage (QUEUED, isAcknowledgement, nur an den Absender, ohne Signatur)
+                       + Outbox-Ereignis mail.queued
+     höchstens eine je Adresse in 60 Minuten (sonst interne Systemnotiz); keine Änderung an Status, SLA,
+     erster Antwort oder Bearbeiter; die E-Mail trägt zusätzlich X-Auto-Response-Suppress: All
 
 outbox.dispatch (5 s) ──► sofortiger Versand dieser einen E-Mail ─┐
 Job mail.send (1 min) ──► alle fälligen E-Mails ──────────────────┴─► Zustandsmaschine (Datenbanksperre)

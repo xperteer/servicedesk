@@ -735,6 +735,10 @@ model Mailbox {
   syncFromAt      DateTime
   /// Bereinigtes HTML; Platzhalter {{agent.name}} und {{agent.email}}.
   signatureHtml   String?
+  /// Automatische Eingangsbestätigung an den Absender, wenn aus seiner E-Mail ein neues Ticket entsteht.
+  acknowledgementEnabled Boolean @default(false)
+  /// Bereinigtes HTML der Eingangsbestätigung; Platzhalter {{ticket.number}}, {{ticket.subject}}, {{contact.name}}.
+  acknowledgementHtml    String?
   /// Letzte erfolgreiche Synchronisation.
   lastSyncAt      DateTime?
   lastSyncError   String?
@@ -818,6 +822,8 @@ model MailMessage {
   nextAttemptAt     DateTime?
   /// Ausgang: Zeitpunkt, zu dem der Versand des Entwurfs bei Graph angefordert wurde.
   sendRequestedAt   DateTime?
+  /// Ausgang: automatische Eingangsbestätigung (statt einer Antwort eines Mitarbeiters).
+  isAcknowledgement Boolean       @default(false)
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
 
@@ -834,6 +840,7 @@ model MailMessage {
   @@index([conversationId])
   @@index([internetMessageId])
   @@index([receivedAt])
+  @@index([isAcknowledgement, createdAt])
 }
 
 /// Antwortvorlage (Textbaustein) für öffentliche Antworten.

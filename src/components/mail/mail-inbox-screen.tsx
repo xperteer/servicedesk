@@ -123,6 +123,7 @@ function OutboxRow({ item, selected, onSelect }: { item: OutboxItemDto; selected
         {item.ticket ? (
           <span className="mt-0.5 block truncate text-[12px] text-ink-3">
             #{item.ticket.number} · {item.ticket.organization.name}
+            {item.acknowledgement ? " · Eingangsbestätigung" : ""}
           </span>
         ) : null}
         {item.status === "FAILED" || (item.status === "QUEUED" && item.attempts > 0) ? <span className={cn("mt-1 line-clamp-2 text-[12px]", item.status === "FAILED" ? "text-danger" : "text-ink-3")}>{item.lastError ?? item.statusReason}</span> : null}

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { composer, createTicket, login } from "./helpers";
+import { composer, createTicket, login, ticketNumberBySubject } from "./helpers";
 import { mail } from "./support/mail";
 
 const openMailAdmin = async (page: Page) => {
@@ -18,9 +18,55 @@ test.describe("Verwaltung: E-Mail", () => {
   });
 
   test.afterEach(async ({ page }) => {
-    // Auch nach einem Fehlschlag: Die Anbindung läuft für die übrigen Tests weiter.
+    // Auch nach einem Fehlschlag: Die Anbindung läuft für die übrigen Tests weiter, ohne Eingangsbestätigung.
     await mail.clear();
-    await page.request.patch("/api/v1/admin/mail/settings", { data: { isActive: true } });
+    await page.request.patch("/api/v1/admin/mail/settings", { data: { isActive: true, acknowledgementEnabled: false } });
+  });
+
+  test("Eingangsbestätigung: Text mit Platzhaltern, einschalten, im Ticket und in der gesendeten E-Mail", async ({ page }) => {
+    const stamp = Date.now();
+    await openMailAdmin(page);
+    const panel = page.locator("section").filter({ has: page.getByRole("heading", { name: "Eingangsbestätigung", exact: true }) });
+    await expect(panel).toContainText("Ausgeschaltet");
+    // Noch kein Text gespeichert: Der Vorschlag steht im Editor.
+    const editor = panel.getByRole("textbox", { name: "Text der Eingangsbestätigung" });
+    await expect(editor).toContainText("vielen Dank für Ihre Nachricht");
+
+    await editor.fill(`Danke ${stamp}, `);
+    await panel.getByRole("button", { name: "+ Ansprechpartner" }).click();
+    await editor.pressSequentially("! Ihre Nummer: ");
+    await panel.getByRole("button", { name: "+ Ticketnummer" }).click();
+    await expect(editor).toContainText(`Danke ${stamp}, {{contact.name}}! Ihre Nummer: {{ticket.number}}`);
+    const preview = panel.getByRole("document", { name: "Vorschau der Eingangsbestätigung" });
+    await expect(preview).toContainText(`Danke ${stamp}, Anna Albrecht! Ihre Nummer: SD-1042`);
+    await expect(panel).toContainText("Betreff: AW: Lieferschein wird nicht gedruckt [SD-1042]");
+
+    // Einschalten mit Rückfrage; der Text im Editor wird dabei gespeichert.
+    await panel.getByRole("button", { name: "Einschalten" }).click();
+    await page.getByRole("button", { name: "Eingangsbestätigung einschalten" }).click();
+    await expect(page.getByText("Eingangsbestätigung eingeschaltet", { exact: true })).toBeVisible();
+    await expect(panel).toContainText("Eingeschaltet");
+    await expect(panel.getByRole("button", { name: "Text speichern" })).toBeDisabled();
+
+    // Neue E-Mail eines bekannten Ansprechpartners → Ticket mit Eingangsbestätigung.
+    const subject = `Bestätigung Eingang${stamp}`;
+    await mail.deliver({ from: { address: "lars.nielsen@hansen-elektro.example", name: "Lars Nielsen" }, subject, text: "Der Export nach DATEV bricht ab." });
+    await mail.flushOutbound();
+    const number = await ticketNumberBySubject(page, `Eingang${stamp}`);
+    await page.goto(`/tickets/${number}`);
+    const ack = page.getByRole("article", { name: "Eingangsbestätigung" });
+    await expect(ack).toContainText("automatisch per E-Mail");
+    await expect(ack.getByRole("status")).toContainText("Gesendet an lars.nielsen@hansen-elektro.example", { timeout: 20_000 });
+    await ack.getByRole("button", { name: "Text der Bestätigung" }).click();
+    await expect(ack).toContainText(`Danke ${stamp}, Lars Nielsen! Ihre Nummer: SD-${number}`);
+    // Keine Antwort eines Mitarbeiters: Das Ticket bleibt neu.
+    await expect(page.getByRole("combobox", { name: "Status", exact: true })).toContainText("Neu");
+
+    const sent = (await mail.sent()).find((m) => m.subject === `AW: ${subject} [SD-${number}]`);
+    expect(sent, "gesendete Eingangsbestätigung").toBeTruthy();
+    expect(sent!.to).toEqual(["lars.nielsen@hansen-elektro.example"]);
+    expect(sent!.bodyHtml).toContain(`Danke ${stamp}, Lars Nielsen! Ihre Nummer: SD-${number}`);
+    expect(sent!.bodyHtml).not.toContain("{{");
   });
 
   test("Zustand des Postfachs und Verbindungstest mit den Schritten von Microsoft Graph", async ({ page }) => {
@@ -68,7 +114,8 @@ test.describe("Verwaltung: E-Mail", () => {
     await expect(preview).toContainText(`Freundliche Grüße ${stamp}`);
     await expect(preview).toContainText("Alex Demo · admin@demo.xperteer.local");
     await page.getByRole("button", { name: "Signatur speichern" }).click();
-    await expect(page.getByText("Signatur gespeichert")).toBeVisible();
+    // Genau die Meldung – die Beschreibung des Bereichs enthält dieselben Wörter („… ohne Signatur gespeichert.“).
+    await expect(page.getByText("Signatur gespeichert", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Signatur speichern" })).toBeDisabled();
 
     // Im Ticket: Die Signatur wird angekündigt und lässt sich ansehen; die E-Mail trägt sie, die Antwort im Ticket nicht.

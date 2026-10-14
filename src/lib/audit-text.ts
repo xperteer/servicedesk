@@ -69,6 +69,7 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   "mail.ignore": "E-Mail aussortiert",
   "mail.reprocess": "E-Mail erneut verarbeitet",
   "mail.retry": "E-Mail erneut in den Versand gestellt",
+  "mail.acknowledge": "Eingangsbestätigung vorgemerkt",
   "mail.delivery_failed": "E-Mail nicht zugestellt",
   "mail.settings_update": "Postfach-Einstellungen geändert",
   "mail.test": "Verbindungstest des Postfachs",
@@ -218,6 +219,19 @@ export function describeAuditEntry(entry: AuditEntryLike): string {
     case "mail.retry":
       parts.push(shorten(`an ${text("recipients")}`));
       break;
+    case "mail.acknowledge":
+      parts.push(shorten(`an ${text("to")}`));
+      break;
+    case "mail.settings_update": {
+      const changes: string[] = [];
+      if (m.displayName !== undefined) changes.push("Anzeigename");
+      if (m.isActive !== undefined) changes.push(m.isActive ? "Anbindung fortgesetzt" : "Anbindung pausiert");
+      if (m.signatureChanged) changes.push("Signatur");
+      if (m.acknowledgementEnabled !== undefined) changes.push(m.acknowledgementEnabled ? "Eingangsbestätigung eingeschaltet" : "Eingangsbestätigung ausgeschaltet");
+      if (m.acknowledgementTextChanged) changes.push("Text der Eingangsbestätigung");
+      if (changes.length) parts.push(changes.join(", "));
+      break;
+    }
     case "mail.delivery_failed":
       parts.push(shorten(text("reason") || text("report")));
       break;

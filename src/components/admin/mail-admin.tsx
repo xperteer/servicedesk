@@ -285,6 +285,134 @@ function SignaturePanel({ settings }: { settings: MailSettingsDto }) {
   );
 }
 
+// ───────────────────────────── Eingangsbestätigung ─────────────────────────────
+
+const ACK_PLACEHOLDER_LABEL: Record<string, string> = { "{{ticket.number}}": "+ Ticketnummer", "{{ticket.subject}}": "+ Betreff", "{{contact.name}}": "+ Ansprechpartner" };
+
+function AcknowledgementPanel({ settings }: { settings: MailSettingsDto }) {
+  const ack = settings.acknowledgement;
+  const confirm = useConfirm();
+  const update = useUpdateMailSettings();
+  const editorRef = React.useRef<RichTextEditorHandle>(null);
+  // Noch kein Text gespeichert: Der Vorschlag steht im Editor und wird beim Speichern bzw. Einschalten übernommen.
+  const [html, setHtml] = React.useState(ack.bodyHtml ?? ack.defaultBodyHtml);
+  const [saved, setSaved] = React.useState(ack.bodyHtml ?? "");
+  const dirty = html !== saved;
+  const empty = html.replace(/<[^>]*>/g, "").trim() === "";
+  const preview = React.useMemo(() => {
+    const values: Record<string, string> = Object.fromEntries(Object.entries(ack.example.values).map(([key, value]) => [key, escapeHtml(value)]));
+    return html.replace(/\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/g, (match, key: string) => values[key] ?? match);
+  }, [html, ack.example.values]);
+
+  const save = () =>
+    update.mutate(
+      { acknowledgementHtml: html || null },
+      {
+        onSuccess: (result) => {
+          // Vergleichsstand ist der Editor-Inhalt (der Server gibt dasselbe bereinigt und ggf. anders formatiert zurück).
+          setSaved(result.acknowledgement.bodyHtml ? html : "");
+          toast.success(result.acknowledgement.bodyHtml ? "Text der Eingangsbestätigung gespeichert" : "Text der Eingangsbestätigung entfernt");
+        },
+      },
+    );
+
+  const toggle = async () => {
+    const enable = !ack.enabled;
+    const ok = await confirm(
+      enable
+        ? {
+            title: "Eingangsbestätigung einschalten?",
+            description: `Ab sofort erhält jeder Absender, aus dessen E-Mail ein neues Ticket entsteht, automatisch diese E-Mail – höchstens eine je Adresse in ${ack.intervalMinutes} Minuten.${dirty ? " Der Text im Editor wird dabei gespeichert." : ""}`,
+            confirmLabel: "Eingangsbestätigung einschalten",
+          }
+        : {
+            title: "Eingangsbestätigung ausschalten?",
+            description: "Neue Tickets aus E-Mails werden dann nicht mehr automatisch bestätigt. Der Text bleibt gespeichert.",
+            confirmLabel: "Eingangsbestätigung ausschalten",
+          },
+    );
+    if (!ok) return;
+    const withText = enable && dirty;
+    update.mutate(withText ? { acknowledgementEnabled: true, acknowledgementHtml: html } : { acknowledgementEnabled: enable }, {
+      onSuccess: () => {
+        if (withText) setSaved(html);
+        toast.success(enable ? "Eingangsbestätigung eingeschaltet" : "Eingangsbestätigung ausgeschaltet");
+      },
+      onError: showError,
+    });
+  };
+
+  return (
+    <Panel title="Eingangsbestätigung" description="Bestätigt dem Absender automatisch den Eingang, wenn aus seiner E-Mail ein neues Ticket entsteht.">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line px-4 py-3">
+        <span className={cn("inline-flex h-5 items-center rounded px-1.5 text-[11px] font-medium", ack.enabled ? "bg-ok-soft text-ok" : "bg-surface-2 text-ink-2")}>{ack.enabled ? "Eingeschaltet" : "Ausgeschaltet"}</span>
+        <span className="text-ink-2">{ack.enabled ? "Neue Tickets aus E-Mails werden automatisch bestätigt." : "Absender erhalten keine automatische Bestätigung."}</span>
+        <Button size="sm" disabled={update.isPending || (!ack.enabled && empty)} onClick={toggle} title={!ack.enabled && empty ? "Zuerst einen Text eingeben" : undefined}>
+          {ack.enabled ? "Ausschalten" : "Einschalten"}
+        </Button>
+      </div>
+      <ul className="list-disc space-y-0.5 px-4 pt-3 pl-8 text-[12px] text-ink-2">
+        <li>Nur für neue Tickets aus E-Mails von Absendern, die einem Kunden zugeordnet sind – nicht für Antworten auf bestehende Tickets, nicht für „Nicht zugeordnet“ und nie für automatische Nachrichten.</li>
+        <li>Höchstens eine Bestätigung je E-Mail-Adresse in {ack.intervalMinutes} Minuten (Schutz vor E-Mail-Schleifen).</li>
+        <li>Im Ticket steht sie als „Eingangsbestätigung“. Sie zählt nicht als erste Antwort; Status und SLA-Fristen bleiben unverändert.</li>
+      </ul>
+      <div className="grid gap-4 px-4 py-3.5 lg:grid-cols-2">
+        <div className="min-w-0">
+          <div className={editorBox}>
+            <RichTextEditor
+              ref={editorRef}
+              ariaLabel="Text der Eingangsbestätigung"
+              initialHtml={ack.bodyHtml ?? ack.defaultBodyHtml}
+              placeholder="Guten Tag, vielen Dank für Ihre Nachricht …"
+              onChange={setHtml}
+              onSubmit={() => dirty && save()}
+              minHeight={160}
+              toolbarExtra={
+                <span className="ml-1 flex flex-wrap items-center gap-1">
+                  {ack.placeholders.map((placeholder) => (
+                    <button
+                      key={placeholder}
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => editorRef.current?.insertHtml(escapeHtml(placeholder))}
+                      title={`Platzhalter ${placeholder} an der Schreibmarke einfügen`}
+                      className="flex h-7 items-center rounded px-1.5 text-[12px] text-ink-2 hover:bg-black/5 hover:text-ink dark:hover:bg-white/10"
+                    >
+                      {ACK_PLACEHOLDER_LABEL[placeholder] ?? placeholder}
+                    </button>
+                  ))}
+                </span>
+              }
+            />
+          </div>
+          <p className="mt-1.5 text-[12px] text-ink-3">
+            Platzhalter: <code className="rounded bg-surface-2 px-1 font-mono">{"{{ticket.number}}"}</code> für die Ticketnummer (wie im Betreff),{" "}
+            <code className="rounded bg-surface-2 px-1 font-mono">{"{{ticket.subject}}"}</code> für den Betreff des Tickets,{" "}
+            <code className="rounded bg-surface-2 px-1 font-mono">{"{{contact.name}}"}</code> für den Namen des Ansprechpartners. Die Signatur wird nicht angehängt – Gruß und Absender gehören in den Text.
+          </p>
+          {!ack.bodyHtml ? <p className="mt-1 text-[12px] text-ink-3">Im Editor steht ein Vorschlag. Er wird erst mit „Text speichern“ oder beim Einschalten übernommen.</p> : null}
+          <ErrorNote error={update.error} className="mt-2" />
+          <div className="mt-3 flex items-center gap-2">
+            <Button variant="primary" disabled={!dirty || empty || update.isPending} onClick={save}>
+              {update.isPending ? "Wird gespeichert …" : "Text speichern"}
+            </Button>
+            {dirty ? <span className="text-[12px] text-ink-3">Nicht gespeicherte Änderungen</span> : null}
+          </div>
+        </div>
+        <div className="min-w-0">
+          <p className="mb-1 text-[12px] font-medium text-ink-2">Vorschau mit Beispielwerten</p>
+          <div className="rounded-lg border border-dashed border-line-strong px-3 py-2.5">
+            <p className="mb-2 border-b border-line pb-2 text-[12px] text-ink-2">
+              <span className="text-ink-3">Betreff:</span> {ack.example.subject}
+            </p>
+            {empty ? <p className="text-ink-3">Kein Text.</p> : <RichTextPreview html={preview} ariaLabel="Vorschau der Eingangsbestätigung" />}
+          </div>
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
 // ───────────────────────────── Antwortvorlagen ─────────────────────────────
 
 function useTemplateMutation<T>(mutationFn: (input: T) => Promise<unknown>, message?: string) {
@@ -455,7 +583,7 @@ function TemplatesPanel() {
 
 // ───────────────────────────── Bereich ─────────────────────────────
 
-/** Verwaltung → E-Mail: Zustand des Postfachs, Verbindungstest, Pause, Signatur und Antwortvorlagen. */
+/** Verwaltung → E-Mail: Zustand des Postfachs, Verbindungstest, Pause, Signatur, Eingangsbestätigung und Antwortvorlagen. */
 export function MailTab() {
   const settings = useMailSettings();
   const status = useMailStatus();
@@ -468,6 +596,7 @@ export function MailTab() {
           <>
             <MailboxPanel settings={settings.data} status={status.data} />
             <SignaturePanel settings={settings.data} />
+            <AcknowledgementPanel settings={settings.data} />
           </>
         ) : (
           <NotConfigured />

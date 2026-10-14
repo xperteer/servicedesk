@@ -61,6 +61,10 @@ export const mailSettingsSchema = z
     signatureHtml: z.string().max(20_000).nullable(),
     /** false = Anbindung pausiert: kein Abruf, kein Versand; vorgemerkte E-Mails bleiben liegen. */
     isActive: z.boolean(),
+    /** Automatische Eingangsbestätigung für neue Tickets aus E-Mails. Einschalten setzt einen Text voraus. */
+    acknowledgementEnabled: z.boolean(),
+    /** HTML der Eingangsbestätigung; Platzhalter {{ticket.number}}, {{ticket.subject}}, {{contact.name}}. Leer = kein Text. */
+    acknowledgementHtml: z.string().max(20_000).nullable(),
   })
   .partial();
 export type MailSettingsInput = z.input<typeof mailSettingsSchema>;

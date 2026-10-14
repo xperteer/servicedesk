@@ -101,6 +101,8 @@ export async function getMailMessage(ctx: Ctx, id: string) {
   return {
     id: m.id,
     direction: m.direction,
+    /** Ausgang: automatische Eingangsbestätigung statt Antwort eines Mitarbeiters. */
+    acknowledgement: m.isAcknowledgement,
     status: m.status,
     statusReason: m.statusReason,
     subject: m.subject,

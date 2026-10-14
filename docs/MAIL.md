@@ -26,17 +26,20 @@ Kunde ──E-Mail──► Support-Postfach (Exchange Online, Ordner „Postein
 
 Mitarbeiter schreibt eine öffentliche Antwort und wählt „per E-Mail senden“
                  └─► Worker, Job „mail.send“ ──► Entwurf im Postfach ──► gesendet (liegt danach in „Gesendete Elemente“)
+
+Neues Ticket aus einer E-Mail, Eingangsbestätigung eingeschaltet (Standard: aus)
+                 └─► Eingangsbestätigung an den Absender, auf demselben Weg gesendet
 ```
 
 **Eingang.** Der Worker gleicht den Posteingang des Postfachs regelmäßig ab (Standard: alle 60 Sekunden). Jede neue Nachricht wird genau einmal verarbeitet: als Kundennachricht eines bestehenden Tickets, als neues Ticket oder – wenn der Absender keinem Kunden zugeordnet werden kann – als Eintrag in der Liste „Nicht zugeordnet“. Automatische Nachrichten (Abwesenheitsnotizen, Newsletter, Zustellberichte) werden aussortiert. Anhänge kommen mit ins Ticket. Die zuständigen Mitarbeiter erhalten eine Benachrichtigung in der Anwendung.
 
-**Ausgang.** Per E-Mail verschickt wird ausschließlich eine **öffentliche Antwort**, bei der ein Mitarbeiter den Versand ausdrücklich gewählt und die Empfänger bestätigt hat. Die E-Mail enthält genau den Text der Antwort, die Signatur des Postfachs und die Anhänge der Antwort – keinen zitierten Verlauf und keine automatisch ergänzten Empfänger. Absender ist das Support-Postfach.
+**Ausgang.** Per E-Mail verschickt wird eine **öffentliche Antwort**, bei der ein Mitarbeiter den Versand ausdrücklich gewählt und die Empfänger bestätigt hat. Die E-Mail enthält genau den Text der Antwort, die Signatur des Postfachs und die Anhänge der Antwort – keinen zitierten Verlauf und keine automatisch ergänzten Empfänger. Absender ist das Support-Postfach. Die einzige automatische E-Mail an Kunden ist die **Eingangsbestätigung** für neue Tickets; sie ist ausgeschaltet, bis ein Administrator sie einschaltet (Abschnitt 6.6).
 
 **Was nie versendet wird.**
 
 - **Interne Notizen.** Das ist dreifach abgesichert: Der Dienst lehnt den Versand ab, die Datenbank lässt zu einer internen Notiz keine ausgehende E-Mail zu (Trigger `MailMessage_guard`), und der Worker prüft vor dem Senden noch einmal.
 - Von Hand erfasste Kundennachrichten, Statuswechsel, Zuweisungen und Zeitbuchungen.
-- Automatische Eingangsbestätigungen oder andere automatische E-Mails an Kunden: Es gibt keine.
+- Andere automatische E-Mails an Kunden als die Eingangsbestätigung (Abschnitt 6.6) – etwa bei Statuswechseln oder beim Lösen eines Tickets: Es gibt keine.
 - Benachrichtigungen an Mitarbeiter: Sie erscheinen nur in der Anwendung.
 
 ## 2. Voraussetzungen
@@ -305,6 +308,18 @@ Irrt die Erkennung, lässt sich die E-Mail in der Liste der aussortierten Nachri
 - **Ausgehende E-Mails** legt die Anwendung als Entwurf im Postfach an und sendet diesen Entwurf; danach liegt die E-Mail in „Gesendete Elemente“. Bricht ein Versand ab, kann ein Entwurf zurückbleiben; er wird beim nächsten Versuch weiterverwendet. Gelöscht werden im Postfach ausschließlich eigene, nie gesendete Entwürfe und deren Anhänge: der Entwurf des Verbindungstests, ein überzähliger Entwurf, falls zwei Läufe dieselbe E-Mail gleichzeitig begonnen haben, und Anhänge an einem eigenen Entwurf, bevor die Anhänge der Antwort angefügt werden.
 - Menschen dürfen das Postfach weiter in Outlook benutzen. Wird eine E-Mail dort gelöscht oder aus dem Posteingang verschoben, bevor die Anwendung sie abgeholt hat, wird sie nicht übernommen. Was Menschen direkt aus Outlook senden, erscheint nicht im Ticket.
 
+### 6.6 Eingangsbestätigung
+
+Ist sie eingeschaltet („Verwaltung“ → „E-Mail“ → „Eingangsbestätigung“, Abschnitt 11.5), erhält der Absender einer E-Mail automatisch eine kurze Bestätigung, sobald daraus ein **neues Ticket** entsteht. Sie nennt die Ticketnummer im Betreff (`AW: <Betreff> [SD-1042]`) und wird als Antwort auf seine E-Mail gesendet – antwortet der Kunde darauf, landet seine Nachricht im richtigen Ticket.
+
+- **Wann:** nur wenn der E-Mail-Eingang das Ticket selbst angelegt hat, der Absender also einem Kunden zugeordnet ist (Abschnitt 6.1) – auch für ein Folgeticket zu einem geschlossenen Ticket.
+- **Wann nicht:** bei Antworten auf bestehende Tickets; bei E-Mails unter „Nicht zugeordnet“, auch nicht, wenn ein Mitarbeiter sie später von Hand zuordnet; bei aussortierten Nachrichten (Abschnitt 6.3), auch nicht, wenn ein Mitarbeiter eine aussortierte Nachricht erneut verarbeiten lässt; solange die Anbindung pausiert ist.
+- **Schutz vor E-Mail-Schleifen:** Je E-Mail-Adresse geht höchstens **eine Bestätigung in 60 Minuten** hinaus. Entsteht in dieser Zeit ein weiteres Ticket desselben Absenders, vermerkt eine interne Notiz im Ticket, dass keine Bestätigung gesendet wurde. Die Bestätigung trägt außerdem die Kopfzeile `X-Auto-Response-Suppress: All`, die Exchange und Outlook beim Empfänger bitten, keine Abwesenheitsnotiz zurückzuschicken. Ob die Kopfzeile auf diesem Weg (Microsoft Graph) tatsächlich in der gesendeten E-Mail steht, ist nicht gegen einen echten Mandanten geprüft; die beiden anderen Schutzmaßnahmen wirken unabhängig davon.
+- **Empfänger** ist nur der Absender – nicht die Empfänger in „CC“ und nicht eine abweichende Antwortadresse (`Reply-To`).
+- **Inhalt:** der in der Verwaltung hinterlegte Text mit den Platzhaltern `{{ticket.number}}` (Ticketnummer wie im Betreff, z. B. `SD-1042`), `{{ticket.subject}}` (Betreff des Tickets) und `{{contact.name}}` (Name des Ansprechpartners). Die Signatur wird nicht angehängt; Gruß und Absender gehören in den Text. Unbekannte Platzhalter weist die Verwaltung beim Speichern zurück.
+- **Im Ticket** steht sie als öffentliche Nachricht des Systems mit dem Vermerk **„Eingangsbestätigung · automatisch per E-Mail“** und dem Stand des Versands. Sie ist **keine Antwort**: Status, Bearbeiter, „Erste Antwort“ und die SLA-Fristen bleiben unverändert. Im Suchindex steht ihr Text nicht.
+- **Fehlschläge** werden wiederholt wie bei Antworten (Abschnitt 6.4) und stehen unter „E-Mail-Eingang“ → „Ausgang“ mit dem Vermerk „Eingangsbestätigung“. Eine Benachrichtigung erhält nur der Bearbeiter des Tickets, falls es schon einen gibt.
+
 ## 7. Grenzen
 
 | Grenze | Wert | Folge beim Überschreiten |
@@ -438,6 +453,7 @@ Im Verlauf steht an jeder öffentlichen Antwort, ob und wie sie den Kunden errei
 | Anzeige an der Antwort | Bedeutung |
 |---|---|
 | „Öffentliche Antwort · nur dokumentiert“ | Es wurde keine E-Mail gesendet; die Antwort steht nur im Ticket |
+| „Eingangsbestätigung · automatisch per E-Mail“ | Automatische Bestätigung an den Absender eines neuen Tickets (Abschnitt 6.6); **„Text der Bestätigung“** klappt den gesendeten Text auf. Darunter derselbe Stand des Versands wie bei Antworten |
 | „E-Mail an … wird gesendet …“ | Die E-Mail ist vorgemerkt bzw. wird gerade gesendet. Die Anzeige aktualisiert sich von selbst |
 | „Gesendet an … · Zeitpunkt“ | An Exchange übergeben. **„Empfänger“** zeigt An und CC vollständig, **„E-Mail anzeigen“** genau den gesendeten Inhalt samt Signatur |
 | „Versand verzögert – nächster Versuch …“ | Ein Versuch ist gescheitert; der ServiceDesk wiederholt ihn von selbst (Abschnitt 6.4). Der Grund steht darunter |
@@ -482,6 +498,7 @@ Die Benachrichtigung „E-Mail ohne Kundenzuordnung“ öffnet den E-Mail-Eingan
 - **„Anbindung pausieren“** hält Abruf und Versand nach einer Rückfrage an; **„Anbindung fortsetzen“** nimmt beides wieder auf (Abschnitt 10). Solange pausiert ist, lassen sich Antworten nur dokumentieren.
 - **„Anzeigename“** ist die Bezeichnung des Postfachs im ServiceDesk.
 - **„Signatur“**: Text mit den Platzhaltern `{{agent.name}}` und `{{agent.email}}` (Schaltflächen „+ Name“ und „+ E-Mail-Adresse“). Rechts daneben steht die Vorschau mit Ihren eigenen Angaben; **„Signatur speichern“** übernimmt sie. Eine leere Signatur wird entfernt.
+- **„Eingangsbestätigung“** (Abschnitt 6.6): Zustand „Eingeschaltet“ oder „Ausgeschaltet“ mit der Schaltfläche **„Einschalten“** bzw. **„Ausschalten“** (jeweils mit Rückfrage). Solange noch kein Text gespeichert ist, steht im Editor ein Vorschlag. Platzhalter fügen die Schaltflächen „+ Ticketnummer“, „+ Betreff“ und „+ Ansprechpartner“ ein; rechts steht die Vorschau mit Beispielwerten samt Betreff. **„Text speichern“** übernimmt den Text; beim Einschalten wird ein geänderter Text mitgespeichert. Ausschalten behält den Text.
 - **„Antwortvorlagen“**: „Vorlage anlegen“, mit den Pfeilen die Reihenfolge im Menü „Vorlage“ festlegen, „Deaktivieren“ bzw. „Aktivieren“, bearbeiten und – nach Rückfrage – löschen. Antwortvorlagen stehen auch ohne E-Mail-Anbindung zur Verfügung.
 
 Ist kein Postfach eingestellt, steht unter „Verwaltung“ → „E-Mail“ statt dieser Angaben ein Hinweis auf die Einrichtung (Abschnitte 2 bis 5).
