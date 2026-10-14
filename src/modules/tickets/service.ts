@@ -5,6 +5,7 @@ import type { Ctx } from "@/lib/context";
 import { inTransaction, prisma, type Db } from "@/lib/db";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/errors";
 import { htmlToText, sanitizeRichText } from "@/lib/html";
+import { hasUnansweredCustomerMessage } from "@/lib/ticket-list-density";
 import { audit, type FieldChanges } from "@/modules/audit/audit";
 import { assertCan, assertOrgAccess, hasOrgAccess, orgScopeWhere, requireUser } from "@/modules/auth/permissions";
 import { currentContractWhere } from "@/modules/contracts/validity";
@@ -70,6 +71,8 @@ function toListItem(t: ListRow, now: Date) {
     mergedIntoId: t.mergedIntoId,
     createdAt: t.createdAt,
     updatedAt: t.updatedAt,
+    /** Der Kunde hat nach der letzten öffentlichen Antwort geschrieben (Hinweis „Neue Nachricht“ in der Liste). */
+    unansweredCustomerMessage: hasUnansweredCustomerMessage(t),
     /** Papierkorb: Zeitpunkt des Löschens, wer gelöscht hat und wann das Ticket endgültig entfernt wird (sonst null). */
     deletedAt: t.deletedAt,
     deletedBy: t.deletedBy,
