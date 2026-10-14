@@ -754,9 +754,12 @@ DEPLOY_ROLE_ACTIONS=(
 )
 GITHUB_OIDC_ISSUER="https://token.actions.githubusercontent.com"
 GITHUB_CREDENTIAL_NAME="github-actions"
+# Repositories, die nach diesem Tag angelegt (oder umbenannt) wurden, tragen im Token unveränderliche Kennungen.
+GITHUB_IMMUTABLE_SUBJECT_SINCE="2026-07-15"
 
 # Repository (inhaber/name) und Zweig, aus denen ausgerollt wird.
 resolve_github_target() {
+  GITHUB_SUBJECT_HINT=""
   GITHUB_REPO="${SD_GITHUB_REPO:-}"
   if [[ -z "$GITHUB_REPO" ]]; then
     local url
@@ -770,11 +773,42 @@ resolve_github_target() {
   GITHUB_BRANCH="${SD_GITHUB_BRANCH:-production}"
   [[ "$GITHUB_BRANCH" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ && "$GITHUB_BRANCH" != *..* && "$GITHUB_BRANCH" != */ ]] ||
     die "SD_GITHUB_BRANCH ist kein gültiger Name eines Zweigs."
+  resolve_github_subject
   DEPLOY_SCOPE="/subscriptions/${SUBSCRIPTION_ID}/resourceGroups/${RG}"
   DEPLOY_APP_NAME="${SD_DEPLOY_APP_NAME:-${ENTRA_APP_NAME} - Ausrollen (GitHub)}"
   [[ "$DEPLOY_APP_NAME" != *"'"* && "$DEPLOY_APP_NAME" != *'"'* ]] || die "SD_DEPLOY_APP_NAME darf keine Anführungszeichen enthalten."
   # Rollennamen sind im ganzen Mandanten eindeutig – die Kennung unterscheidet Abonnements mit gleichnamiger Gruppe.
   DEPLOY_ROLE_NAME="xperteer ServiceDesk - Ausrollen (${RG}, ${NAME_SUFFIX})"
+}
+
+# Antragsteller (sub) im Token von GitHub, dem Entra ID vertrauen soll. Repositories, die seit dem 15.07.2026
+# angelegt wurden – ältere, wenn es in ihren OIDC-Einstellungen eingeschaltet ist –, nennen darin neben den
+# Namen die unveränderlichen Kennungen von Inhaber und Repository: repo:inhaber@123/name@456:ref:refs/heads/zweig.
+# Ein später unter demselben Namen angelegtes Repository erhielte so kein Token. Die Kennungen und das
+# Anlegedatum liefert die GitHub CLI; ohne sie gilt die Form mit Namen. SD_GITHUB_SUBJECT gibt den Wert fest vor.
+resolve_github_subject() {
+  if [[ -n "${SD_GITHUB_SUBJECT:-}" ]]; then
+    GITHUB_SUBJECT="$SD_GITHUB_SUBJECT"
+    [[ "$GITHUB_SUBJECT" =~ ^repo:[A-Za-z0-9_.-]+(@[0-9]+)?/[A-Za-z0-9_.-]+(@[0-9]+)?:ref:refs/heads/[A-Za-z0-9._/-]+$ ]] ||
+      die "SD_GITHUB_SUBJECT muss die Form repo:inhaber/name:ref:refs/heads/zweig haben (oder mit Kennungen: repo:inhaber@123/name@456:ref:refs/heads/zweig)."
+    return 0
+  fi
+  local details="" owner_id="" repo_id="" created=""
+  if command -v gh >/dev/null 2>&1; then
+    details="$(gh api "repos/${GITHUB_REPO}" --jq '[.owner.id, .id, .created_at] | @tsv' 2>/dev/null || true)"
+  fi
+  IFS=$'\t' read -r owner_id repo_id created <<<"$details" || true
+  if [[ "$owner_id" =~ ^[0-9]+$ && "$repo_id" =~ ^[0-9]+$ && -n "$created" ]]; then
+    if [[ "$created" > "$GITHUB_IMMUTABLE_SUBJECT_SINCE" ]]; then
+      GITHUB_SUBJECT="repo:${GITHUB_REPO%%/*}@${owner_id}/${GITHUB_REPO#*/}@${repo_id}:ref:refs/heads/${GITHUB_BRANCH}"
+    else
+      GITHUB_SUBJECT="repo:${GITHUB_REPO}:ref:refs/heads/${GITHUB_BRANCH}"
+      GITHUB_SUBJECT_HINT="Ist im Repository die Einstellung für unveränderliche Kennungen im Token eingeschaltet, stattdessen setzen: SD_GITHUB_SUBJECT=repo:${GITHUB_REPO%%/*}@${owner_id}/${GITHUB_REPO#*/}@${repo_id}:ref:refs/heads/${GITHUB_BRANCH}"
+    fi
+  else
+    GITHUB_SUBJECT="repo:${GITHUB_REPO}:ref:refs/heads/${GITHUB_BRANCH}"
+    GITHUB_SUBJECT_HINT="Die GitHub CLI konnte das Repository nicht abfragen. Seit dem 15.07.2026 angelegte Repositories verwenden im Token Kennungen (repo:inhaber@123/name@456:…) – dann SD_GITHUB_SUBJECT setzen. Den genauen Wert nennt die Fehlermeldung des ersten Laufs (AADSTS700213 … presented assertion subject)."
+  fi
 }
 
 # Eigene Rolle mit den Rechten aus DEPLOY_ROLE_ACTIONS, zuweisbar nur in der Ressourcengruppe. Bei jedem Lauf
@@ -845,7 +879,7 @@ ensure_deploy_app() {
 # Vertrauensstellung zu GitHub: Token nur für Läufe aus GITHUB_REPO auf GITHUB_BRANCH. Ein früher eingetragener
 # Zweig wird ersetzt, nicht ergänzt.
 ensure_deploy_credential() {
-  local subject="repo:${GITHUB_REPO}:ref:refs/heads/${GITHUB_BRANCH}" file="$WORKDIR/github-anmeldung.json" current
+  local subject="$GITHUB_SUBJECT" file="$WORKDIR/github-anmeldung.json" current
   cat >"$file" <<JSON
 {
   "name": "$GITHUB_CREDENTIAL_NAME",
@@ -921,6 +955,8 @@ cmd_github_setup() {
   resolve_github_target
   step "Automatisch ausrollen aus GitHub einrichten"
   info "Repository:        $GITHUB_REPO, Zweig „$GITHUB_BRANCH“"
+  info "Kennung im Token:  $GITHUB_SUBJECT"
+  [[ -z "$GITHUB_SUBJECT_HINT" ]] || warn "$GITHUB_SUBJECT_HINT"
   info "Abonnement:        $SUBSCRIPTION_NAME ($SUBSCRIPTION_ID)"
   info "Ressourcengruppe:  $RG"
   info ""

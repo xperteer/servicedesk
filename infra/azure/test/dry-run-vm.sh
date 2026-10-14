@@ -476,7 +476,7 @@ SD_GITHUB_REPO='xperteer/servicedesk;rm -rf' run github-setup && fail "ungültig
 SD_GITHUB_REPO=xperteer/servicedesk SD_GITHUB_BRANCH='../main' run github-setup && fail "ungültiger Zweig muss abgelehnt werden"
 SD_ASSUME_YES=0 SD_GITHUB_REPO=xperteer/servicedesk run github-setup </dev/null && fail "github-setup ohne Bestätigung darf nichts anlegen"
 said "Ressourcen anlegen, ändern oder löschen kann sie nicht" || fail "github-setup erklärt vor der Rückfrage nicht, was angelegt wird"
-[[ "$(calls '"role"')" == "0" && "$(calls '"ad", "app", "create"')" == "0" && "$(calls '"tag", "update"')" == "0" && ! -s "$MOCK_AZ_STATE/gh.log" ]] ||
+[[ "$(calls '"role"')" == "0" && "$(calls '"ad", "app", "create"')" == "0" && "$(calls '"tag", "update"')" == "0" && "$(grep -c variable "$MOCK_AZ_STATE/gh.log" || true)" == "0" ]] ||
   fail "github-setup hat ohne Repository, mit ungültigen Angaben oder ohne Bestätigung etwas angelegt"
 ok "github-setup: nur mit Host, gültigem Repository und Zweig sowie nach Bestätigung"
 
@@ -486,8 +486,8 @@ DEPLOY_ROLE="$(group_tag_value servicedeskDeployRoleId)"
 [[ -n "$DEPLOY_APP" && "$DEPLOY_APP" != "$APP_1" && -n "$DEPLOY_ROLE" ]] || fail "App-Registrierung und Rolle für das Ausrollen sind nicht an der Gruppe vermerkt"
 [[ "$(entra "$DEPLOY_APP" 'd["displayName"]')" == "xperteer ServiceDesk - Ausrollen (GitHub)" && "$(entra "$DEPLOY_APP" 'len(d["secrets"])')" == "0" && "$(entra "$DEPLOY_APP" 'd["redirect"]')" == "None" ]] ||
   fail "die App-Registrierung für das Ausrollen hat einen Schlüssel, eine Umleitungs-URI oder den falschen Namen"
-[[ "$(entra "$DEPLOY_APP" '[(c["name"], c["subject"]) for c in d["federated"]]')" == "[('github-actions', 'repo:xperteer/servicedesk:ref:refs/heads/production')]" ]] ||
-  fail "die Anmeldung für GitHub Actions ist nicht auf Repository und Zweig beschränkt"
+[[ "$(entra "$DEPLOY_APP" '[(c["name"], c["subject"]) for c in d["federated"]]')" == "[('github-actions', 'repo:xperteer@4242/servicedesk@987654:ref:refs/heads/production')]" ]] ||
+  fail "die Anmeldung für GitHub Actions ist nicht auf Repository (mit unveränderlichen Kennungen) und Zweig beschränkt"
 [[ "$(rbac rbac-def '[(r["assignableScopes"], sorted(r["actions"])) for r in items]')" == "[(['$RG_SCOPE'], ['Microsoft.Compute/virtualMachines/instanceView/read', 'Microsoft.Compute/virtualMachines/read', 'Microsoft.Compute/virtualMachines/runCommand/action', 'Microsoft.Compute/virtualMachines/start/action', 'Microsoft.Network/publicIPAddresses/read', 'Microsoft.Resources/subscriptions/resourceGroups/read', 'Microsoft.Storage/storageAccounts/listKeys/action', 'Microsoft.Storage/storageAccounts/read'])]" ]] ||
   fail "die Rolle hat andere Rechte als die, die update braucht, oder gilt nicht nur für die Ressourcengruppe"
 [[ "$(rbac rbac-asg '[(a["scope"], a["principalId"][-12:], a["roleDefinitionId"].rsplit("/", 1)[1]) for a in items]')" == "[('$RG_SCOPE', '${DEPLOY_APP: -12}', '$DEPLOY_ROLE')]" ]] ||
@@ -506,12 +506,23 @@ SD_GITHUB_REPO=xperteer/servicedesk run github-setup || fail "wiederholtes githu
 [[ "$(calls '"create"')" == "0" && "$(calls '"role", "definition", "update"')" == "1" && "$(group_tag_value servicedeskDeployAppId)" == "$DEPLOY_APP" ]] ||
   fail "wiederholtes github-setup legt etwas doppelt an oder gleicht die Rechte der Rolle nicht ab"
 SD_GITHUB_REPO=xperteer/servicedesk SD_GITHUB_BRANCH=release run github-setup || fail "github-setup mit anderem Zweig schlägt fehl"
-[[ "$(entra "$DEPLOY_APP" '[c["subject"] for c in d["federated"]]')" == "['repo:xperteer/servicedesk:ref:refs/heads/release']" ]] || fail "ein anderer Zweig ersetzt die bisherige Anmeldung nicht"
+[[ "$(entra "$DEPLOY_APP" '[c["subject"] for c in d["federated"]]')" == "['repo:xperteer@4242/servicedesk@987654:ref:refs/heads/release']" ]] || fail "ein anderer Zweig ersetzt die bisherige Anmeldung nicht"
 git -C "$COPY" remote add origin https://github.com/xperteer/servicedesk.git
 run github-setup || fail "github-setup mit Repository aus der Adresse von origin schlägt fehl"
 git -C "$COPY" remote remove origin
-[[ "$(entra "$DEPLOY_APP" '[c["subject"] for c in d["federated"]]')" == "['repo:xperteer/servicedesk:ref:refs/heads/production']" ]] || fail "Repository aus origin oder Standardzweig production nicht erkannt"
+[[ "$(entra "$DEPLOY_APP" '[c["subject"] for c in d["federated"]]')" == "['repo:xperteer@4242/servicedesk@987654:ref:refs/heads/production']" ]] || fail "Repository aus origin oder Standardzweig production nicht erkannt"
 ok "wiederholbar: nichts doppelt, Rechte abgeglichen; ein anderer Zweig ersetzt den bisherigen; Repository aus origin"
+MOCK_GH_REPO_CREATED=2025-03-01T10:00:00Z SD_GITHUB_REPO=xperteer/servicedesk run github-setup || fail "github-setup für ein älteres Repository schlägt fehl"
+{ [[ "$(entra "$DEPLOY_APP" '[c["subject"] for c in d["federated"]]')" == "['repo:xperteer/servicedesk:ref:refs/heads/production']" ]] && said "SD_GITHUB_SUBJECT=repo:xperteer@4242/servicedesk@987654"; } ||
+  fail "ältere Repositories: Form mit Namen und Hinweis auf die Form mit Kennungen fehlen"
+MOCK_GH_LOGGED_OUT=1 SD_GITHUB_REPO=xperteer/servicedesk run github-setup || fail "github-setup ohne GitHub CLI schlägt fehl"
+{ [[ "$(entra "$DEPLOY_APP" '[c["subject"] for c in d["federated"]]')" == "['repo:xperteer/servicedesk:ref:refs/heads/production']" ]] && said "AADSTS700213"; } ||
+  fail "ohne GitHub CLI: Form mit Namen und Hinweis auf die Fehlermeldung des ersten Laufs fehlen"
+SD_GITHUB_SUBJECT='repo:xperteer@1/servicedesk@2:ref:refs/heads/production' SD_GITHUB_REPO=xperteer/servicedesk run github-setup || fail "github-setup mit SD_GITHUB_SUBJECT schlägt fehl"
+[[ "$(entra "$DEPLOY_APP" '[c["subject"] for c in d["federated"]]')" == "['repo:xperteer@1/servicedesk@2:ref:refs/heads/production']" ]] || fail "SD_GITHUB_SUBJECT wird nicht übernommen"
+SD_GITHUB_SUBJECT='repo:*:ref:refs/heads/production' SD_GITHUB_REPO=xperteer/servicedesk run github-setup && fail "ein Platzhalter in SD_GITHUB_SUBJECT muss abgelehnt werden"
+SD_GITHUB_REPO=xperteer/servicedesk run github-setup || fail "github-setup schlägt fehl"
+ok "Kennung im Token: mit unveränderlichen Kennungen für neue Repositories, mit Namen für ältere oder ohne GitHub CLI (mit Hinweis), fest mit SD_GITHUB_SUBJECT"
 
 rm -rf "$MOCK_AZ_STATE/gh-vars"
 MOCK_GH_LOGGED_OUT=1 SD_GITHUB_REPO=xperteer/servicedesk run github-setup || fail "github-setup ohne angemeldete GitHub CLI schlägt fehl"

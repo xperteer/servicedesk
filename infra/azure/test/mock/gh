@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 #
-# Attrappe der GitHub CLI für den Trockenlauf (nur „auth status“, „variable set“ und „variable delete“).
-# Merkt sich gesetzte Variablen in $MOCK_AZ_STATE/gh-vars und protokolliert jeden Aufruf in gh.log.
-#   MOCK_GH_LOGGED_OUT=1   nicht angemeldet
-#   MOCK_GH_FORBIDDEN=1    angemeldet, aber ohne Recht, Variablen zu setzen
+# Attrappe der GitHub CLI für den Trockenlauf (nur „auth status“, „api repos/…“, „variable set“ und
+# „variable delete“). Merkt sich gesetzte Variablen in $MOCK_AZ_STATE/gh-vars und protokolliert jeden Aufruf
+# in gh.log.
+#   MOCK_GH_LOGGED_OUT=1         nicht angemeldet
+#   MOCK_GH_FORBIDDEN=1          angemeldet, aber ohne Recht, Variablen zu setzen
+#   MOCK_GH_REPO_CREATED=<zeit>  Anlegedatum des Repositorys (Standard: nach dem 15.07.2026)
 set -euo pipefail
 
 printf '%q ' "$@" >>"$MOCK_AZ_STATE/gh.log"
@@ -15,6 +17,12 @@ case "${1:-} ${2:-}" in
       echo "You are not logged into any GitHub hosts. To log in, run: gh auth login" >&2
       exit 1
     fi
+    ;;
+  "api repos/"*)
+    [[ "${MOCK_GH_LOGGED_OUT:-0}" != "1" ]] || { echo "gh: To use GitHub CLI, please run: gh auth login" >&2; exit 4; }
+    [[ "$2" =~ ^repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && "${3:-}" == "--jq" && "${4:-}" == '[.owner.id, .id, .created_at] | @tsv' ]] ||
+      { echo "Attrappe: nicht nachgebildete Abfrage: gh $*" >&2; exit 2; }
+    printf '4242\t987654\t%s\n' "${MOCK_GH_REPO_CREATED:-2026-10-06T08:15:00Z}"
     ;;
   "variable set" | "variable delete")
     action="$2" name="${3:-}" repo="" body="" has_body=0

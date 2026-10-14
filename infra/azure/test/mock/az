@@ -738,7 +738,7 @@ elif cmd in ("ad app federated-credential create", "ad app federated-credential 
     params = json_argument(opt("--parameters", default=""))
     if params.get("issuer") != "https://token.actions.githubusercontent.com" or params.get("audiences") != ["api://AzureADTokenExchange"]:
         fail("Unerwarteter Aussteller oder unerwartete Zielgruppe der Anmeldung")
-    if not re.fullmatch(r"repo:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:ref:refs/heads/[A-Za-z0-9._/-]+", params.get("subject", "")):
+    if not re.fullmatch(r"repo:[A-Za-z0-9_.-]+(@[0-9]+)?/[A-Za-z0-9_.-]+(@[0-9]+)?:ref:refs/heads/[A-Za-z0-9._/-]+", params.get("subject", "")):
         fail("Unerwarteter Antragsteller (subject): " + params.get("subject", ""))
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,119}", params.get("name", "")):
         fail("Ungültiger Name der Anmeldung")
