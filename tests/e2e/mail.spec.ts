@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { composer, createTicket, login, pick, ticketNumberBySubject } from "./helpers";
+import { solidPng } from "../support/png";
 import { mail } from "./support/mail";
 
 /**
@@ -457,6 +458,56 @@ test.describe("E-Mail: Eingang", () => {
     const message = customerMessage(page, "20 % auf alle Lizenzen");
     await expect(message).toContainText("Kunde · per E-Mail");
     await expect(message).toContainText(`von vertrieb${stamp}@gmx.de`);
+  });
+
+  test("Große eingebettete Bilder erscheinen verkleinert; beim Darüberfahren zeigt eine Vorschau sie groß", async ({ page }) => {
+    const stamp = Date.now();
+    const subject = `Screenshot Fehlermeldung Bild${stamp}`;
+    await mail.deliver({
+      from: { address: "h.schmitt@baeckerei-schmitt.example", name: "Helga Schmitt" },
+      subject,
+      html: `<p>Siehe Bildschirmfoto:</p><p><img src="cid:screen1" alt="Bildschirmfoto Kasse"></p><p>Gruß <img src="cid:logo1" alt="Logo Schmitt"></p>`,
+      attachments: [
+        { name: "image001.png", contentType: "image/png", isInline: true, contentId: "screen1", data: solidPng(1600, 1000) },
+        { name: "image002.png", contentType: "image/png", isInline: true, contentId: "logo1", data: solidPng(40, 20, [200, 40, 40]) },
+      ],
+    });
+    const number = await ticketNumberBySubject(page, `Bild${stamp}`);
+    await page.goto(`/tickets/${number}`);
+    const message = customerMessage(page, "Siehe Bildschirmfoto");
+    const screenshot = message.getByRole("img", { name: "Bildschirmfoto Kasse" });
+    const logo = message.getByRole("img", { name: "Logo Schmitt" });
+
+    // Der Screenshot ist auf den Rahmen verkleinert (Seitenverhältnis bleibt), das kleine Logo bleibt unverändert.
+    await expect(screenshot).toHaveAttribute("data-zoomable", "true");
+    const box = (await screenshot.boundingBox())!;
+    expect(box.width).toBeLessThan(1600 / 3);
+    expect(box.height).toBeLessThanOrEqual(241);
+    expect(Math.abs(box.width / box.height - 1.6)).toBeLessThan(0.05);
+    await expect(logo).toHaveAttribute("data-zoomable", "false");
+    expect((await logo.boundingBox())!.width).toBeCloseTo(40, 0);
+
+    // Darüberfahren zeigt die Vorschau groß, Wegfahren blendet sie wieder aus; das Logo hat keine Vorschau.
+    const preview = page.getByTestId("image-preview");
+    await expect(preview).toHaveCount(0);
+    await screenshot.hover();
+    await expect(preview).toBeVisible();
+    const large = (await preview.locator("img").boundingBox())!;
+    expect(large.width).toBeGreaterThan(box.width * 1.5);
+    await page.mouse.move(5, 5);
+    await expect(preview).toHaveCount(0);
+    await logo.hover();
+    await expect(preview).toHaveCount(0);
+
+    // Per Tastatur: Fokus zeigt die Vorschau, Escape schließt sie; Klick öffnet das Bild in einem neuen Tab.
+    await screenshot.focus();
+    await expect(preview).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(preview).toHaveCount(0);
+    const [tab] = await Promise.all([page.context().waitForEvent("page"), screenshot.click()]);
+    await tab.waitForLoadState();
+    expect(tab.url()).toMatch(/\/api\/v1\/attachments\/[^/?]+\?inline=1$/);
+    await tab.close();
   });
 
   test("Automatische Nachrichten stehen unter „Aussortiert“ – ohne Ticket", async ({ page }) => {

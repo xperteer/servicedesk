@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight, FileText, Lock, MailCheck, MessageSquareRepl
 import * as React from "react";
 import { toast } from "sonner";
 import { RichTextEditor, type RichTextEditorHandle } from "@/components/common/editor";
+import { RichHtml } from "@/components/common/rich-html";
 import { MailMessageDialog } from "@/components/mail/mail-message";
 import { RecipientField, type RecipientFieldHandle } from "@/components/mail/recipient-field";
 import { InboundMailLine, OutboundMailLine } from "@/components/mail/timeline-mail";
@@ -68,7 +69,7 @@ function AcknowledgementMessage({ comment, ticketNumber, canWrite }: { comment: 
           {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />} Text der Bestätigung
         </button>
         {/* Das HTML wurde beim Speichern serverseitig bereinigt (sanitizeRichText). */}
-        {open ? <div className="rich-text mt-1.5 text-ink-2" dangerouslySetInnerHTML={{ __html: comment.bodyHtml }} /> : null}
+        {open ? <RichHtml html={comment.bodyHtml} className="mt-1.5 text-ink-2" /> : null}
       </article>
     </li>
   );
@@ -125,7 +126,7 @@ function Message({ comment, ticketNumber, canWrite }: { comment: CommentDto; tic
         {!internal && mail?.direction === "INBOUND" ? <InboundMailLine mail={mail} /> : null}
         {!internal && mail?.direction === "OUTBOUND" ? <OutboundMailLine mail={mail} ticketNumber={ticketNumber} canRetry={canWrite} /> : null}
         {/* Das HTML wurde beim Speichern serverseitig bereinigt (sanitizeRichText bzw. sanitizeEmailHtml). */}
-        <div className="rich-text" dangerouslySetInnerHTML={{ __html: comment.bodyHtml }} />
+        <RichHtml html={comment.bodyHtml} />
         <AttachmentList attachments={comment.attachments} className="mt-2.5" />
       </article>
     </li>

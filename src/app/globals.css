@@ -169,6 +169,46 @@
   max-width: 100%;
   height: auto;
 }
+/* Bilder in Nachrichten (Screenshots in E-Mails): verkleinert, groß in der Vorschau (RichHtml). */
+.rich-text-message img {
+  max-width: min(100%, 26rem);
+  max-height: 15rem;
+  width: auto;
+  object-fit: contain;
+}
+.rich-text-message img[data-zoomable="true"] {
+  cursor: zoom-in;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.rich-text-message img[data-zoomable="true"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.image-preview {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem;
+  pointer-events: none;
+}
+.image-preview img {
+  max-width: min(92vw, 1400px);
+  max-height: 88vh;
+  object-fit: contain;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.25);
+}
+@media (hover: none) {
+  .image-preview {
+    display: none;
+  }
+}
 .rich-text p:empty::before {
   content: "\00a0";
 }

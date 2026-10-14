@@ -2,6 +2,7 @@
 
 import { ChevronRight, Paperclip } from "lucide-react";
 import * as React from "react";
+import { RichHtml } from "@/components/common/rich-html";
 import { AttachmentList } from "@/components/tickets/attachments";
 import { ErrorNote, Skeleton } from "@/components/ui/misc";
 import { Dialog, DialogContent } from "@/components/ui/overlays";
@@ -59,7 +60,7 @@ export function MailBody({ html, className }: { html: string; className?: string
   if (!html.trim()) return <p className={cn("text-ink-3", className)}>Diese E-Mail hat keinen Text.</p>;
   return (
     <div className={cn("scroll-thin overflow-x-auto", className)}>
-      <div className="rich-text" dangerouslySetInnerHTML={{ __html: html }} />
+      <RichHtml html={html} />
     </div>
   );
 }
