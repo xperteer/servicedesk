@@ -7,6 +7,7 @@ import * as React from "react";
 import { toast } from "sonner";
 import { PriorityMark, StatusBadge, VipBadge } from "@/components/common/badges";
 import { OrgLogo } from "@/components/common/org-logo";
+import { CustomerMonitoringSection } from "@/components/monitoring/monitoring-screen";
 import { QuotaBar } from "@/components/tickets/customer-panel";
 import { Button } from "@/components/ui/button";
 import { EmptyState, Skeleton } from "@/components/ui/misc";
@@ -159,6 +160,16 @@ export function CustomerScreen({ id }: { id: string }) {
                 <p className="px-4 py-6 text-center text-ink-3">{tickets.isLoading ? "Wird geladen …" : "Für diesen Kunden gibt es noch keine Tickets."}</p>
               )}
             </Section>
+
+            {/* Nur sichtbar, wenn für den Kunden ein Monitoring-Agent eingerichtet ist. */}
+            <CustomerMonitoringSection
+              organizationId={org.id}
+              renderSection={({ title, action, children }) => (
+                <Section title={title} action={action}>
+                  {children}
+                </Section>
+              )}
+            />
 
             <Section
               title="Ansprechpartner"

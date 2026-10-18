@@ -24,7 +24,7 @@ import { FakeLexware, type FakeContact } from "../../support/fake-lexware";
 import { FakeTeamViewer } from "../../support/fake-teamviewer";
 import { appEnv, E2E, mailEnv } from "./config";
 
-const JOB_NAMES = new Set(["outbox.dispatch", "mail.sync", "mail.send", "followups.process", "due-dates.process", "sla.scan", "tickets.auto-close", "housekeeping", "ai.embeddings", "notifications.deliver", "replies.scheduled", "sla.recompute"]);
+const JOB_NAMES = new Set(["outbox.dispatch", "mail.sync", "mail.send", "followups.process", "due-dates.process", "sla.scan", "tickets.auto-close", "housekeeping", "ai.embeddings", "notifications.deliver", "replies.scheduled", "sla.recompute", "monitoring.evaluate"]);
 
 type DeliverBody = Omit<DeliverInput, "attachments" | "receivedAt"> & {
   receivedAt?: string;

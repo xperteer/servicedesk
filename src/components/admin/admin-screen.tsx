@@ -28,6 +28,7 @@ import { TeamViewerTab } from "./teamviewer-admin";
 import { MailTab } from "./mail-admin";
 import { RulesTab } from "./rules-admin";
 import { MacroManager } from "@/components/tickets/macro-picker";
+import { MonitoringTab } from "./monitoring-admin";
 import { bodyRow, headRow, Panel, th, useAdminList, useSave } from "./shared";
 
 const euro = (cents: number | null | undefined) => (cents == null ? "" : (cents / 100).toFixed(2).replace(".", ","));
@@ -484,6 +485,7 @@ function AuditTab() {
           <option value="teamviewer.">TeamViewer</option>
           <option value="remote.">Fernwartung</option>
           <option value="ai.">KI</option>
+          <option value="monitoring.">Monitoring</option>
           <option value="knowledge.">Wissensartikel</option>
           <option value="reply_template.">Antwortvorlagen</option>
           <option value="rule.">Regeln</option>
@@ -555,11 +557,15 @@ const TABS = [
   { key: "lexware", label: "Lexware Office", component: LexwareTab },
   { key: "teamviewer", label: "TeamViewer", component: TeamViewerTab },
   { key: "ai", label: "KI", component: AiTab },
+  { key: "monitoring", label: "Monitoring", component: MonitoringTab },
   { key: "audit", label: "Audit-Log", component: AuditTab },
 ] as const;
 
-export function AdminScreen() {
-  const [tab, setTab] = React.useState<(typeof TABS)[number]["key"]>("users");
+type TabKey = (typeof TABS)[number]["key"];
+
+/** `initialTab`: aus `?tab=` (z. B. Link „Zur Verwaltung“ im Monitoring); Unbekanntes führt zu „Benutzer“. */
+export function AdminScreen({ initialTab }: { initialTab?: string }) {
+  const [tab, setTab] = React.useState<TabKey>(() => TABS.find((t) => t.key === initialTab)?.key ?? "users");
   const Active = TABS.find((t) => t.key === tab)!.component;
   return (
     <div className="flex h-full flex-col">

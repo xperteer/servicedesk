@@ -1,6 +1,6 @@
 "use client";
 
-import { BellRing, BookOpen, Building2, ChartColumnBig, Clock, Inbox, Keyboard, LogOut, Mail, Menu, Monitor, Moon, Plus, Search, Settings2, Sun, X } from "lucide-react";
+import { Activity, BellRing, BookOpen, Building2, ChartColumnBig, Clock, Inbox, Keyboard, LogOut, Mail, Menu, Monitor, Moon, Plus, Search, Settings2, Sun, X } from "lucide-react";
 import { BrandMark } from "@/components/common/brand";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -26,6 +26,7 @@ const NAV = [
   { href: "/tickets", label: "Tickets", icon: Inbox, shortcut: "G T" },
   { href: "/mail", label: "E-Mail-Eingang", icon: Mail, shortcut: "G E" },
   { href: "/customers", label: "Kunden", icon: Building2, shortcut: "G K" },
+  { href: "/monitoring", label: "Monitoring", icon: Activity, shortcut: "G M" },
   { href: "/knowledge", label: "Wissen", icon: BookOpen, shortcut: "G W" },
   { href: "/time", label: "Zeiterfassung", icon: Clock, shortcut: "G Z" },
   { href: "/reports", label: "Auswertung", icon: ChartColumnBig, shortcut: "G A" },
@@ -254,6 +255,7 @@ export function Shell({ user, children }: { user: SessionUser; children: React.R
     "g t": () => router.push(lastListUrl),
     "g e": () => mailVisible && router.push("/mail"),
     "g k": () => router.push("/customers"),
+    "g m": () => router.push("/monitoring"),
     "g w": () => router.push("/knowledge"),
     "g z": () => router.push("/time"),
     "g a": () => router.push("/reports"),

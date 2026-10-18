@@ -131,7 +131,9 @@ function Message({ comment, ticketNumber, canWrite }: { comment: CommentDto; tic
   if (comment.authorType === "SYSTEM" && comment.visibility === "PUBLIC") {
     return <AcknowledgementMessage comment={comment} ticketNumber={ticketNumber} canWrite={canWrite} />;
   }
-  if (comment.authorType === "SYSTEM") {
+  // Systemnotizen sind meist einzeilig („… zusammengeführt“) und erscheinen als Trennlinie; mehrzeilige (z. B. die
+  // Beschreibung eines Tickets aus dem Monitoring) als interne Notiz des Systems.
+  if (comment.authorType === "SYSTEM" && (comment.bodyHtml.match(/<p>/g) ?? []).length <= 1) {
     return (
       <li className="flex items-center gap-3 py-1 text-[12px] text-ink-3">
         <span className="h-px flex-1 bg-line" />

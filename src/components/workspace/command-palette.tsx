@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { Command } from "cmdk";
-import { BookOpen, Building2, ChartColumnBig, Clock, Inbox, Mail, Plus, Search, Settings2, Sparkles, UserRound, Zap } from "lucide-react";
+import { Activity, BookOpen, Building2, ChartColumnBig, Clock, Inbox, Mail, Plus, Search, Settings2, Sparkles, UserRound, Zap } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import * as React from "react";
@@ -67,6 +67,7 @@ export function CommandPalette({ open, onOpenChange, isAdmin, showMail, semantic
     { label: "Tickets", href: "/tickets", icon: Inbox },
     ...(showMail ? [{ label: "E-Mail-Eingang", href: "/mail", icon: Mail }] : []),
     { label: "Kunden", href: "/customers", icon: Building2 },
+    { label: "Monitoring", href: "/monitoring", icon: Activity },
     { label: "Wissen", href: "/knowledge", icon: BookOpen },
     { label: "Zeiterfassung", href: "/time", icon: Clock },
     { label: "Auswertung", href: "/reports", icon: ChartColumnBig },

@@ -119,6 +119,7 @@ export const SHORTCUT_HELP: { group: string; mail?: boolean; items: { keys: stri
       { keys: ["G", "T"], label: "Zu den Tickets" },
       { keys: ["G", "E"], label: "Zum E-Mail-Eingang", mail: true },
       { keys: ["G", "K"], label: "Zu den Kunden" },
+      { keys: ["G", "M"], label: "Zum Monitoring" },
       { keys: ["G", "W"], label: "Zum Wissen" },
       { keys: ["G", "Z"], label: "Zur Zeiterfassung" },
       { keys: ["G", "A"], label: "Zur Auswertung" },

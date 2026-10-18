@@ -1,6 +1,6 @@
 "use client";
 
-import { BookPlus, CopyPlus, GitMerge, Link2, MoreHorizontal, PanelRight, RotateCcw, SlidersHorizontal, Trash2, Zap } from "lucide-react";
+import { Activity, BookPlus, CopyPlus, GitMerge, Link2, MoreHorizontal, PanelRight, RotateCcw, SlidersHorizontal, Trash2, Zap } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import * as React from "react";
@@ -75,6 +75,32 @@ function SubjectField({ ticket }: { ticket: TicketDto }) {
 }
 
 /** Hinweis an einem Ticket im Papierkorb – mit Wiederherstellen und (für Administratoren) Endgültig löschen. */
+/** Hinweis „aus Monitoring“: Das Ticket entstand aus einem Ausfall einer Prüfung bzw. eines Agenten. */
+function MonitoringBanner({ ticket }: { ticket: TicketDto }) {
+  const m = ticket.monitoring;
+  if (!m) return null;
+  const what = m.kind === "AGENT_OFFLINE" ? `Agent „${m.title}“ offline` : `Prüfung „${m.title}“ gestört`;
+  return (
+    <div role="region" aria-label="Aus Monitoring" className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line bg-surface-2 px-4 py-1.5 text-[12px] text-ink-2">
+      <Activity className="size-3.5 shrink-0 text-accent" aria-hidden />
+      <span className="font-medium text-ink">Aus Monitoring:</span>
+      <span>
+        {what} seit {formatDateTime(m.startedAt)}
+        {m.endedAt ? ` – wieder in Ordnung seit ${formatDateTime(m.endedAt)}` : " – dauert an"}.
+      </span>
+      {m.checkId ? (
+        <Link href={`/monitoring?check=${encodeURIComponent(m.checkId)}`} className="font-medium text-accent hover:underline">
+          Zur Prüfung
+        </Link>
+      ) : (
+        <Link href="/monitoring" className="font-medium text-accent hover:underline">
+          Zum Monitoring
+        </Link>
+      )}
+    </div>
+  );
+}
+
 function TrashBanner({ ticket }: { ticket: TicketDto }) {
   const router = useRouter();
   const confirm = useConfirm();
@@ -399,6 +425,7 @@ export function TicketScreen({ number }: { number: number }) {
       </div>
 
       <TrashBanner ticket={data} />
+      <MonitoringBanner ticket={data} />
 
       {data.mergedInto ? (
         <div className="border-b border-line bg-surface-2 px-4 py-1.5 text-[12px] text-ink-2">

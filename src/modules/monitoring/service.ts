@@ -110,6 +110,9 @@ export async function monitoringOverview(ctx: Ctx, query: { organizationId?: str
       maintenance: windows.filter((w) => w.organizationId === org.id).map((w) => ({ ...w, active: w.startsAt.getTime() <= now.getTime() })),
     };
   });
+  // Störungen zuerst, dann Unbekanntes – innerhalb gleichen Zustands alphabetisch (wie geladen).
+  const severity: Record<OrganizationHealth, number> = { down: 0, unknown: 1, ok: 2, paused: 3, empty: 4 };
+  organizations.sort((a, b) => severity[a.health] - severity[b.health]);
   const visible = query.problems ? organizations.filter((o) => o.health === "down" || o.health === "unknown") : organizations;
   const totals = { organizations: organizations.length, checks: checkItems.length, up: 0, down: 0, unknown: 0, paused: 0, agentsOffline: 0 };
   for (const o of organizations) {
