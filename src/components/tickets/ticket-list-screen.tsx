@@ -556,8 +556,13 @@ function TicketTwoLineRow(props: RowProps) {
           focused && "shadow-[inset_2px_0_0_var(--accent)]",
         )}
       >
-        <div className="flex h-5 items-center" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center self-center" onClick={(e) => e.stopPropagation()}>
           <Checkbox checked={selected} onChange={() => undefined} onClick={(e) => onToggle(e.shiftKey)} aria-label={`Ticket ${ticket.number} auswählen`} />
+        </div>
+        {/* Kundenlogo groß über beide Zeilen (ohne Logo: Initialen in derselben Größe); auf schmalen Bildschirmen etwas kleiner. */}
+        <div className="flex shrink-0 items-center self-center" title={ticket.organization.name} data-testid="row-logo">
+          <OrgLogo name={ticket.organization.name} logoUrl={ticket.organization.logoUrl} size={38} className="max-sm:hidden" />
+          <OrgLogo name={ticket.organization.name} logoUrl={ticket.organization.logoUrl} size={32} className="sm:hidden" />
         </div>
         <div className="min-w-0 flex-1">
           {/* Zeile 1: Nummer, Betreff, Status, Priorität, Frist */}
@@ -590,8 +595,7 @@ function TicketTwoLineRow(props: RowProps) {
           {/* Zeile 2: Kunde, Ansprechpartner, Bearbeiter, Kategorie, Tags, letzte Aktivität */}
           <div className="mt-1 flex h-[18px] min-w-0 items-center gap-x-2.5 text-[12px] text-ink-3 sm:gap-x-3.5">
             <span className="flex min-w-0 shrink items-center gap-2.5 overflow-hidden sm:gap-3.5">
-              <span className="flex max-w-60 min-w-0 shrink items-center gap-1.5 text-ink-2" title="Kunde">
-                <OrgLogo name={ticket.organization.name} logoUrl={ticket.organization.logoUrl} size={16} />
+              <span className="flex max-w-60 min-w-0 shrink items-center text-ink-2" title="Kunde">
                 <span className="truncate">{ticket.organization.name}</span>
               </span>
               {ticket.contact ? (
@@ -1111,7 +1115,8 @@ export function TicketListScreen() {
                 {tickets.isLoading || views.isLoading
                   ? Array.from({ length: 10 }, (_, i) => (
                       <li key={i} className="flex gap-3 border-b border-line py-2.5 pr-3 pl-3" aria-hidden>
-                        <Skeleton className="mt-0.5 size-3.5" />
+                        <Skeleton className="size-3.5 self-center" />
+                        <Skeleton className="size-8 shrink-0 self-center rounded-md sm:size-[38px]" />
                         <div className="flex-1 space-y-2">
                           <Skeleton className="h-3.5 w-3/5" />
                           <Skeleton className="h-3 w-2/5" />
