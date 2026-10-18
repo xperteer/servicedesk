@@ -14,6 +14,7 @@ import { deleteExpiredPortalSessions } from "@/modules/portal/session";
 import { runLexwareSync } from "@/modules/lexware/sync";
 import { syncRemoteSessions } from "@/modules/teamviewer/service";
 import { processLogoQueue } from "@/modules/logos/service";
+import { cleanupMonitoring, evaluateMonitoring } from "@/modules/monitoring/evaluate";
 import type { DomainEvent, DomainEventType } from "@/modules/events/outbox";
 import { syncMailbox } from "@/modules/mail/inbound";
 import { sendMailForComment, sendQueuedMail } from "@/modules/mail/outbound";
@@ -275,6 +276,10 @@ export const JOBS = {
   "teamviewer.sync": { everyMs: 60_000, run: () => syncRemoteSessions(workerCtx()) },
   // KI-Suchindex: vorgemerkte Tickets und Wissensartikel einbetten (Azure OpenAI); aus, nicht eingerichtet oder Budget erreicht: ohne Wirkung.
   "ai.embeddings": { everyMs: 60_000, run: () => scheduledEmbeddings() },
+  // Monitoring: Agenten offline, Ausfälle → Ticket und Benachrichtigung, Wiederherstellung → Vermerk (Datenbanksperre).
+  "monitoring.evaluate": { everyMs: 60_000, run: () => evaluateMonitoring() },
+  // Monitoring: Einzelergebnisse nach 30 Tagen löschen; die Tagesverfügbarkeit bleibt.
+  "monitoring.cleanup": { everyMs: 60 * 60_000, run: () => cleanupMonitoring() },
   housekeeping: { everyMs: 60 * 60_000, run: () => housekeeping() },
   // Auswertung: Erstreaktions- und Lösungszeit in Geschäftsminuten nachtragen (docs/AUSWERTUNG.md).
   "reports.metrics": { everyMs: 5 * 60_000, run: () => processTicketMetrics() },

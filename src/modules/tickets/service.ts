@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import type { Prisma } from "@/generated/prisma/client";
-import type { AuthorType, CommentForward, CommentVisibility, LinkType, TicketPriority, TicketStatus } from "@/generated/prisma/enums";
+import type { AuthorType, CommentForward, CommentVisibility, LinkType, TicketChannel, TicketPriority, TicketStatus } from "@/generated/prisma/enums";
 import type { Ctx, PortalContact } from "@/lib/context";
 import { inTransaction, prisma, type Db } from "@/lib/db";
 import { AppError, ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/lib/errors";
@@ -33,7 +33,8 @@ type Tx = Prisma.TransactionClient;
 /** Höchstzahl der am Ticket gemerkten CC-Empfänger. */
 export const MAX_TICKET_CC_EMAILS = 20;
 
-type CreateTicketData = z.output<typeof createTicketSchema>;
+/** Über die API wählbare Kanäle sind eingeschränkt (`USER_TICKET_CHANNELS`); intern setzt das Monitoring `MONITORING`. */
+type CreateTicketData = Omit<z.output<typeof createTicketSchema>, "channel"> & { channel: TicketChannel };
 type TicketPatch = z.output<typeof updateTicketSchema>;
 type CommentData = z.output<typeof createCommentSchema>;
 type BulkData = z.output<typeof bulkUpdateSchema>;
@@ -264,6 +265,12 @@ export async function getTicket(ctx: Ctx, ref: string) {
   if (!t) throw new NotFoundError("Ticket");
 
   const totals = await prisma.timeEntry.aggregate({ where: { ticketId: t.id }, _sum: { durationMinutes: true, billableMinutes: true, amountCents: true } });
+  // Tickets aus dem Monitoring: der zugehörige Ausfall (Prüfung bzw. Agent) für den Hinweis „aus Monitoring“.
+  const incident = await prisma.monitorIncident.findFirst({
+    where: { ticketId: t.id },
+    orderBy: { startedAt: "desc" },
+    select: { id: true, kind: true, title: true, checkId: true, agentId: true, startedAt: true, endedAt: true },
+  });
   const linked = (x: { id: string; number: number; subject: string; status: TicketStatus; organization: { name: string } }) => ({
     id: x.id,
     number: x.number,
@@ -318,6 +325,8 @@ export async function getTicket(ctx: Ctx, ref: string) {
     followUpNote: t.followUpNote,
     /** Standard-CC-Empfänger für E-Mail-Antworten. */
     ccEmails: t.ccEmails,
+    /** Ausfall aus dem Monitoring, aus dem das Ticket entstand (sonst null). */
+    monitoring: incident,
     mergedInto: t.mergedInto && !t.mergedInto.deletedAt ? { id: t.mergedInto.id, number: t.mergedInto.number, subject: t.mergedInto.subject } : null,
     mergedFrom: t.mergedFrom,
     links,
@@ -522,9 +531,11 @@ async function insertComment(
  * Interne Optionen für den E-Mail-Eingang (nicht über die API erreichbar):
  *  - `db`: läuft in der Transaktion des Aufrufers;
  *  - `fromCustomer`: Die erste Nachricht stammt vom Kunden, auch wenn (noch) kein Ansprechpartner bekannt ist;
- *  - `ccEmails`: CC-Empfänger der E-Mail als Vorgabe für Antworten.
+ *  - `ccEmails`: CC-Empfänger der E-Mail als Vorgabe für Antworten;
+ *  - `internalSource`: Tickets aus dem Monitoring – die Beschreibung wird zur internen Systemnotiz (nichts davon ist
+ *    für den Kunden bestimmt; es gibt weder Ansprechpartner noch E-Mail).
  */
-export type CreateTicketInternal = { db?: Db; fromCustomer?: boolean; ccEmails?: string[] };
+export type CreateTicketInternal = { db?: Db; fromCustomer?: boolean; ccEmails?: string[]; internalSource?: boolean };
 
 export async function createTicket(ctx: Ctx, input: CreateTicketData, now = new Date(), internal: CreateTicketInternal = {}) {
   assertCan(ctx, "ticket.write");
@@ -534,7 +545,8 @@ export async function createTicket(ctx: Ctx, input: CreateTicketData, now = new 
 /** Gemeinsamer Kern für das Anlegen (Mitarbeiter, E-Mail-Eingang, Kundenportal) – die Berechtigung prüft der Aufrufer. */
 async function createTicketCore(ctx: Ctx, input: CreateTicketData & { requestedPriority?: TicketPriority | null }, now: Date, internal: CreateTicketInternal) {
   assertOrgAccess(ctx, input.organizationId, "Kunde");
-  const fromCustomer = Boolean(input.contactId) || internal.fromCustomer === true;
+  const fromCustomer = !internal.internalSource && (Boolean(input.contactId) || internal.fromCustomer === true);
+  if (internal.internalSource && input.contactId) throw new ValidationError("Interne Tickets haben keinen Ansprechpartner.");
 
   return inTransaction(internal.db ?? prisma, async (tx) => {
     const organization = await tx.organization.findUnique({ where: { id: input.organizationId } });
@@ -593,15 +605,17 @@ async function createTicketCore(ctx: Ctx, input: CreateTicketData & { requestedP
     const tagIds = await resolveTagIds(tx, input.tags);
     if (tagIds.length) await tx.ticketTag.createMany({ data: tagIds.map((tagId) => ({ ticketId: ticket.id, tagId })) });
 
-    // Die Anfrage ist zugleich die erste Nachricht im Verlauf.
-    const firstComment = await insertComment(tx, ticket, {
-      visibility: "PUBLIC",
-      authorType: fromCustomer ? "CONTACT" : "AGENT",
-      authorContactId: input.contactId ?? null,
-      authorUserId: fromCustomer ? null : (ctx.user?.id ?? null),
-      bodyHtml: descriptionHtml,
-      createdAt: now,
-    });
+    // Die Anfrage ist zugleich die erste Nachricht im Verlauf (aus dem Monitoring: als interne Systemnotiz).
+    const firstComment = internal.internalSource
+      ? await insertComment(tx, ticket, { visibility: "INTERNAL", authorType: "SYSTEM", bodyHtml: descriptionHtml, createdAt: now })
+      : await insertComment(tx, ticket, {
+          visibility: "PUBLIC",
+          authorType: fromCustomer ? "CONTACT" : "AGENT",
+          authorContactId: input.contactId ?? null,
+          authorUserId: fromCustomer ? null : (ctx.user?.id ?? null),
+          bodyHtml: descriptionHtml,
+          createdAt: now,
+        });
     await indexTicket(tx, ticket);
 
     if (input.followUpOfTicketId) {

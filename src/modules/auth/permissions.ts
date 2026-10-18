@@ -37,6 +37,8 @@ export const PERMISSIONS = [
   "report.read",
   /** Zufriedenheitsumfrage ein-/ausschalten, Text und Abstand festlegen (nur Administratoren). */
   "survey.manage",
+  /** Monitoring: Agenten, Prüfungen, Wartungsfenster und Vorgaben pflegen (nur Administratoren; Ansehen: customer.read). */
+  "monitoring.manage",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];

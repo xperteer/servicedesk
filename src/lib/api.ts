@@ -8,15 +8,19 @@ import { logger } from "@/lib/logger";
 import { apiAllowed } from "@/lib/portal-host";
 import { assertCan, type Permission } from "@/modules/auth/permissions";
 import { ctxFromSession, resolveSession, SESSION_COOKIE } from "@/modules/auth/session";
+import { authenticateAgent, consumeAgentRate, type AgentPrincipal } from "@/modules/monitoring/agent-api";
 
 type RouteParams = Record<string, string>;
 
 export type ApiArgs<P extends RouteParams> = { req: NextRequest; ctx: Ctx; params: P };
 type AuthedHandler<P extends RouteParams> = (args: ApiArgs<P>) => Promise<unknown>;
 type PublicHandler<P extends RouteParams> = (args: { req: NextRequest; params: P; requestId: string; ip?: string }) => Promise<unknown>;
+type AgentHandler<P extends RouteParams> = (args: { req: NextRequest; params: P; requestId: string; ip?: string; agent: AgentPrincipal }) => Promise<unknown>;
 
 /** Obergrenze für JSON-Anfragen (das größte Feld, eine Nachricht, ist auf 500.000 Zeichen begrenzt). */
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
+/** Obergrenze für Anfragen der Monitoring-Agenten (500 Ergebnisse à höchstens ~1 KB passen gut hinein). */
+export const MAX_AGENT_JSON_BYTES = 512 * 1024;
 
 /**
  * Client-Adresse für das Audit-Log. Maßgeblich ist der letzte Eintrag von X-Forwarded-For –
@@ -65,7 +69,8 @@ function assertSameOrigin(req: NextRequest): void {
 
 /** Liest den Anfragetext mit harter Größenbegrenzung – unabhängig davon, ob Content-Length gesendet wurde. */
 export async function readBodyLimited(req: NextRequest, maxBytes: number): Promise<Uint8Array<ArrayBuffer>> {
-  const tooLarge = () => new AppError("too_large", `Die Anfrage ist größer als ${Math.floor(maxBytes / 1024 / 1024)} MB.`, 413);
+  const limit = maxBytes >= 1024 * 1024 ? `${Math.floor(maxBytes / 1024 / 1024)} MB` : `${Math.floor(maxBytes / 1024)} KB`;
+  const tooLarge = () => new AppError("too_large", `Die Anfrage ist größer als ${limit}.`, 413);
   if (Number(req.headers.get("content-length") ?? 0) > maxBytes) throw tooLarge();
   if (!req.body) return new Uint8Array(new ArrayBuffer(0));
   const reader = req.body.getReader();
@@ -178,8 +183,43 @@ export function publicApi<P extends RouteParams = RouteParams>(handler: PublicHa
   };
 }
 
-export async function parseBody<S extends z.ZodType>(req: NextRequest, schema: S): Promise<z.infer<S>> {
-  const body = await readBodyLimited(req, MAX_JSON_BYTES);
+/**
+ * Wrapper für die Maschinen-Schnittstelle der Monitoring-Agenten (`/api/agent/v1`): Anmeldung ausschließlich per
+ * `Authorization: Bearer <Agent-Schlüssel>` (Hash-Vergleich in konstanter Zeit), keine Sitzung und keine
+ * Ursprungsprüfung (es gibt keinen Browser und kein Cookie), Ratenbegrenzung je Agent, einheitliche Fehlerantworten.
+ * Gesperrte oder entfernte Agenten erhalten 401. Die Größenbegrenzung setzt `parseAgentBody` durch.
+ */
+export function agentApi<P extends RouteParams = RouteParams>(handler: AgentHandler<P>) {
+  return async (req: NextRequest, route: { params: Promise<P> }): Promise<Response> => {
+    const requestId = requestIdOf(req);
+    const started = performance.now();
+    let status = 500;
+    let agentId: string | undefined;
+    try {
+      const agent = await authenticateAgent(req.headers.get("authorization"));
+      agentId = agent.id;
+      await consumeAgentRate(agent.id);
+      const res = toResponse(await handler({ req, params: await route.params, requestId, ip: clientIp(req), agent }), requestId);
+      status = res.status;
+      return res;
+    } catch (err) {
+      const res = errorResponse(err, requestId);
+      if (res.status === 401) res.headers.set("www-authenticate", 'Bearer realm="xperteer-agent"');
+      status = res.status;
+      return res;
+    } finally {
+      logger.debug({ requestId, method: req.method, path: req.nextUrl.pathname, status, agentId, ms: Math.round(performance.now() - started) }, "agent-api");
+    }
+  };
+}
+
+/** Anfragetext eines Agenten: höchstens MAX_AGENT_JSON_BYTES, gültiges JSON, geprüft mit Zod. */
+export async function parseAgentBody<S extends z.ZodType>(req: NextRequest, schema: S): Promise<z.infer<S>> {
+  return parseBody(req, schema, MAX_AGENT_JSON_BYTES);
+}
+
+export async function parseBody<S extends z.ZodType>(req: NextRequest, schema: S, maxBytes = MAX_JSON_BYTES): Promise<z.infer<S>> {
+  const body = await readBodyLimited(req, maxBytes);
   let json: unknown;
   try {
     json = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));

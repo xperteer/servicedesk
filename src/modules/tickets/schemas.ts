@@ -33,6 +33,9 @@ const emailList = (max: number) =>
     .transform((list) => [...new Set(list)]);
 
 export const ticketStatusSchema = z.enum(TicketStatus);
+/** Kanäle, die Mitarbeiter wählen können. „MONITORING“ setzt nur das Monitoring selbst (kein Vortäuschen über die API). */
+export const USER_TICKET_CHANNELS = ["MANUAL", "PHONE", "EMAIL", "API"] as const satisfies readonly TicketChannel[];
+const userChannelSchema = z.enum(USER_TICKET_CHANNELS);
 export const ticketPrioritySchema = z.enum(TicketPriority);
 
 export const createTicketSchema = z.object({
@@ -42,7 +45,7 @@ export const createTicketSchema = z.object({
   contactId: id.nullish(),
   assigneeId: id.nullish(),
   priority: ticketPrioritySchema.default("NORMAL"),
-  channel: z.enum(TicketChannel).default("MANUAL"),
+  channel: userChannelSchema.default("MANUAL"),
   categoryId: id.nullish(),
   /** undefined = Standardvertrag des Kunden, null = ausdrücklich kein Vertrag */
   contractId: id.nullish(),
@@ -62,7 +65,7 @@ export const updateTicketSchema = z
     contactId: id.nullable(),
     categoryId: id.nullable(),
     contractId: id.nullable(),
-    channel: z.enum(TicketChannel),
+    channel: userChannelSchema,
     dueAt: isoDate.nullable(),
     followUpAt: isoDate.nullable(),
     followUpNote: z.string().trim().max(500).nullable(),

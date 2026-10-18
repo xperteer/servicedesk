@@ -18,7 +18,8 @@ import { CHANNEL_LABEL, PRIORITY_LABEL, PRIORITY_ORDER } from "@/lib/labels";
 import type { CreateTicketInput } from "@/modules/tickets/schemas";
 import { AttachButton, PendingFileChips, type PendingFile } from "./attachments";
 
-const CHANNELS: TicketChannel[] = ["MANUAL", "PHONE", "EMAIL"];
+const CHANNELS = ["MANUAL", "PHONE", "EMAIL"] as const satisfies readonly TicketChannel[];
+type UserChannel = (typeof CHANNELS)[number];
 
 /** Formular „Neues Ticket“. Optional als Folgeticket (`?followUpOf=<Nummer>`) oder für einen Kunden (`?organizationId=`). */
 export function NewTicketForm() {
@@ -50,7 +51,7 @@ function TicketForm({ origin, initialOrganizationId }: { origin: TicketDto | und
   const [subject, setSubject] = React.useState(origin ? `Folgeticket zu #${origin.number}: ${origin.subject}`.slice(0, 250) : "");
   const [descriptionHtml, setDescriptionHtml] = React.useState("");
   const [priority, setPriority] = React.useState<TicketPriority>("NORMAL");
-  const [channel, setChannel] = React.useState<TicketChannel>("MANUAL");
+  const [channel, setChannel] = React.useState<UserChannel>("MANUAL");
   const [categoryId, setCategoryId] = React.useState<string | null>(origin?.category?.id ?? null);
   const [assigneeId, setAssigneeId] = React.useState<string | null>(null);
   const [tags, setTags] = React.useState<string[]>([]);
@@ -211,7 +212,7 @@ function TicketForm({ origin, initialOrganizationId }: { origin: TicketDto | und
           </div>
           <div>
             <Label>Eingangskanal</Label>
-            <Picker label="Eingangskanal" options={CHANNELS.map((c) => ({ value: c, label: CHANNEL_LABEL[c] }))} value={channel} onChange={(v) => v && setChannel(v as TicketChannel)} />
+            <Picker label="Eingangskanal" options={CHANNELS.map((c) => ({ value: c, label: CHANNEL_LABEL[c] }))} value={channel} onChange={(v) => v && setChannel(v as UserChannel)} />
           </div>
           <div>
             <Label>Supportvertrag</Label>

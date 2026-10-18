@@ -1,4 +1,4 @@
-// xperteer AI ServiceDesk – Datenmodell (Phase 1: Helpdesk-Kern, Phase 2: E-Mail über Microsoft Graph, Phase 3: KI-Kern), Kundenportal
+// xperteer AI ServiceDesk – Datenmodell (Phase 1: Helpdesk-Kern, Phase 2: E-Mail über Microsoft Graph, Phase 3: KI-Kern), Kundenportal, Monitoring
 //
 // Leitlinien:
 //  * Jede kundenbezogene Tabelle trägt `organizationId`. Zusammengesetzte Fremdschlüssel
@@ -12,6 +12,8 @@
 //    ein Trigger (siehe Migration `…_mail`) verhindert den Versand interner Notizen.
 //  * KI (Phase 3): Jeder Aufruf eines KI-Anbieters steht in `AiCall` (ohne Inhalte). Ob Inhalte eines Kunden
 //    überhaupt an einen KI-Anbieter gehen dürfen, bestimmt `Organization.aiProcessing` (siehe docs/AI.md).
+//  * Monitoring: Agenten im Kundennetz melden Prüfergebnisse (`MonitorAgent`, `MonitorCheck`, `MonitorResult`);
+//    Ausfälle werden zu `MonitorIncident` und – außerhalb von Wartungsfenstern – zu Tickets (siehe docs/MONITORING.md).
 //  * Erweiterungen der Phasen 2–5 sind in docs/ARCHITECTURE.md beschrieben.
 
 generator client {
@@ -208,6 +210,10 @@ model Organization {
   surveys      SatisfactionSurvey[]
   quotaAlerts  QuotaAlert[]
   notifications Notification[]
+  monitorAgents       MonitorAgent[]
+  monitorChecks       MonitorCheck[]
+  monitorIncidents    MonitorIncident[]
+  monitorMaintenances MonitorMaintenance[]
 
   @@index([name])
 }
@@ -424,6 +430,8 @@ enum TicketChannel {
   API
   /// Vom Ansprechpartner im Kundenportal eröffnet.
   PORTAL
+  /// Automatisch aus dem Monitoring (Ausfall einer Prüfung oder Agent offline) – nur intern, ohne E-Mail an den Kunden.
+  MONITORING
 }
 
 enum BillingStatus {
@@ -560,6 +568,7 @@ model Ticket {
   scheduledReplies ScheduledReply[]
   remoteSessions   RemoteSession[]
   survey        SatisfactionSurvey?
+  monitorIncidents  MonitorIncident[]
 
   @@unique([id, organizationId])
   @@index([status, updatedAt])
@@ -885,6 +894,10 @@ enum NotificationType {
   SURVEY_UNSATISFIED
   /// Supportkontingent eines Vertrags zu 80 % bzw. 100 % verbraucht (Job `quota.alerts`).
   QUOTA_WARNING
+  /// Monitoring: Prüfung ausgefallen oder Agent offline (Ticket angelegt).
+  MONITOR_DOWN
+  /// Monitoring: Prüfung bzw. Agent wieder erreichbar.
+  MONITOR_UP
 }
 
 /// Stand der Zustellung einer Benachrichtigung über einen Kanal außerhalb der Anwendung (Web Push, E-Mail).
@@ -1810,4 +1823,202 @@ model QuotaAlert {
   organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@unique([contractId, periodStart, threshold])
+}
+
+// ───────────────────────────── Monitoring ─────────────────────────────
+//
+// Ein Agent im Kundennetz prüft fest eingebaute Prüfarten (keine beliebigen Befehle) und meldet die Ergebnisse
+// per HTTPS an /api/agent/v1/*. Der Worker (Job monitoring.evaluate) leitet daraus Ausfälle ab (docs/MONITORING.md).
+
+enum MonitorCheckType {
+  /// TCP-Port erreichbar (z. B. SQL Server 1433, HANA 30015).
+  TCP
+  /// HTTP(S)-Aufruf: Statuscode, optional Suchtext und Ablauf des Zertifikats.
+  HTTP
+  /// Windows-Dienst läuft.
+  WINDOWS_SERVICE
+  /// ICMP-Echo.
+  PING
+  /// Freier Plattenplatz.
+  DISK
+}
+
+enum MonitorState {
+  UP
+  DOWN
+  /// Noch kein Ergebnis, Agent offline oder Prüfung beim Agenten nicht ausführbar.
+  UNKNOWN
+  /// Prüfung oder Agent ausgeschaltet.
+  PAUSED
+}
+
+/// Ergebnis einer einzelnen Prüfung, wie der Agent es meldet.
+enum MonitorResultStatus {
+  OK
+  FAIL
+  UNKNOWN
+}
+
+enum MonitorIncidentKind {
+  /// Eine Prüfung ist ausgefallen.
+  CHECK
+  /// Der Agent meldet sich nicht mehr (Standort, Rechner oder Internetzugang ausgefallen).
+  AGENT_OFFLINE
+}
+
+/// Agent beim Kunden. Schlüssel und Einrichtungscode liegen nur als SHA-256-Hash vor.
+model MonitorAgent {
+  id                  String    @id @default(cuid())
+  organizationId      String
+  name                String
+  /// Vom Agenten gemeldet (nur zur Anzeige, nicht vertrauenswürdig).
+  hostname            String?
+  version             String?
+  os                  String?
+  /// SHA-256 (hex) des Agent-Schlüssels; null = (noch) nicht eingerichtet.
+  tokenHash           String?
+  /// SHA-256 (hex) des einmaligen Einrichtungscodes; nach der Einrichtung null.
+  enrollCodeHash      String?   @unique
+  enrollCodeExpiresAt DateTime?
+  enrolledAt          DateTime?
+  lastSeenAt          DateTime?
+  lastIp              String?
+  /// false: gesperrt – der Schlüssel wird abgelehnt (401), die Prüfungen ruhen.
+  isActive            Boolean   @default(true)
+  /// Gesetzt, solange der Agent als offline gilt (kein Lebenszeichen seit 3 Intervallen).
+  offlineSince        DateTime?
+  /// Einfache Ratenbegrenzung je Agent: Anfragen im laufenden Minutenfenster.
+  rateWindowStart     DateTime?
+  rateCount           Int       @default(0)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  checks       MonitorCheck[]
+  incidents    MonitorIncident[]
+
+  @@unique([id, organizationId])
+  @@index([organizationId])
+}
+
+model MonitorCheck {
+  id                  String               @id @default(cuid())
+  organizationId      String
+  agentId             String
+  name                String
+  type                MonitorCheckType
+  /// Parameter je Art – geprüft mit den Zod-Schemata in modules/monitoring/schemas.ts.
+  params              Json
+  intervalSeconds     Int                  @default(60)
+  /// Fehlschläge in Folge bis „gestört“; null = Vorgabe aus MonitorSettings.
+  failureThreshold    Int?
+  enabled             Boolean              @default(true)
+  state               MonitorState         @default(UNKNOWN)
+  stateSince          DateTime             @default(now())
+  consecutiveFailures Int                  @default(0)
+  lastResultAt        DateTime?
+  lastStatus          MonitorResultStatus?
+  lastMessage         String?
+  lastLatencyMs       Int?
+  /// Hinweis ohne Störung, z. B. „Zertifikat läuft in 12 Tagen ab“.
+  lastWarning         String?
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+
+  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  agent        MonitorAgent        @relation(fields: [agentId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  results      MonitorResult[]
+  daily        MonitorDaily[]
+  incidents    MonitorIncident[]
+  maintenances MonitorMaintenance[]
+
+  @@index([organizationId])
+  @@index([agentId])
+}
+
+/// Einzelergebnisse (Verlauf). Werden nach 30 Tagen gelöscht; die Tagesverfügbarkeit bleibt in MonitorDaily.
+model MonitorResult {
+  id             BigInt              @id @default(autoincrement())
+  checkId        String
+  organizationId String
+  /// Zeitpunkt der Prüfung laut Agent (auf ein plausibles Fenster begrenzt).
+  at             DateTime
+  status         MonitorResultStatus
+  latencyMs      Int?
+  message        String?
+  receivedAt     DateTime            @default(now())
+
+  check MonitorCheck @relation(fields: [checkId], references: [id], onDelete: Cascade)
+
+  @@index([checkId, at])
+  @@index([at])
+}
+
+/// Tagesverfügbarkeit je Prüfung (Tag in UTC); bleibt nach dem Aufräumen der Einzelergebnisse erhalten.
+model MonitorDaily {
+  checkId        String
+  day            DateTime @db.Date
+  organizationId String
+  okCount        Int      @default(0)
+  failCount      Int      @default(0)
+  unknownCount   Int      @default(0)
+
+  check MonitorCheck @relation(fields: [checkId], references: [id], onDelete: Cascade)
+
+  @@id([checkId, day])
+  @@index([organizationId, day])
+}
+
+/// Ausfall einer Prüfung oder eines Agenten – mit höchstens einem Ticket.
+model MonitorIncident {
+  id             String              @id @default(cuid())
+  organizationId String
+  kind           MonitorIncidentKind
+  checkId        String?
+  agentId        String?
+  /// Name der Prüfung bzw. des Agenten zum Zeitpunkt des Ausfalls (bleibt nach dem Löschen erhalten).
+  title          String
+  message        String?
+  startedAt      DateTime
+  endedAt        DateTime?
+  /// Ticket und Benachrichtigung erzeugt (außerhalb eines Wartungsfensters); null = noch nicht bzw. unterdrückt.
+  notifiedAt     DateTime?
+  ticketId       String?
+  createdAt      DateTime            @default(now())
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  check        MonitorCheck? @relation(fields: [checkId], references: [id], onDelete: SetNull)
+  agent        MonitorAgent? @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  ticket       Ticket?       @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, startedAt])
+  @@index([checkId, endedAt])
+  @@index([agentId, endedAt])
+  @@index([ticketId])
+}
+
+/// Wartungsfenster je Kunde (checkId null) oder je Prüfung: keine Tickets und Benachrichtigungen, Zustand wird weiter erfasst.
+model MonitorMaintenance {
+  id             String   @id @default(cuid())
+  organizationId String
+  checkId        String?
+  startsAt       DateTime
+  endsAt         DateTime
+  reason         String?
+  createdAt      DateTime @default(now())
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  check        MonitorCheck? @relation(fields: [checkId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, endsAt])
+}
+
+/// Vorgaben des Monitorings (genau eine Zeile).
+model MonitorSettings {
+  id               String         @id @default("default")
+  /// Priorität der Tickets bei einem Ausfall.
+  ticketPriority   TicketPriority @default(HIGH)
+  /// Fehlschläge in Folge bis „gestört“ (Vorgabe für Prüfungen ohne eigene Schwelle).
+  failureThreshold Int            @default(3)
+  updatedAt        DateTime       @updatedAt
 }

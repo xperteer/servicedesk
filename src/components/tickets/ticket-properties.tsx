@@ -19,6 +19,9 @@ import { CHANNEL_LABEL, LINK_LABEL, LINK_LABEL_INVERSE, PORTAL_PRIORITY_LABEL, P
 import { parseRecipientInput } from "@/lib/mail-ui";
 import { toast } from "sonner";
 
+const USER_CHANNELS: readonly TicketChannel[] = ["MANUAL", "PHONE", "EMAIL"];
+type UserChannel = "MANUAL" | "PHONE" | "EMAIL";
+
 /** Höchstzahl der CC-Empfänger eines Tickets (wie auf dem Server). */
 const MAX_CC = 20;
 
@@ -223,9 +226,10 @@ export function TicketProperties({ ticket, onLink }: { ticket: TicketDto; onLink
             variant="inline"
             label="Kanal"
             disabled={closed}
-            options={(["MANUAL", "PHONE", "EMAIL", ...(ticket.channel === "PORTAL" ? ["PORTAL"] : [])] as TicketChannel[]).map((c) => ({ value: c, label: CHANNEL_LABEL[c] }))}
+            // „Monitoring“ setzt nur das Monitoring selbst; ein solches Ticket zeigt den Kanal weiter an, wählbar ist er nicht.
+            options={[...USER_CHANNELS, ...(USER_CHANNELS.includes(ticket.channel) ? [] : [ticket.channel])].map((c) => ({ value: c, label: CHANNEL_LABEL[c] }))}
             value={ticket.channel}
-            onChange={(v) => v && v !== ticket.channel && patch({ channel: v as TicketChannel })}
+            onChange={(v) => v && v !== ticket.channel && USER_CHANNELS.includes(v as TicketChannel) && patch({ channel: v as UserChannel })}
           />
         </Row>
         {showCc ? (

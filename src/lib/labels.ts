@@ -45,6 +45,7 @@ export const CHANNEL_LABEL: Record<TicketChannel, string> = {
   EMAIL: "E-Mail",
   API: "API",
   PORTAL: "Kundenportal",
+  MONITORING: "Monitoring",
 };
 
 export const BILLING_LABEL: Record<BillingStatus, string> = {
@@ -115,6 +116,8 @@ export const NOTIFICATION_TYPE_LABEL: Record<NotificationType, string> = {
   TEST: "Testbenachrichtigung",
   SURVEY_UNSATISFIED: "Kunde unzufrieden",
   QUOTA_WARNING: "Kontingent fast verbraucht",
+  MONITOR_DOWN: "Monitoring: Störung",
+  MONITOR_UP: "Monitoring: wieder erreichbar",
 };
 
 /** Bewertungen der Zufriedenheitsumfrage (Arbeitsbereich, Umfrageseite, Kundenportal). */
@@ -160,11 +163,16 @@ export const PORTAL_PRIORITY_LABEL: Record<TicketPriority, string> = {
  * Ziel einer Benachrichtigung in der Oberfläche: das Ticket – oder, bei E-Mails ohne Kundenzuordnung,
  * die E-Mail in der Zuordnungsliste. `null`: kein Ziel.
  */
-export function notificationTarget(
-  n: { ticketNumber: number | null; mailMessageId?: string | null; organizationId?: string | null },
-): { kind: "ticket"; ticketNumber: number } | { kind: "mail"; mailMessageId: string } | { kind: "customer"; organizationId: string } | null {
+export function notificationTarget(n: {
+  ticketNumber: number | null;
+  mailMessageId?: string | null;
+  organizationId?: string | null;
+  type?: NotificationType;
+}): { kind: "ticket"; ticketNumber: number } | { kind: "mail"; mailMessageId: string } | { kind: "customer"; organizationId: string } | { kind: "monitoring" } | null {
   if (n.ticketNumber !== null) return { kind: "ticket", ticketNumber: n.ticketNumber };
   if (n.mailMessageId) return { kind: "mail", mailMessageId: n.mailMessageId };
+  // Monitoring ohne Ticket (z. B. Kunde deaktiviert oder Ticket gelöscht): zur Übersicht.
+  if (n.type === "MONITOR_DOWN" || n.type === "MONITOR_UP") return { kind: "monitoring" };
   if (n.organizationId) return { kind: "customer", organizationId: n.organizationId };
   return null;
 }
@@ -259,6 +267,12 @@ export const AUDIT_FIELD_LABEL: Record<string, string> = {
   portalSeesAllCompanyTickets: "Sieht alle Tickets der Firma",
   title: "Titel",
   organizationId: "Kunde",
+  // Monitoring
+  params: "Parameter",
+  intervalSeconds: "Intervall (Sekunden)",
+  failureThreshold: "Fehlschläge bis Störung",
+  enabled: "Eingeschaltet",
+  ticketPriority: "Ticketpriorität",
 };
 
 export const AI_PROCESSING_LABEL = { ALLOWED: "erlaubt", DISABLED: "ausgeschaltet" } as const;

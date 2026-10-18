@@ -11,7 +11,7 @@ import { formatRelative } from "@/lib/format";
 import { notificationTarget } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
-/** Benachrichtigungen zu Zuweisungen, fälligen Wiedervorlagen, SLA-Risiken und E-Mails (neue Tickets, Kundenantworten, Zuordnung, Zustellung). */
+/** Benachrichtigungen zu Zuweisungen, fälligen Wiedervorlagen, SLA-Risiken, E-Mails (neue Tickets, Kundenantworten, Zuordnung, Zustellung) und Monitoring. */
 export function NotificationsBell() {
   const router = useRouter();
   const qc = useQueryClient();
@@ -57,6 +57,7 @@ export function NotificationsBell() {
                     if (target?.kind === "ticket") router.push(`/tickets/${target.ticketNumber}`);
                     else if (target?.kind === "mail") router.push(`/mail?message=${encodeURIComponent(target.mailMessageId)}`);
                     else if (target?.kind === "customer") router.push(`/customers/${encodeURIComponent(target.organizationId)}`);
+                    else if (target?.kind === "monitoring") router.push("/monitoring");
                   }}
                   className="flex w-full gap-2.5 border-b border-line px-3 py-2.5 text-left last:border-b-0 hover:bg-surface-2 disabled:hover:bg-transparent pointer-coarse:py-3"
                 >

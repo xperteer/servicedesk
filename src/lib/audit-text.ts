@@ -138,6 +138,21 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   "survey.settings_update": "Einstellungen der Zufriedenheitsumfrage geändert",
   "report.export": "Auswertung exportiert",
   "contract.quota_alert": "Kontingent-Warnung",
+  "monitoring.settings_update": "Monitoring-Vorgaben geändert",
+  "monitoring.agent_create": "Monitoring-Agent angelegt",
+  "monitoring.agent_update": "Monitoring-Agent geändert",
+  "monitoring.agent_disable": "Monitoring-Agent gesperrt",
+  "monitoring.agent_delete": "Monitoring-Agent entfernt",
+  "monitoring.agent_enroll_code": "Einrichtungscode erzeugt",
+  "monitoring.agent_enroll": "Monitoring-Agent eingerichtet",
+  "monitoring.agent_offline": "Monitoring-Agent offline",
+  "monitoring.check_create": "Prüfung angelegt",
+  "monitoring.check_update": "Prüfung geändert",
+  "monitoring.check_delete": "Prüfung gelöscht",
+  "monitoring.maintenance_create": "Wartungsfenster angelegt",
+  "monitoring.maintenance_delete": "Wartungsfenster gelöscht",
+  "monitoring.incident_open": "Monitoring: Störung",
+  "monitoring.incident_close": "Monitoring: Störung beendet",
 };
 
 export function auditActionLabel(action: string): string {
@@ -171,6 +186,7 @@ const COMMENT_KIND_LABEL: Record<string, string> = { PUBLIC_REPLY: "Öffentliche
 const ENUM_LABELS: Record<string, Record<string, string>> = {
   status: { ...STATUS_LABEL, ...CONTRACT_STATUS_LABEL, ...KNOWLEDGE_STATUS_LABEL },
   priority: PRIORITY_LABEL,
+  ticketPriority: PRIORITY_LABEL,
   channel: CHANNEL_LABEL,
   role: ROLE_LABEL,
   quotaPeriod: QUOTA_PERIOD_LABEL,
@@ -458,6 +474,28 @@ export function describeAuditEntry(entry: AuditEntryLike): string {
       if (!m.ok) parts.push(`abgebrochen: ${shorten(text("error"))}`);
       break;
     }
+    case "monitoring.agent_create":
+    case "monitoring.agent_delete":
+    case "monitoring.agent_enroll_code":
+    case "monitoring.agent_offline":
+      parts.push(shorten(text("name")));
+      break;
+    case "monitoring.agent_enroll":
+      parts.push(shorten(text("name")), text("hostname") ? `auf ${shorten(text("hostname"))}` : "", text("version") ? `Version ${shorten(text("version"))}` : "", m.reenrolled ? "neu eingerichtet" : "");
+      break;
+    case "monitoring.check_create":
+    case "monitoring.check_delete":
+      parts.push(shorten(text("name")), shorten(text("target")));
+      break;
+    case "monitoring.incident_open":
+      parts.push(shorten(text("name")), shorten(text("message")));
+      break;
+    case "monitoring.incident_close":
+      parts.push(shorten(text("name")), m.reason === "paused" ? "ausgeschaltet" : `wieder erreichbar nach ${Math.max(1, Math.round(Number(m.durationMs ?? 0) / 60_000))} Min.`);
+      break;
+    case "monitoring.maintenance_create":
+      parts.push(`${formatDateTime(text("startsAt"))} bis ${formatDateTime(text("endsAt"))}`, shorten(text("reason")));
+      break;
     case "organization.logo_fetch":
       if (m.found) parts.push(`gefunden auf ${text("domain")}`, shorten(text("sourceUrl")), [text("format"), m.width ? `${text("width")} × ${text("height")} px` : ""].filter(Boolean).join(", "));
       else parts.push(`kein Logo gefunden: ${shorten(text("reason"))}`);
