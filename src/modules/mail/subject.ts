@@ -73,3 +73,14 @@ export function buildOutboundSubject(input: { ticketSubject: string; ticketNumbe
   const base = baseSubject(input.threadSubject ?? input.ticketSubject, input.tag) || baseSubject(input.ticketSubject, input.tag) || "Ihre Anfrage";
   return `${prefix}${truncate(base, MAX_SUBJECT_LENGTH - prefix.length - token.length - 1)} ${token}`;
 }
+
+/**
+ * Betreff einer Weiterleitung an Dritte: „WG: <Ticketbetreff> [TAG-Nr]“. Die Kennung bleibt erhalten, damit Antworten
+ * des Empfängers dem Ticket zugeordnet werden (siehe `inbound.ts`, Antworten auf Weiterleitungen).
+ */
+export function buildForwardSubject(input: { ticketSubject: string; ticketNumber: number; tag: string }): string {
+  const token = ticketToken(input.tag, input.ticketNumber);
+  const prefix = "WG: ";
+  const base = baseSubject(input.ticketSubject, input.tag) || "Weitergeleitete Anfrage";
+  return `${prefix}${truncate(base, MAX_SUBJECT_LENGTH - prefix.length - token.length - 1)} ${token}`;
+}

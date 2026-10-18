@@ -20,12 +20,15 @@ export const STATUS_LABEL: Record<TicketStatus, string> = {
   NEW: "Neu",
   OPEN: "Offen",
   PENDING: "Wartet auf Kunde",
+  WAITING_THIRD_PARTY: "Wartet auf Dritte",
   ON_HOLD: "Zurückgestellt",
   SOLVED: "Gelöst",
   CLOSED: "Geschlossen",
 };
-export const STATUS_ORDER: TicketStatus[] = ["NEW", "OPEN", "PENDING", "ON_HOLD", "SOLVED", "CLOSED"];
-export const ACTIVE_STATUSES: TicketStatus[] = ["NEW", "OPEN", "PENDING", "ON_HOLD"];
+export const STATUS_ORDER: TicketStatus[] = ["NEW", "OPEN", "PENDING", "WAITING_THIRD_PARTY", "ON_HOLD", "SOLVED", "CLOSED"];
+export const ACTIVE_STATUSES: TicketStatus[] = ["NEW", "OPEN", "PENDING", "WAITING_THIRD_PARTY", "ON_HOLD"];
+/** In diesen Status ruht die Lösungsfrist (es wird auf den Kunden oder auf Dritte gewartet bzw. das Ticket ist zurückgestellt). */
+export const SLA_PAUSING_STATUSES: TicketStatus[] = ["PENDING", "WAITING_THIRD_PARTY", "ON_HOLD"];
 
 export const PRIORITY_LABEL: Record<TicketPriority, string> = {
   LOW: "Niedrig",
@@ -100,6 +103,7 @@ export const NOTIFICATION_TYPE_LABEL: Record<NotificationType, string> = {
   CUSTOMER_REPLY: "Kundenantwort per E-Mail",
   MAIL_UNASSIGNED: "E-Mail ohne Kundenzuordnung",
   MAIL_DELIVERY_FAILED: "E-Mail nicht zugestellt",
+  FORWARD_REPLY: "Antwort auf Weiterleitung",
 };
 
 /**

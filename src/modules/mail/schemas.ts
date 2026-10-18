@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { normalizeAddress } from "./addresses";
 
 /** Eingabeschemata des E-Mail-Moduls – gemeinsam für API, Services und Oberfläche. */
 
@@ -79,3 +80,26 @@ const replyTemplateFields = {
 export const replyTemplateSchema = z.object(replyTemplateFields).partial().required({ name: true, bodyHtml: true });
 export const updateReplyTemplateSchema = z.object(replyTemplateFields).partial();
 export type ReplyTemplateInput = z.input<typeof replyTemplateSchema>;
+
+// Weiterleitungsziele (Dritte, z. B. „SAP Support“) – ohne `.default()`, auch für Teiländerungen.
+const forwardTargetFields = {
+  name: z.string().trim().min(2).max(120),
+  address: z
+    .string()
+    .trim()
+    .max(254)
+    .transform((value, ctx) => {
+      const address = normalizeAddress(value);
+      if (!address) {
+        ctx.addIssue({ code: "custom", message: `„${value.slice(0, 100)}“ ist keine gültige E-Mail-Adresse.` });
+        return z.NEVER;
+      }
+      return address;
+    }),
+  description: optionalText(300),
+  isActive: z.boolean(),
+  sortOrder: z.number().int().min(0).max(10_000),
+};
+export const forwardTargetSchema = z.object(forwardTargetFields).partial().required({ name: true, address: true });
+export const updateForwardTargetSchema = z.object(forwardTargetFields).partial();
+export type ForwardTargetInput = z.input<typeof forwardTargetSchema>;

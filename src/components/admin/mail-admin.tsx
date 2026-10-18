@@ -27,6 +27,7 @@ import {
 import { showError, useMeta } from "@/lib/client/queries";
 import { formatDateTime, formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { ForwardTargetsPanel } from "./forward-targets-admin";
 import { bodyRow, headRow, Panel, th } from "./shared";
 
 const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -583,7 +584,7 @@ function TemplatesPanel() {
 
 // ───────────────────────────── Bereich ─────────────────────────────
 
-/** Verwaltung → E-Mail: Zustand des Postfachs, Verbindungstest, Pause, Signatur, Eingangsbestätigung und Antwortvorlagen. */
+/** Verwaltung → E-Mail: Zustand des Postfachs, Verbindungstest, Pause, Signatur, Eingangsbestätigung, Weiterleitungsziele und Antwortvorlagen. */
 export function MailTab() {
   const settings = useMailSettings();
   const status = useMailStatus();
@@ -602,6 +603,7 @@ export function MailTab() {
           <NotConfigured />
         )
       ) : null}
+      <ForwardTargetsPanel />
       <TemplatesPanel />
     </div>
   );

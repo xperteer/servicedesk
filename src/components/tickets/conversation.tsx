@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, ChevronRight, FileText, Lock, MailCheck, MessageSquareReply, PhoneIncoming } from "lucide-react";
+import { ChevronDown, ChevronRight, FileText, Forward, Lock, MailCheck, MessageSquareReply, PhoneIncoming, Reply } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
 import { RichTextEditor, type RichTextEditorHandle } from "@/components/common/editor";
@@ -23,6 +23,7 @@ import { formatMegabytes, summarizeRecipients, validateRecipients } from "@/lib/
 import { cn } from "@/lib/utils";
 import type { CommentKind } from "@/modules/tickets/schemas";
 import { AttachButton, AttachmentList, PendingFileChips, type PendingFile } from "./attachments";
+import { ForwardComposer } from "./forward-composer";
 
 type CommentDto = TimelineDto["comments"][number];
 type EventDto = TimelineDto["events"][number];
@@ -91,6 +92,7 @@ function Message({ comment, ticketNumber, canWrite }: { comment: CommentDto; tic
       </li>
     );
   }
+  if (comment.forward) return <ForwardMessage comment={comment} ticketNumber={ticketNumber} canWrite={canWrite} />;
   const internal = comment.visibility === "INTERNAL";
   const fromCustomer = comment.authorType === "CONTACT";
   const byMail = mail?.direction === "INBOUND";
@@ -125,6 +127,47 @@ function Message({ comment, ticketNumber, canWrite }: { comment: CommentDto; tic
         </header>
         {!internal && mail?.direction === "INBOUND" ? <InboundMailLine mail={mail} /> : null}
         {!internal && mail?.direction === "OUTBOUND" ? <OutboundMailLine mail={mail} ticketNumber={ticketNumber} canRetry={canWrite} /> : null}
+        {/* Das HTML wurde beim Speichern serverseitig bereinigt (sanitizeRichText bzw. sanitizeEmailHtml). */}
+        <RichHtml html={comment.bodyHtml} />
+        <AttachmentList attachments={comment.attachments} className="mt-2.5" />
+      </article>
+    </li>
+  );
+}
+
+/**
+ * Weiterleitung an Dritte („Weitergeleitet an …“, mit Stand des Versands) bzw. Antwort eines Weiterleitungsempfängers
+ * („Antwort von … (Weiterleitung)“). Beides ist intern – der Kunde sieht es nie; farblich wie interne Notizen abgesetzt.
+ */
+function ForwardMessage({ comment, ticketNumber, canWrite }: { comment: CommentDto; ticketNumber: number; canWrite: boolean }) {
+  const mail = comment.mail;
+  const forward = comment.forward!;
+  const outgoing = forward.kind === "FORWARD";
+  const heading = outgoing ? `Weitergeleitet an ${forward.label}` : `Antwort von ${forward.label} (Weiterleitung)`;
+  return (
+    <li className="flex gap-3" data-visibility="INTERNAL" data-forward={forward.kind}>
+      {outgoing ? (
+        <Avatar name={comment.authorName} size={30} className="mt-0.5" />
+      ) : (
+        <span className="mt-0.5 flex size-[30px] shrink-0 items-center justify-center rounded-full bg-surface-2 text-ink-2" aria-hidden>
+          <Reply className="size-4" />
+        </span>
+      )}
+      <article className="min-w-0 flex-1 rounded-lg border border-note-line bg-note px-3.5 py-2.5" aria-label={heading}>
+        <header className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold">
+            {outgoing ? <Forward className="size-3.5 shrink-0 text-note-ink" aria-hidden /> : null}
+            <span className="wrap-anywhere">{heading}</span>
+          </span>
+          <span className="inline-flex items-center gap-1 text-[12px] font-medium text-note-ink" title="Nur für das Team sichtbar – nicht an den Kunden gesendet.">
+            <Lock className="size-3" /> intern{outgoing ? ` · von ${comment.authorName}` : ""}
+          </span>
+          <time className="ml-auto text-[12px] text-ink-3" dateTime={comment.createdAt} title={formatDateTime(comment.createdAt)}>
+            {formatRelative(comment.createdAt)}
+          </time>
+        </header>
+        {mail?.direction === "OUTBOUND" ? <OutboundMailLine mail={mail} ticketNumber={ticketNumber} canRetry={canWrite} /> : null}
+        {mail?.direction === "INBOUND" ? <InboundMailLine mail={mail} /> : null}
         {/* Das HTML wurde beim Speichern serverseitig bereinigt (sanitizeRichText bzw. sanitizeEmailHtml). */}
         <RichHtml html={comment.bodyHtml} />
         <AttachmentList attachments={comment.attachments} className="mt-2.5" />
@@ -260,13 +303,17 @@ export function Timeline({ timeline, loading, ticketNumber, readOnly = false }: 
 
 // ───────────────────────────── Antwortbereich ─────────────────────────────
 
-const MODES: { kind: CommentKind; label: string; icon: React.ComponentType<{ className?: string }>; placeholder: string }[] = [
+/** Modus des Editors: die drei Nachrichtenarten und „Weiterleiten“ (an Dritte, eigener Editor). */
+type ComposerKind = CommentKind | "FORWARD";
+
+const MODES: { kind: ComposerKind; label: string; icon: React.ComponentType<{ className?: string }>; placeholder: string }[] = [
   { kind: "PUBLIC_REPLY", label: "Öffentliche Antwort", icon: MessageSquareReply, placeholder: "Antwort an den Kunden schreiben …" },
   { kind: "INTERNAL_NOTE", label: "Interne Notiz", icon: Lock, placeholder: "Interne Notiz – für den Kunden nie sichtbar …" },
   { kind: "CUSTOMER_MESSAGE", label: "Kundennachricht", icon: PhoneIncoming, placeholder: "Rückmeldung des Kunden festhalten (Telefonat, weitergeleitete E-Mail) …" },
+  { kind: "FORWARD", label: "Weiterleiten", icon: Forward, placeholder: "" },
 ];
 
-const SUBMIT_AS: TicketStatus[] = ["OPEN", "PENDING", "ON_HOLD", "SOLVED"];
+const SUBMIT_AS: TicketStatus[] = ["OPEN", "PENDING", "WAITING_THIRD_PARTY", "ON_HOLD", "SOLVED"];
 
 export type ComposerHandle = {
   focus: (kind: CommentKind) => void;
@@ -317,9 +364,10 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto }>(
   const setDraft = useWorkspace((s) => s.setDraft);
   const mailDraft = useWorkspace((s) => s.mailDrafts[ticket.number]);
   const setMailDraft = useWorkspace((s) => s.setMailDraft);
-  const [kindState, setKindState] = React.useState<CommentKind>(draft?.kind ?? "PUBLIC_REPLY");
+  const [kindState, setKindState] = React.useState<ComposerKind>(draft?.kind ?? "PUBLIC_REPLY");
   // An geschlossenen Tickets sind nur interne Notizen möglich – unabhängig vom zuletzt gewählten Modus.
-  const kind: CommentKind = closed ? "INTERNAL_NOTE" : kindState;
+  const forwarding = !closed && kindState === "FORWARD";
+  const kind: CommentKind = closed ? "INTERNAL_NOTE" : kindState === "FORWARD" ? "PUBLIC_REPLY" : kindState;
   const [html, setHtml] = React.useState(draft?.html ?? "");
   const [files, setFiles] = React.useState<PendingFile[]>([]);
   const [error, setError] = React.useState<string | null>(null);
@@ -330,6 +378,7 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto }>(
   const ccRef = React.useRef<RecipientFieldHandle>(null);
   const addComment = useAddComment(ticket.number);
   const mode = MODES.find((m) => m.kind === kind)!;
+  const activeKind: ComposerKind = forwarding ? "FORWARD" : kind;
   const internal = kind === "INTERNAL_NOTE";
   const isPublic = kind === "PUBLIC_REPLY";
 
@@ -358,10 +407,11 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto }>(
   const setTo = (next: string[]) => updateMail({ to: next, send: wantsMail });
   const setCc = (next: string[]) => updateMail({ cc: next, send: wantsMail });
 
-  const setKind = (next: CommentKind) => {
+  const setKind = (next: ComposerKind) => {
     setKindState(next);
     setError(null);
-    if (html) setDraft(ticket.number, { kind: next, html });
+    // Weiterleitungen haben einen eigenen Editor; der Entwurf der Nachricht bleibt dabei unverändert erhalten.
+    if (html && next !== "FORWARD") setDraft(ticket.number, { kind: next, html });
   };
   const onChange = (next: string) => {
     setHtml(next);
@@ -462,7 +512,7 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto }>(
       {closed ? <p className="mb-2 text-[12px] text-ink-2">Dieses Ticket ist geschlossen. Es können nur noch interne Notizen ergänzt werden.</p> : null}
       <div role="tablist" aria-label="Art der Nachricht" className="mb-2 flex flex-wrap gap-1">
         {MODES.map((m) => {
-          const active = m.kind === kind;
+          const active = m.kind === activeKind;
           const disabled = closed && m.kind !== "INTERNAL_NOTE";
           return (
             <button
@@ -472,6 +522,7 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto }>(
               aria-selected={active}
               disabled={disabled}
               onClick={() => setKind(m.kind)}
+              title={m.kind === "FORWARD" ? (closed ? "Geschlossene Tickets können nicht weitergeleitet werden." : "An Dritte weiterleiten (z. B. Hersteller-Support) – nicht an den Kunden") : undefined}
               className={cn(
                 "flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium transition-colors disabled:opacity-40",
                 active ? (m.kind === "INTERNAL_NOTE" ? "bg-note text-note-ink ring-1 ring-note-line" : "bg-accent-soft text-accent") : "text-ink-2 hover:bg-surface-2",
@@ -482,7 +533,8 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto }>(
           );
         })}
       </div>
-      <div className={cn("rounded-lg border transition-colors focus-within:ring-2", internal ? "border-note-line bg-note focus-within:ring-note-line" : "border-line-strong bg-surface focus-within:border-accent focus-within:ring-accent/25")}>
+      {forwarding ? <ForwardComposer ticketNumber={ticket.number} ticketStatus={ticket.status} onDone={() => setKind(draft?.kind ?? "PUBLIC_REPLY")} /> : null}
+      <div className={cn("rounded-lg border transition-colors focus-within:ring-2", forwarding && "hidden", internal ? "border-note-line bg-note focus-within:ring-note-line" : "border-line-strong bg-surface focus-within:border-accent focus-within:ring-accent/25")}>
         {/* Versandangaben: nur für öffentliche Antworten und nur mit eingerichteter Anbindung. */}
         {isPublic && info && mailEnabled ? (
           <section aria-label="E-Mail-Versand" className="border-b border-line px-3 py-1.5">
@@ -597,8 +649,8 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto }>(
         />
         <PendingFileChips files={files} onRemove={removeFile} />
       </div>
-      {error ? <ErrorNote error={error} className="mt-1.5" /> : null}
-      {isPublic ? (
+      {error && !forwarding ? <ErrorNote error={error} className="mt-1.5" /> : null}
+      {isPublic && !forwarding ? (
         attachmentsTooLarge ? (
           <p role="alert" className="mt-1.5 text-[12px] text-danger">
             Die Anhänge sind zusammen {formatMegabytes(attachedBytes)} groß; per E-Mail lassen sich höchstens {info?.limits.attachmentsMb} MB senden. Entfernen Sie Anhänge oder schalten Sie „Per E-Mail senden“ aus.

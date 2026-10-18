@@ -17,10 +17,11 @@ Codes: `unauthorized` (401), `forbidden` (403), `not_found` (404), `conflict` (4
 | `GET /tickets?filter=<json>&viewId=&sort=&dir=&page=&pageSize=` | Liste mit Filter oder gespeicherter Ansicht. Filterfelder u. a. `q`, `status`, `priority`, `assigneeId`, `organizationId`, `categoryId`, `tags`, `billingStatus`, `sla` , `followUp` (`due`, `scheduled`), `due` (`overdue`, `upcoming`), `trash` (`true`: nur der Papierkorb; sonst sind gelöschte Tickets ausgeblendet). Sortierung zusätzlich nach `deletedAt`. Jeder Eintrag trägt `unansweredCustomerMessage` (`true`: der Kunde hat nach der letzten öffentlichen Antwort geschrieben; nie bei geschlossenen oder gelöschten Tickets) | `ticket.read` |
 | `POST /tickets` | Ticket anlegen (liefert `id`, `number`, `firstCommentId`). Anhänge werden anschließend mit `ticketId` und `commentId = firstCommentId` hochgeladen. `followUpOfTicketId` legt ein Folgeticket mit Verknüpfung an | `ticket.write` |
 | `GET /tickets/:id` | Ticket mit Kunde, Vertrag, SLA, Verknüpfungen, Zeitsummen; seit Phase 2 mit `ccEmails` | `ticket.read` |
-| `PATCH /tickets/:id` | Eigenschaften ändern (Status, Priorität, Bearbeiter, Tags, Fälligkeit, Wiedervorlage, `ccEmails` …). Geschlossene Tickets: 409 | `ticket.write` |
+| `PATCH /tickets/:id` | Eigenschaften ändern (Status, Priorität, Bearbeiter, Tags, Fälligkeit, Wiedervorlage, `ccEmails` …). Status: `NEW`, `OPEN`, `PENDING` („Wartet auf Kunde“), `WAITING_THIRD_PARTY` („Wartet auf Dritte“), `ON_HOLD`, `SOLVED`, `CLOSED`. Geschlossene Tickets: 409 | `ticket.write` |
 | `GET /tickets/:id/timeline` | Nachrichten und Änderungsprotokoll; seit Phase 2 trägt jede Nachricht das Feld `mail` | `ticket.read` |
 | `POST /tickets/:id/comments` | Nachricht: `PUBLIC_REPLY`, `INTERNAL_NOTE` oder `CUSTOMER_MESSAGE`, optional `setStatus` und `attachmentIds` (eigene, zuvor hochgeladene Dateien desselben Tickets); öffentliche Antworten optional mit `email` (Versand per E-Mail). Antwort 201: `{ id, visibility, mailMessageId }` | `ticket.write` |
 | `GET /tickets/:id/mail` | Angaben für den Antwort-Editor (Empfänger, CC, Signatur, Betreff) – siehe E-Mail (Phase 2) | `ticket.read` |
+| `GET /tickets/:id/forward`, `POST /tickets/:id/forward` | Weiterleitung an Dritte: Angaben für den Editor bzw. weiterleiten – siehe [Weiterleitung an Dritte](#weiterleitung-an-dritte) | `ticket.read` / `ticket.write` |
 | `POST /tickets/:id/merge` | In `targetTicketId` zusammenführen | `ticket.write` |
 | `POST /tickets/:id/links`, `DELETE /tickets/:id/links/:linkId` | Verknüpfung anlegen, entfernen | `ticket.write` |
 | `POST /tickets/bulk` | Massenänderung für bis zu 200 Tickets | `ticket.write` |
@@ -131,6 +132,10 @@ Zusätzliche Fehlercodes:
 | `POST /mail/messages/:id/reprocess` | Fehlgeschlagene oder aussortierte E-Mail erneut verarbeiten | `ticket.write` + Zuordnen |
 | `GET /mail/outbox` | Ausgehende E-Mails im eigenen Kundenumfang | `ticket.read` |
 | `POST /mail/messages/:id/retry` | Fehlgeschlagene ausgehende E-Mail erneut senden | `ticket.write`, Kunde des Tickets |
+| `GET /tickets/:id/forward` | Angaben für den Weiterleitungs-Editor | `ticket.read`, Kunde des Tickets |
+| `POST /tickets/:id/forward` | Ticket an Dritte weiterleiten | `ticket.write`, Kunde des Tickets |
+| `GET /forward-targets` | Aktive Weiterleitungsziele | `ticket.read` |
+| `GET/POST /admin/forward-targets`, `PATCH/DELETE /admin/forward-targets/:id` | Weiterleitungsziele verwalten | `mail.manage` (Administratoren) |
 | `GET /reply-templates` | Aktive Antwortvorlagen | angemeldet |
 | `GET/POST /admin/reply-templates`, `PATCH/DELETE /admin/reply-templates/:id` | Antwortvorlagen verwalten | `catalog.manage` (Administratoren) |
 | `GET/PATCH /admin/mail/settings` | Postfach-Einstellungen (Signatur, Anzeigename, Pause) | `mail.manage` (Administratoren) |
@@ -202,14 +207,16 @@ email?: {
 `GET /tickets/:id/timeline` liefert in `comments[]` zusätzlich `mail` (`null`, wenn zur Nachricht keine E-Mail gehört):
 
 ```ts
-// eingegangene E-Mail (Kundennachricht; bei einem Unzustellbarkeitsbericht eine interne Systemnotiz)
-{ direction: "INBOUND"; messageId: string; subject: string; from: MailAddress; to: MailAddress[]; cc: MailAddress[]; receivedAt: string | null }
+// eingegangene E-Mail (Kundennachricht; bei einem Unzustellbarkeitsbericht eine interne Systemnotiz;
+// bei der Antwort eines Weiterleitungsempfängers eine interne Nachricht mit forward: true)
+{ direction: "INBOUND"; messageId: string; subject: string; from: MailAddress; to: MailAddress[]; cc: MailAddress[]; receivedAt: string | null; forward: boolean }
 
 // per E-Mail gesendete öffentliche Antwort bzw. automatische Eingangsbestätigung
 {
   direction: "OUTBOUND"; messageId: string; subject: string;
   status: "QUEUED" | "SENDING" | "SENT" | "FAILED";
   acknowledgement: boolean;       // true: Eingangsbestätigung (Nachricht des Systems), keine Antwort eines Mitarbeiters
+  forward: boolean;               // true: Weiterleitung an Dritte (interne Nachricht), keine Antwort an den Kunden
   statusReason: string | null;    // z. B. "Versuch 2 von 5 fehlgeschlagen: …", "Versand fehlgeschlagen: …", "Unzustellbar: …"
   to: MailAddress[]; cc: MailAddress[];
   sentAt: string | null;
@@ -219,6 +226,8 @@ email?: {
 }
 ```
 
+Jede Nachricht trägt außerdem `forward`: `null` – oder bei Weiterleitungen `{ kind: "FORWARD", label }` („Weitergeleitet an …“) bzw. bei Antworten darauf `{ kind: "FORWARD_REPLY", label }` („Antwort von … (Weiterleitung)“); `label` ist der Name des Weiterleitungsziels, sonst die Adresse(n). Beide sind `visibility: "INTERNAL"`; Antworten Dritter haben `authorType: "THIRD_PARTY"` und `authorName` = `label`.
+
 `messageId` ist die Kennung für `GET /mail/messages/:id` („Original anzeigen“) und – bei `status: "FAILED"` – für `POST /mail/messages/:id/retry`. Bei Kundennachrichten ohne bekannten Ansprechpartner ist `authorName` der Name bzw. die Adresse aus der E-Mail. In `events[]` erscheinen zusätzlich die Aktionen `mail.assign`, `mail.retry` und `mail.delivery_failed`.
 
 ### Einzelne E-Mail: `GET /mail/messages/:id`
@@ -226,6 +235,8 @@ email?: {
 ```ts
 {
   id: string; direction: MailDirection; status: MailStatus; statusReason: string | null;
+  acknowledgement: boolean;        // Eingangsbestätigung
+  forward: boolean;                // Weiterleitung an Dritte bzw. Antwort darauf
   subject: string;
   from: MailAddress;               // Ausgang: das Support-Postfach
   to: MailAddress[]; cc: MailAddress[];
@@ -233,7 +244,7 @@ email?: {
   receivedAt: string | null; sentAt: string | null;
   bodyHtml: string;                // vollständige bereinigte E-Mail (Eingang, mit zitiertem Verlauf) bzw. genau der gesendete Inhalt (Ausgang)
   hasAttachments: boolean;
-  attachments: { id: string; fileName: string; mimeType: string; sizeBytes: number }[];   // Anhänge der zugehörigen Ticketnachricht; leer ohne Ticket
+  attachments: { id: string; fileName: string; mimeType: string; sizeBytes: number }[];   // Anhänge der zugehörigen Ticketnachricht (bei Weiterleitungen: die mitgesendeten Anhänge des Tickets); leer ohne Ticket
   headers: Record<string, string>; // Auswahl der Kopfzeilen in Kleinbuchstaben, z. B. "message-id", "auto-submitted", "return-path"
   internetMessageId: string | null;
   attempts: number; lastError: string | null; nextAttemptAt: string | null;
@@ -306,7 +317,7 @@ Der Aufruf ist wiederholbar: Eine bereits zugeordnete E-Mail liefert mit demselb
 **`POST /mail/messages/:id/reprocess`** – ohne Körper; für eingegangene E-Mails ohne Ticket im Status `FAILED` oder `IGNORED` (sonst 409; mit Ticket 404). Aussortierte E-Mails werden dabei wie gewöhnliche behandelt (die Prüfung auf automatische Nachrichten entfällt). Antwort:
 
 ```ts
-{ id: string; status: MailStatus; statusReason: string | null; outcome: "ticket" | "reply" | "unassigned" | "ignored" | "bounce"; ticketId: string | null; ticketNumber: number | null }
+{ id: string; status: MailStatus; statusReason: string | null; outcome: "ticket" | "reply" | "forward_reply" | "unassigned" | "ignored" | "bounce"; ticketId: string | null; ticketNumber: number | null }
 ```
 
 Fehler wie oben, zusätzlich 409, wenn die E-Mail im Postfach nicht mehr existiert und nie vollständig gespeichert wurde.
@@ -323,6 +334,8 @@ Fehler wie oben, zusätzlich 409, wenn die E-Mail im Postfach nicht mehr existie
     attempts: number; lastError: string | null; nextAttemptAt: string | null;
     sentAt: string | null; createdAt: string;
     commentId: string | null;
+    acknowledgement: boolean;   // Eingangsbestätigung
+    forward: boolean;           // Weiterleitung an Dritte
     ticket: { id: string; number: number; subject: string; status: TicketStatus; organization: { id: string; name: string } } | null;
   }[];
   nextCursor: string | null;
@@ -332,6 +345,58 @@ Fehler wie oben, zusätzlich 409, wenn die E-Mail im Postfach nicht mehr existie
 **`POST /mail/messages/:id/retry`** – ohne Körper; stellt eine ausgehende E-Mail im Status `FAILED` mit unveränderten Empfängern und unverändertem Inhalt erneut in den Versand. Antwort `{ id: string, status: "QUEUED" }`. Fehler: 404 (unbekannt, keine ausgehende E-Mail oder fremder Kunde), 409 `conflict` (nicht im Status `FAILED`), 409 `mail_disabled`.
 
 Ablauf des Versands, soweit für die Anzeige von Belang: `QUEUED` → `SENDING` → `SENT`. Vorübergehende Fehler werden nach 1, 5, 15 und 60 Minuten erneut versucht (`attempts`, `nextAttemptAt`, `statusReason`); nach dem fünften Fehlversuch, bei dauerhaften Fehlern (ungültiger Empfänger, fehlende Berechtigung) sofort, wird die E-Mail `FAILED`. Geht zu einer gesendeten E-Mail ein Unzustellbarkeitsbericht ein, wechselt sie ebenfalls auf `FAILED` (`statusReason` beginnt mit „Unzustellbar:“), und im Ticket entsteht eine interne Systemnotiz.
+
+### Weiterleitung an Dritte
+
+Ein Ticket lässt sich an Dritte weiterleiten, etwa an den Support eines Herstellers. Im Ticket entsteht eine **interne** Nachricht (`forward.kind = "FORWARD"`), die E-Mail geht ausschließlich an die angegebenen Empfänger. Sie ist keine Antwort an den Kunden: `firstRespondedAt`, `lastAgentReplyAt`, SLA-Fristen und Bearbeiter bleiben unverändert. Verhalten im Einzelnen: [MAIL.md](MAIL.md), Abschnitt 6.7.
+
+**`GET /tickets/:id/forward`**:
+
+```ts
+{
+  enabled: boolean;                // jetzt weiterleitbar? (Anbindung eingerichtet und nicht pausiert)
+  mailbox: string | null;          // Absenderadresse
+  subjectPreview: string;          // "WG: <Ticketbetreff> [SD-1042]"
+  signaturePreviewHtml: string;
+  targets: { id: string; name: string; address: string; description: string | null }[];   // aktive Weiterleitungsziele
+  suggestions: MailAddress[];      // Ziele und Empfänger früherer Weiterleitungen dieses Tickets – nie Adressen des Kunden
+  quotable: { id: string; authorName: string; fromCustomer: boolean; createdAt: string; preview: string }[];   // Kundennachrichten und öffentliche Antworten
+  defaultQuoteIds: string[];       // Vorauswahl: erste Nachricht des Kunden
+  attachments: { id: string; fileName: string; mimeType: string; sizeBytes: number; createdAt: string; fromCustomer: boolean; internal: boolean }[];
+  customer: { addresses: string[]; domains: string[] };   // als Empfänger ausgeschlossen
+  closed: boolean;                 // geschlossene Tickets lassen sich nicht weiterleiten
+  limits: { to: number; cc: number; attachmentsMb: number };
+}
+```
+
+**`POST /tickets/:id/forward`**:
+
+```ts
+{
+  to: string[];                    // 1–10 Adressen
+  cc?: string[];                   // 0–20 Adressen
+  bodyHtml?: string;               // eigener Text (freiwillig)
+  quoteCommentIds?: string[];      // zitierte Nachrichten (nur Kundennachrichten und öffentliche Antworten dieses Tickets)
+  attachmentIds?: string[];        // mitgesendete Anhänge (nur Anhänge dieses Tickets, die zu einer Nachricht gehören)
+  setWaitingThirdParty?: boolean;  // Status auf „Wartet auf Dritte“ (WAITING_THIRD_PARTY) setzen
+}
+```
+
+Antwort 201 `{ id: string, visibility: "INTERNAL", mailMessageId: string }`; die E-Mail ist vorgemerkt (`QUEUED`) und wird sofort im Hintergrund gesendet. Fehler: 400 `validation` (kein Empfänger, ungültige Adresse, Support-Postfach, **Adresse oder Domain des Kunden**, fremde bzw. interne Nachricht als Zitat, fremder Anhang, Anhänge zu groß), 404 (Ticket außerhalb des Kundenumfangs), 409 `conflict` (Ticket geschlossen oder im Papierkorb), 409 `mail_disabled`. Im Audit-Log: `ticket.forward` mit Empfängern, Betreff und Anzahl der Zitate und Anhänge (ohne Text).
+
+Antworten der Empfänger ordnet der E-Mail-Eingang dem Ticket als interne Nachricht zu (`authorType: "THIRD_PARTY"`, `forward.kind = "FORWARD_REPLY"`); ein Ticket in `WAITING_THIRD_PARTY` wird dabei `OPEN`.
+
+**Weiterleitungsziele:**
+
+| Methode und Pfad | Anfrage | Antwort |
+|---|---|---|
+| `GET /forward-targets` | – | `{ id, name, address, description }[]` – nur aktive, sortiert nach `sortOrder`, dann Name |
+| `GET /admin/forward-targets` | – | `{ id, name, address, description, isActive, sortOrder, createdAt, updatedAt, createdBy: { id, name } \| null }[]` |
+| `POST /admin/forward-targets` | `{ name: string (2–120), address: string (E-Mail-Adresse), description?: string \| null (höchstens 300), isActive?: boolean, sortOrder?: number (0–10.000) }` | 201 `{ id }` |
+| `PATCH /admin/forward-targets/:id` | beliebige Teilmenge derselben Felder | `{ id }` |
+| `DELETE /admin/forward-targets/:id` | – | 204 |
+
+Adressen werden klein geschrieben; ungültige Adresse oder das Support-Postfach: 400. Doppelter Name: 409. Unbekanntes Ziel: 404. Im Audit-Log: `forward_target.create`, `.update`, `.delete`.
 
 ### Antwortvorlagen
 
@@ -395,6 +460,7 @@ Die Schritte erscheinen in dieser Reihenfolge; nach einem Fehlschlag von „Konf
 | `CUSTOMER_REPLY` | Kundenantwort per E-Mail – Bearbeiter des Tickets; ohne Bearbeiter alle aktiven Benutzer mit Zugriff auf den Kunden | Ticket (`ticketNumber`) |
 | `MAIL_UNASSIGNED` | E-Mail ohne Kundenzuordnung (`title` „E-Mail ohne Kundenzuordnung“) oder endgültig nicht verarbeitbare E-Mail (`title` „E-Mail konnte nicht verarbeitet werden“) – alle aktiven Benutzer mit Zuordnungsrecht | E-Mail in der Zuordnungsliste (`mailMessageId`, `ticketNumber` ist `null`); in der Oberfläche `/mail?message=<mailMessageId>` |
 | `MAIL_DELIVERY_FAILED` | Versand endgültig fehlgeschlagen (Verfasser der Antwort) oder Unzustellbarkeitsbericht (Verfasser und Bearbeiter) | Ticket (`ticketNumber`) |
+| `FORWARD_REPLY` | Antwort eines Weiterleitungsempfängers per E-Mail – Bearbeiter des Tickets; ohne Bearbeiter alle aktiven Benutzer mit Zugriff auf den Kunden | Ticket (`ticketNumber`) |
 
 Wer eine E-Mail selbst zuordnet, erhält dafür keine Benachrichtigung; mit der Zuordnung oder dem Aussortieren gelten die offenen `MAIL_UNASSIGNED`-Meldungen zu dieser E-Mail als gelesen. Deutsche Bezeichnungen und die Zielermittlung stehen in `src/lib/labels.ts` (`NOTIFICATION_TYPE_LABEL`, `MAIL_STATUS_LABEL`, `MAIL_DIRECTION_LABEL`, `notificationTarget`).
 

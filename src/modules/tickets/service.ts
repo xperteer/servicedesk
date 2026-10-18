@@ -1,10 +1,11 @@
 import type { z } from "zod";
 import type { Prisma } from "@/generated/prisma/client";
-import type { AuthorType, CommentVisibility, LinkType, TicketStatus } from "@/generated/prisma/enums";
+import type { AuthorType, CommentForward, CommentVisibility, LinkType, TicketStatus } from "@/generated/prisma/enums";
 import type { Ctx } from "@/lib/context";
 import { inTransaction, prisma, type Db } from "@/lib/db";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/errors";
 import { htmlToText, sanitizeRichText } from "@/lib/html";
+import { SLA_PAUSING_STATUSES } from "@/lib/labels";
 import { hasUnansweredCustomerMessage } from "@/lib/ticket-list-density";
 import { audit, type FieldChanges } from "@/modules/audit/audit";
 import { assertCan, assertOrgAccess, hasOrgAccess, orgScopeWhere, requireUser } from "@/modules/auth/permissions";
@@ -13,11 +14,12 @@ import { emit } from "@/modules/events/outbox";
 import { logoUrlSelect, organizationLogoUrl } from "@/modules/logos/service";
 import { parseStoredRecipients } from "@/modules/mail/addresses";
 import { queueOutboundMail } from "@/modules/mail/compose";
+import { forwardTargetNames, queueForwardMail, type ForwardQuote } from "@/modules/mail/forward";
 import { indexDocument, markTicketForEmbedding, parseTicketNumber, searchTicketHits } from "@/modules/search/service";
 import { recomputeBillingStatus } from "@/modules/time/billing-status";
 import { buildTicketOrderBy, buildTicketWhere } from "./filters";
 import { assertNotInTrash, purgeDate } from "./trash";
-import type { bulkUpdateSchema, CommentKind, createCommentSchema, createTicketSchema, TicketFilter, TicketSortField, updateTicketSchema } from "./schemas";
+import type { bulkUpdateSchema, CommentKind, createCommentSchema, createTicketSchema, forwardTicketSchema, TicketFilter, TicketSortField, updateTicketSchema } from "./schemas";
 import { addBusinessMinutes, businessMinutesBetween, slaState, type SlaPolicyLike } from "./sla";
 
 type Tx = Prisma.TransactionClient;
@@ -25,13 +27,11 @@ type Tx = Prisma.TransactionClient;
 /** Höchstzahl der am Ticket gemerkten CC-Empfänger. */
 export const MAX_TICKET_CC_EMAILS = 20;
 
-/** In diesen Status ruht die Lösungsfrist (es wird auf den Kunden oder auf Dritte gewartet). */
-const SLA_PAUSING_STATUSES: TicketStatus[] = ["PENDING", "ON_HOLD"];
-
 type CreateTicketData = z.output<typeof createTicketSchema>;
 type TicketPatch = z.output<typeof updateTicketSchema>;
 type CommentData = z.output<typeof createCommentSchema>;
 type BulkData = z.output<typeof bulkUpdateSchema>;
+type ForwardData = z.output<typeof forwardTicketSchema>;
 
 // ───────────────────────────── Lesemodelle ─────────────────────────────
 
@@ -132,6 +132,7 @@ const timelineMailSelect = {
   lastError: true,
   nextAttemptAt: true,
   isAcknowledgement: true,
+  isForward: true,
 } satisfies Prisma.MailMessageSelect;
 
 /** E-Mail-Angaben zu einer Nachricht im Verlauf. `messageId` führt zu „Original anzeigen“ (`GET /mail/messages/:id`). */
@@ -139,7 +140,17 @@ function toTimelineMail(m: Prisma.MailMessageGetPayload<{ select: typeof timelin
   const to = parseStoredRecipients(m.toRecipients);
   const cc = parseStoredRecipients(m.ccRecipients);
   if (m.direction === "INBOUND") {
-    return { direction: "INBOUND" as const, messageId: m.id, subject: m.subject, from: { address: m.fromAddress, name: m.fromName }, to, cc, receivedAt: m.receivedAt };
+    return {
+      direction: "INBOUND" as const,
+      messageId: m.id,
+      subject: m.subject,
+      from: { address: m.fromAddress, name: m.fromName },
+      to,
+      cc,
+      receivedAt: m.receivedAt,
+      /** Antwort eines Weiterleitungsempfängers (Dritter) statt einer E-Mail des Kunden. */
+      forward: m.isForward,
+    };
   }
   return {
     direction: "OUTBOUND" as const,
@@ -149,6 +160,8 @@ function toTimelineMail(m: Prisma.MailMessageGetPayload<{ select: typeof timelin
     status: m.status,
     /** Automatische Eingangsbestätigung (Nachricht des Systems) statt Antwort eines Mitarbeiters. */
     acknowledgement: m.isAcknowledgement,
+    /** Weiterleitung an Dritte (nicht an den Kunden). */
+    forward: m.isForward,
     statusReason: m.statusReason,
     to,
     cc,
@@ -317,17 +330,37 @@ export async function getTimeline(ctx: Ctx, ref: string) {
       include: { actor: { select: { id: true, name: true } } },
     }),
   ]);
+  // Weiterleitungen: Empfänger bzw. Absender nach Möglichkeit mit dem Namen des gespeicherten Weiterleitungsziels.
+  const forwardAddresses = comments.flatMap((c) => {
+    const m = c.forward ? c.mailMessages[0] : undefined;
+    if (!m) return [];
+    return m.direction === "INBOUND" ? [m.fromAddress] : [...parseStoredRecipients(m.toRecipients), ...parseStoredRecipients(m.ccRecipients)].map((r) => r.address);
+  });
+  const targetNames = await forwardTargetNames(prisma, forwardAddresses);
   return {
     comments: comments.map((c) => {
       const mail = c.mailMessages[0] ? toTimelineMail(c.mailMessages[0]) : null;
       // Kundennachricht per E-Mail von einem Absender ohne Ansprechpartner: Name bzw. Adresse aus der E-Mail.
       const mailSender = mail?.direction === "INBOUND" ? (mail.from.name ?? mail.from.address) : null;
+      const forward = c.forward ? { kind: c.forward, label: forwardLabel(c.forward, mail, targetNames) } : null;
       return {
         id: c.id,
         visibility: c.visibility,
         authorType: c.authorType,
-        authorName: c.authorType === "SYSTEM" ? "System" : c.authorType === "CONTACT" ? (contactName(c.authorContact) ?? mailSender ?? "Kunde") : (c.authorUser?.name ?? "Unbekannt"),
+        authorName:
+          c.authorType === "SYSTEM"
+            ? "System"
+            : c.authorType === "CONTACT"
+              ? (contactName(c.authorContact) ?? mailSender ?? "Kunde")
+              : c.authorType === "THIRD_PARTY"
+                ? (forward?.label ?? mailSender ?? "Dritter")
+                : (c.authorUser?.name ?? "Unbekannt"),
         authorUserId: c.authorUserId,
+        /**
+         * Weiterleitung an Dritte (`FORWARD`, „Weitergeleitet an …“) bzw. Antwort darauf (`FORWARD_REPLY`, „Antwort von …
+         * (Weiterleitung)“); `label`: Name des Weiterleitungsziels, sonst Adresse(n). `null` bei allen anderen Nachrichten.
+         */
+        forward,
         bodyHtml: c.bodyHtml,
         attachments: c.attachments,
         /** E-Mail zu dieser Nachricht (eingegangen bzw. als Antwort versendet); `null` ohne E-Mail. */
@@ -357,6 +390,14 @@ export async function getTimeline(ctx: Ctx, ref: string) {
   };
 }
 export type TicketTimeline = Awaited<ReturnType<typeof getTimeline>>;
+
+/** Bezeichnung einer Weiterleitung bzw. ihrer Antwort: Namen der Weiterleitungsziele, sonst Anzeigename bzw. Adresse. */
+function forwardLabel(kind: CommentForward, mail: TimelineMail | null, targetNames: Map<string, string>): string {
+  if (!mail) return kind === "FORWARD" ? "Dritte" : "Dritter";
+  if (mail.direction === "INBOUND") return targetNames.get(mail.from.address) ?? mail.from.name ?? mail.from.address;
+  const names = [...new Set([...mail.to, ...mail.cc].map((r) => targetNames.get(r.address) ?? r.address))];
+  return names.length <= 2 ? names.join(" und ") : `${names[0]} und ${names.length - 1} weitere`;
+}
 
 // ───────────────────────────── Anlegen ─────────────────────────────
 
@@ -401,7 +442,7 @@ async function indexTicket(tx: Tx, t: { id: string; number: number; subject: str
 async function insertComment(
   tx: Tx,
   ticket: { id: string; subject: string; organizationId: string },
-  data: { visibility: CommentVisibility; authorType: AuthorType; authorUserId?: string | null; authorContactId?: string | null; bodyHtml: string; createdAt?: Date },
+  data: { visibility: CommentVisibility; authorType: AuthorType; authorUserId?: string | null; authorContactId?: string | null; bodyHtml: string; createdAt?: Date; forward?: CommentForward | null },
 ) {
   const bodyHtml = sanitizeRichText(data.bodyHtml);
   const bodyText = htmlToText(bodyHtml);
@@ -416,6 +457,7 @@ async function insertComment(
       authorContactId: data.authorContactId ?? null,
       bodyHtml,
       bodyText,
+      forward: data.forward ?? null,
       ...(data.createdAt ? { createdAt: data.createdAt } : {}),
     },
   });
@@ -765,8 +807,14 @@ export async function bulkUpdateTickets(ctx: Ctx, input: BulkData) {
 
 // ───────────────────────────── Nachrichten ─────────────────────────────
 
+/**
+ * Arten des Nachrichtenkerns: die drei der API sowie – nur intern erreichbar – die Weiterleitung an Dritte (`FORWARD`)
+ * und die per E-Mail eingegangene Antwort eines Weiterleitungsempfängers (`FORWARD_REPLY`). Beide sind intern.
+ */
+type CoreKind = CommentKind | "FORWARD" | "FORWARD_REPLY";
+
 type CommentCoreInput = {
-  kind: CommentKind;
+  kind: CoreKind;
   bodyHtml: string;
   setStatus?: TicketStatus;
   authorUserId: string | null;
@@ -777,35 +825,55 @@ type CommentCoreInput = {
   attachmentCount?: number;
   /** Öffentliche Antwort zusätzlich per E-Mail senden (Empfänger wie vom Mitarbeiter bestätigt). */
   email?: { to: string[]; cc: string[] };
+  /** Nur bei FORWARD: E-Mail an die Weiterleitungsempfänger (Dritte) – zitierte Nachrichten und Anhänge des Tickets. */
+  forwardMail?: { to: string[]; cc: string[]; ownHtml: string; quotes: ForwardQuote[]; attachmentIds: string[] };
   /** Weitere Ticketänderungen in derselben Protokollzeile (z. B. CC-Empfänger aus einer eingegangenen E-Mail). */
   extraPatch?: TicketPatch;
 };
 
+const INTERNAL_KINDS: ReadonlySet<CoreKind> = new Set(["INTERNAL_NOTE", "FORWARD", "FORWARD_REPLY"]);
+
+function authorTypeFor(kind: CoreKind): AuthorType {
+  if (kind === "CUSTOMER_MESSAGE") return "CONTACT";
+  if (kind === "FORWARD_REPLY") return "THIRD_PARTY";
+  return "AGENT";
+}
+
 /**
- * Kern für alle Nachrichten – öffentliche Antwort, interne Notiz und Kundennachricht, egal ob ein Mitarbeiter
- * sie erfasst oder der E-Mail-Eingang sie liefert: Statusregeln, SLA, Zeitstempel, Suchindex, Audit und
+ * Kern für alle Nachrichten – öffentliche Antwort, interne Notiz, Kundennachricht und Weiterleitung, egal ob ein
+ * Mitarbeiter sie erfasst oder der E-Mail-Eingang sie liefert: Statusregeln, SLA, Zeitstempel, Suchindex, Audit und
  * Ereignisse gelten einheitlich.
  */
 async function addCommentCore(tx: Tx, ctx: Ctx, ticket: CoreTicket, input: CommentCoreInput, now: Date) {
-  const isNote = input.kind === "INTERNAL_NOTE";
-  if (ticket.status === "CLOSED" && !isNote) {
-    throw new ConflictError("Geschlossene Tickets können nicht mehr beantwortet werden. Legen Sie ein Folgeticket an.");
+  const internal = INTERNAL_KINDS.has(input.kind);
+  // Geschlossene Tickets: nur noch interne Notizen – und Antworten Dritter, die eingehen, ohne etwas zu ändern.
+  if (ticket.status === "CLOSED" && input.kind !== "INTERNAL_NOTE" && input.kind !== "FORWARD_REPLY") {
+    throw new ConflictError(
+      input.kind === "FORWARD"
+        ? "Geschlossene Tickets können nicht weitergeleitet werden. Legen Sie ein Folgeticket an."
+        : "Geschlossene Tickets können nicht mehr beantwortet werden. Legen Sie ein Folgeticket an.",
+    );
   }
   if (ticket.status === "CLOSED" && input.setStatus) {
     throw new ConflictError("Der Status eines geschlossenen Tickets kann nicht geändert werden.");
   }
   if (input.email && input.kind !== "PUBLIC_REPLY") {
-    // Zweite Sicherung neben der Datenbank (Trigger "MailMessage_guard"): Nur öffentliche Antworten verlassen das System.
-    throw new ValidationError(isNote ? "Interne Notizen können nicht per E-Mail versendet werden." : "Nur öffentliche Antworten können per E-Mail versendet werden.");
+    // Zweite Sicherung neben der Datenbank (Trigger "MailMessage_guard"): Nur öffentliche Antworten verlassen das System –
+    // Weiterleitungen nur über ihren eigenen Weg an Dritte (`forwardMail`).
+    throw new ValidationError(input.kind === "INTERNAL_NOTE" ? "Interne Notizen können nicht per E-Mail versendet werden." : "Nur öffentliche Antworten können per E-Mail versendet werden.");
+  }
+  if (Boolean(input.forwardMail) !== (input.kind === "FORWARD")) {
+    throw new ValidationError("Nur Weiterleitungen gehen per E-Mail an Dritte.");
   }
 
   const comment = await insertComment(tx, ticket, {
-    visibility: isNote ? "INTERNAL" : "PUBLIC",
-    authorType: input.kind === "CUSTOMER_MESSAGE" ? "CONTACT" : "AGENT",
-    authorUserId: input.kind === "CUSTOMER_MESSAGE" ? null : input.authorUserId,
+    visibility: internal ? "INTERNAL" : "PUBLIC",
+    authorType: authorTypeFor(input.kind),
+    authorUserId: input.kind === "CUSTOMER_MESSAGE" || input.kind === "FORWARD_REPLY" ? null : input.authorUserId,
     authorContactId: input.authorContactId,
     bodyHtml: input.bodyHtml,
     createdAt: now,
+    forward: input.kind === "FORWARD" ? "FORWARD" : input.kind === "FORWARD_REPLY" ? "FORWARD_REPLY" : null,
   });
 
   const attachmentIds = input.attachmentIds ?? [];
@@ -822,8 +890,12 @@ async function addCommentCore(tx: Tx, ctx: Ctx, ticket: CoreTicket, input: Comme
 
   // E-Mail in derselben Transaktion vormerken: Was hier gespeichert wird, ist genau das, was der Mitarbeiter bestätigt hat.
   const mail = input.email ? await queueOutboundMail(tx, { ticket, comment, author: requireUser(ctx), recipients: input.email, now }) : null;
+  const forwardMail = input.forwardMail
+    ? await queueForwardMail(tx, { ticket, comment, author: requireUser(ctx), recipients: { to: input.forwardMail.to, cc: input.forwardMail.cc }, ownHtml: input.forwardMail.ownHtml, quotes: input.forwardMail.quotes, attachmentIds: input.forwardMail.attachmentIds, now })
+    : null;
 
-  // Zeitstempel und Folgeänderungen
+  // Zeitstempel und Folgeänderungen. Weiterleitungen und Antworten Dritter sind keine Antworten an den Kunden:
+  // erste Reaktion (SLA), letzte Antwort und Kundennachricht bleiben unverändert.
   const stamps: Prisma.TicketUncheckedUpdateInput = { updatedAt: now };
   const patch: TicketPatch = { ...input.extraPatch };
   if (input.setStatus) patch.status = input.setStatus;
@@ -837,23 +909,44 @@ async function addCommentCore(tx: Tx, ctx: Ctx, ticket: CoreTicket, input: Comme
   }
   if (input.kind === "CUSTOMER_MESSAGE") {
     stamps.lastCustomerMessageAt = now;
-    if (!input.setStatus && (ticket.status === "PENDING" || ticket.status === "ON_HOLD" || ticket.status === "SOLVED")) patch.status = "OPEN";
+    if (!input.setStatus && (SLA_PAUSING_STATUSES.includes(ticket.status) || ticket.status === "SOLVED")) patch.status = "OPEN";
   }
+  // Der Dritte hat geantwortet: Das Warten ist vorbei, die Lösungsfrist läuft weiter.
+  if (input.kind === "FORWARD_REPLY" && !input.setStatus && ticket.status === "WAITING_THIRD_PARTY") patch.status = "OPEN";
   await tx.ticket.update({ where: { id: ticket.id }, data: stamps });
 
-  await audit(tx, ctx, {
-    action: "comment.create",
-    entityType: "comment",
-    entityId: comment.id,
-    organizationId: ticket.organizationId,
-    ticketId: ticket.id,
-    metadata: {
-      kind: input.kind,
-      visibility: comment.visibility,
-      attachments: input.attachmentCount ?? attachmentIds.length,
-      ...(mail ? { mailTo: mail.recipients.to, mailCc: mail.recipients.cc } : {}),
-    },
-  });
+  if (forwardMail) {
+    // Protokoll der Weiterleitung: Empfänger und Umfang, nicht der Text.
+    await audit(tx, ctx, {
+      action: "ticket.forward",
+      entityType: "comment",
+      entityId: comment.id,
+      organizationId: ticket.organizationId,
+      ticketId: ticket.id,
+      metadata: {
+        mailMessageId: forwardMail.id,
+        mailTo: forwardMail.recipients.to,
+        mailCc: forwardMail.recipients.cc,
+        subject: forwardMail.subject,
+        quotedMessages: input.forwardMail!.quotes.length,
+        attachments: input.forwardMail!.attachmentIds.length,
+      },
+    });
+  } else {
+    await audit(tx, ctx, {
+      action: "comment.create",
+      entityType: "comment",
+      entityId: comment.id,
+      organizationId: ticket.organizationId,
+      ticketId: ticket.id,
+      metadata: {
+        kind: input.kind,
+        visibility: comment.visibility,
+        attachments: input.attachmentCount ?? attachmentIds.length,
+        ...(mail ? { mailTo: mail.recipients.to, mailCc: mail.recipients.cc } : {}),
+      },
+    });
+  }
   await emit(tx, {
     type: "comment.created",
     ticketId: ticket.id,
@@ -862,12 +955,14 @@ async function addCommentCore(tx: Tx, ctx: Ctx, ticket: CoreTicket, input: Comme
     visibility: comment.visibility,
     authorType: comment.authorType,
   });
+  // Weiterleitung sofort senden lassen (der Handler für `comment.created` sendet nur öffentliche Antworten).
+  if (forwardMail) await emit(tx, { type: "mail.queued", ticketId: ticket.id, organizationId: ticket.organizationId, mailMessageId: forwardMail.id });
 
   if (Object.keys(patch).length) {
     const fresh = await loadTicket(tx, ctx, ticket.id);
     await applyTicketPatch(tx, ctx, fresh, patch, now);
   }
-  return { comment, mailMessageId: mail?.id ?? null };
+  return { comment, mailMessageId: mail?.id ?? forwardMail?.id ?? null };
 }
 
 export async function addComment(ctx: Ctx, ref: string, input: CommentData, now = new Date()) {
@@ -928,6 +1023,75 @@ export async function addInboundCustomerMessage(
     { kind: "CUSTOMER_MESSAGE", bodyHtml: input.bodyHtml, authorUserId: null, authorContactId: input.authorContactId, attachmentCount: input.attachmentCount, extraPatch: ccEmails ? { ccEmails } : undefined },
     now,
   );
+  return { commentId: comment.id, ticket: { id: ticket.id, number: ticket.number, subject: ticket.subject, organizationId: ticket.organizationId, assigneeId: ticket.assigneeId } };
+}
+
+/**
+ * Weiterleitung an Dritte (z. B. Hersteller-Support): eine interne Nachricht mit dem eigenen Text des Mitarbeiters und
+ * eine E-Mail ausschließlich an die angegebenen Empfänger – mit den gewählten Nachrichten des Tickets als Zitat und den
+ * gewählten Anhängen des Tickets. Keine Antwort an den Kunden: erste Reaktion, letzte Antwort und Bearbeiter bleiben
+ * unverändert; auf Wunsch wechselt der Status auf „Wartet auf Dritte“ (Lösungsfrist pausiert).
+ */
+export async function forwardTicket(ctx: Ctx, ref: string, input: ForwardData, now = new Date()) {
+  assertCan(ctx, "ticket.write");
+  const user = requireUser(ctx);
+  return inTransaction(prisma, async (tx) => {
+    const ticket = await loadTicket(tx, ctx, ref);
+
+    // Zitiert werden nur öffentliche Nachrichten dieses Tickets (Kundennachrichten und Antworten) – nie interne Notizen.
+    const quoteIds = [...new Set(input.quoteCommentIds)];
+    const quoted = quoteIds.length
+      ? await tx.comment.findMany({
+          where: { id: { in: quoteIds }, ticketId: ticket.id, visibility: "PUBLIC", authorType: { in: ["CONTACT", "AGENT"] } },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+          select: {
+            bodyHtml: true,
+            createdAt: true,
+            authorType: true,
+            authorUser: { select: { name: true } },
+            authorContact: { select: { firstName: true, lastName: true, email: true } },
+            mailMessages: { select: { direction: true, fromAddress: true, fromName: true }, take: 1 },
+          },
+        })
+      : [];
+    if (quoted.length !== quoteIds.length) throw new ValidationError("Zitiert werden können nur Kundennachrichten und öffentliche Antworten dieses Tickets.");
+    const quotes: ForwardQuote[] = quoted.map((c) => {
+      const inbound = c.mailMessages[0]?.direction === "INBOUND" ? c.mailMessages[0] : null;
+      const name = c.authorType === "CONTACT" ? (contactName(c.authorContact) ?? inbound?.fromName ?? null) : (c.authorUser?.name ?? null);
+      const address = c.authorType === "CONTACT" ? (inbound?.fromAddress ?? c.authorContact?.email ?? null) : null;
+      return { from: { name, address }, sentAt: c.createdAt, bodyHtml: c.bodyHtml };
+    });
+
+    // Eigener Text ist freiwillig; im Ticket steht dann ein Hinweis statt einer leeren Nachricht.
+    const ownHtml = sanitizeRichText(input.bodyHtml ?? "");
+    const hasOwnText = htmlToText(ownHtml).trim().length > 0;
+    const { comment, mailMessageId } = await addCommentCore(
+      tx,
+      ctx,
+      ticket,
+      {
+        kind: "FORWARD",
+        bodyHtml: hasOwnText ? ownHtml : "<p><em>Ohne eigenen Text weitergeleitet.</em></p>",
+        setStatus: input.setWaitingThirdParty ? "WAITING_THIRD_PARTY" : undefined,
+        authorUserId: user.id,
+        authorContactId: null,
+        forwardMail: { to: input.to, cc: input.cc, ownHtml: hasOwnText ? ownHtml : "", quotes, attachmentIds: [...new Set(input.attachmentIds)] },
+      },
+      now,
+    );
+    return { id: comment.id, visibility: comment.visibility, mailMessageId: mailMessageId! };
+  });
+}
+
+/**
+ * E-Mail-Eingang: Antwort eines Weiterleitungsempfängers (Dritter) – als interne Nachricht, nicht als Kundennachricht.
+ * Am Kundenstand ändert sich nichts (keine Kundennachricht, keine Wiedereröffnung, keine Eingangsbestätigung); nur ein
+ * Ticket im Status „Wartet auf Dritte“ wird wieder „Offen“. Auch geschlossene Tickets nehmen die Antwort auf.
+ */
+export async function addInboundForwardReply(tx: Tx, ctx: Ctx, ticketId: string, input: { bodyHtml: string; attachmentCount: number }, now: Date) {
+  assertCan(ctx, "ticket.write");
+  const ticket = await loadTicket(tx, ctx, ticketId);
+  const { comment } = await addCommentCore(tx, ctx, ticket, { kind: "FORWARD_REPLY", bodyHtml: input.bodyHtml, authorUserId: null, authorContactId: null, attachmentCount: input.attachmentCount }, now);
   return { commentId: comment.id, ticket: { id: ticket.id, number: ticket.number, subject: ticket.subject, organizationId: ticket.organizationId, assigneeId: ticket.assigneeId } };
 }
 

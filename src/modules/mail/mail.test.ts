@@ -8,7 +8,8 @@ import { BODY_OMITTED_TEXT, cleanSubject, limitHtml, MAX_RAW_BODY_CHARS, parseGr
 import { GraphError, GraphMailClient, resetGraphTokenCache, setGraphSleep, tokenRoles, type GraphMessage } from "./graph";
 import { buildHeaderMap, classifyAutomaticMail, headerMapFromSummary, normalizeMessageId, parseMessageIds, summarizeHeaders } from "./headers";
 import { isAlreadyStored } from "./inbound";
-import { buildOutboundSubject, findTicketNumbers, stripReplyPrefixes, stripTicketTokens, ticketSubjectFromMail, ticketToken } from "./subject";
+import { composeForwardHtml } from "./forward";
+import { buildForwardSubject, buildOutboundSubject, findTicketNumbers, stripReplyPrefixes, stripTicketTokens, ticketSubjectFromMail, ticketToken } from "./subject";
 
 describe("Konfiguration der E-Mail-Anbindung", () => {
   const base = { DATABASE_URL: "postgresql://x/y", NODE_ENV: "test" };
@@ -181,6 +182,32 @@ describe("Betreff und Ticketkennung", () => {
     expect(stripReplyPrefixes("Reklamation: Lieferung")).toBe("Reklamation: Lieferung");
     expect(stripReplyPrefixes("Awesome: neu")).toBe("Awesome: neu");
     expect(stripReplyPrefixes("")).toBe("");
+  });
+  it("bildet den Betreff einer Weiterleitung: „WG:“, Ticketkennung genau einmal, Länge begrenzt", () => {
+    const base = { ticketNumber: 1042, tag: "SD" };
+    expect(buildForwardSubject({ ...base, ticketSubject: "Lieferscheindruck verschoben" })).toBe("WG: Lieferscheindruck verschoben [SD-1042]");
+    expect(buildForwardSubject({ ...base, ticketSubject: "AW: [SD-1042] Re: Druckproblem" })).toBe("WG: Druckproblem [SD-1042]");
+    expect(buildForwardSubject({ ...base, ticketSubject: "AW:" })).toBe("WG: Weitergeleitete Anfrage [SD-1042]");
+    const long = buildForwardSubject({ ...base, ticketSubject: "x".repeat(400) });
+    expect(long.length).toBeLessThanOrEqual(250);
+    expect(long.endsWith(" [SD-1042]")).toBe(true);
+  });
+  it("setzt den Inhalt einer Weiterleitung zusammen: eigener Text, Signatur, Zitat mit Kopf – maskiert und bereinigt", () => {
+    const html = composeForwardHtml({
+      ownHtml: "<p>Bitte prüfen.</p>",
+      signature: "<p>Gruß Ben</p>",
+      subject: 'Druck <script>alert(1)</script> "kaputt"',
+      quotes: [{ from: { name: "Anna <Albrecht>", address: "anna@alpha.example" }, sentAt: new Date("2026-10-18T07:05:00Z"), bodyHtml: '<p>Siehe <img src="/api/v1/attachments/a1?inline=1" alt="Bild"></p><script>x()</script>' }],
+    });
+    expect(html.indexOf("Bitte prüfen.")).toBeLessThan(html.indexOf("Gruß Ben"));
+    expect(html.indexOf("Gruß Ben")).toBeLessThan(html.indexOf("Weitergeleitete Nachricht"));
+    expect(html).toContain("<strong>Von:</strong> Anna &lt;Albrecht&gt; &lt;anna@alpha.example&gt;");
+    expect(html).toContain("<strong>Gesendet:</strong> 18.10.2026 09:05");
+    expect(html).toContain("[Bild: Bild]");
+    expect(html).not.toMatch(/<script|<img/);
+    // Ohne eigenen Text: nur Signatur und Zitat.
+    const bare = composeForwardHtml({ ownHtml: "", signature: "", subject: "x", quotes: [] });
+    expect(bare).toBe("");
   });
   it("bildet den Betreff ausgehender Antworten ohne Stapeln", () => {
     const base = { ticketSubject: "Lieferscheindruck verschoben", ticketNumber: 1042, tag: "SD" };

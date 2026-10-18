@@ -29,15 +29,19 @@ Mitarbeiter schreibt eine öffentliche Antwort und wählt „per E-Mail senden�
 
 Neues Ticket aus einer E-Mail, Eingangsbestätigung eingeschaltet (Standard: aus)
                  └─► Eingangsbestätigung an den Absender, auf demselben Weg gesendet
+
+Mitarbeiter leitet das Ticket an Dritte weiter („Weiterleiten“, z. B. an den Hersteller-Support)
+                 └─► E-Mail „WG: … [SD-…]“ nur an die bestätigten Empfänger, auf demselben Weg gesendet
+                     Antwort des Dritten ──► interne Nachricht im Ticket (keine Kundennachricht)
 ```
 
 **Eingang.** Der Worker gleicht den Posteingang des Postfachs regelmäßig ab (Standard: alle 60 Sekunden). Jede neue Nachricht wird genau einmal verarbeitet: als Kundennachricht eines bestehenden Tickets, als neues Ticket oder – wenn der Absender keinem Kunden zugeordnet werden kann – als Eintrag in der Liste „Nicht zugeordnet“. Automatische Nachrichten (Abwesenheitsnotizen, Newsletter, Zustellberichte) werden aussortiert. Anhänge kommen mit ins Ticket. Die zuständigen Mitarbeiter erhalten eine Benachrichtigung in der Anwendung.
 
-**Ausgang.** Per E-Mail verschickt wird eine **öffentliche Antwort**, bei der ein Mitarbeiter den Versand ausdrücklich gewählt und die Empfänger bestätigt hat. Die E-Mail enthält genau den Text der Antwort, die Signatur des Postfachs und die Anhänge der Antwort – keinen zitierten Verlauf und keine automatisch ergänzten Empfänger. Absender ist das Support-Postfach. Die einzige automatische E-Mail an Kunden ist die **Eingangsbestätigung** für neue Tickets; sie ist ausgeschaltet, bis ein Administrator sie einschaltet (Abschnitt 6.6).
+**Ausgang.** Per E-Mail verschickt wird eine **öffentliche Antwort**, bei der ein Mitarbeiter den Versand ausdrücklich gewählt und die Empfänger bestätigt hat. Die E-Mail enthält genau den Text der Antwort, die Signatur des Postfachs und die Anhänge der Antwort – keinen zitierten Verlauf und keine automatisch ergänzten Empfänger. Absender ist das Support-Postfach. Die einzige automatische E-Mail an Kunden ist die **Eingangsbestätigung** für neue Tickets; sie ist ausgeschaltet, bis ein Administrator sie einschaltet (Abschnitt 6.6). Außerdem kann ein Mitarbeiter ein Ticket ausdrücklich an **Dritte weiterleiten** – etwa an den Support eines Herstellers (Abschnitt 6.7). Eine Weiterleitung geht nie an den Kunden und ist keine Antwort an ihn.
 
 **Was nie versendet wird.**
 
-- **Interne Notizen.** Das ist dreifach abgesichert: Der Dienst lehnt den Versand ab, die Datenbank lässt zu einer internen Notiz keine ausgehende E-Mail zu (Trigger `MailMessage_guard`), und der Worker prüft vor dem Senden noch einmal.
+- **Interne Notizen.** Das ist dreifach abgesichert: Der Dienst lehnt den Versand ab, die Datenbank lässt zu einer internen Notiz keine ausgehende E-Mail zu (Trigger `MailMessage_guard`), und der Worker prüft vor dem Senden noch einmal. Die einzige Ausnahme ist die **Weiterleitung an Dritte** (Abschnitt 6.7): Sie ist eine eigene Art von Nachricht (intern, als Weiterleitung gekennzeichnet und danach unveränderlich), ihre E-Mail geht ausschließlich an die vom Mitarbeiter bestätigten Empfänger – und die Datenbank lehnt sie ab, sobald ein Empfänger Ansprechpartner des Kunden ist oder zu einer E-Mail-Domain des Kunden gehört. Eine gewöhnliche interne Notiz kann auch auf diesem Weg nicht versendet werden.
 - Von Hand erfasste Kundennachrichten, Statuswechsel, Zuweisungen und Zeitbuchungen.
 - Andere automatische E-Mails an Kunden als die Eingangsbestätigung (Abschnitt 6.6) – etwa bei Statuswechseln oder beim Lösen eines Tickets: Es gibt keine.
 - Benachrichtigungen an Mitarbeiter: Sie erscheinen nur in der Anwendung.
@@ -266,6 +270,8 @@ Eine eingehende E-Mail gehört zu einem bestehenden Ticket, wenn eine dieser Bed
 
 Kennung oder Unterhaltung allein genügen nie: Sonst könnte ein Fremder durch Raten einer Ticketnummer Nachrichten in fremde Tickets einschleusen. Eine solche E-Mail wird wie ein neues Anliegen behandelt (Abschnitt 6.1).
 
+**Antworten auf Weiterleitungen** (Abschnitt 6.7): Bezieht sich eine E-Mail über `In-Reply-To`/`References` auf eine Weiterleitung des Tickets (oder auf eine frühere Antwort darauf) – oder nennt sie die Ticketkennung im Betreff und ihr Absender war Empfänger (An oder CC) einer Weiterleitung dieses Tickets –, ist sie die Antwort des Dritten. Sie wird zur **internen Nachricht** „Antwort von … (Weiterleitung)“, nicht zur Kundennachricht. Schreibt in diesem Verlauf der Kunde selbst (Absender gehört zum Kunden des Tickets), gilt das Übliche: Kundennachricht. Die Exchange-Unterhaltung (Punkt 3) zählt nur für den Verlauf mit dem Kunden.
+
 Weiter gilt:
 
 - Wurde das Ticket **zusammengeführt**, geht die Nachricht an das Zielticket.
@@ -277,7 +283,7 @@ Weiter gilt:
 
 Neue Tickets erhalten den Betreff der E-Mail ohne Antwort- und Weiterleitungskürzel (`AW:`, `RE:`, `WG:`, `Fwd:` …), den Kanal „E-Mail“ und den Absender als Ansprechpartner. Alle Benutzer mit Zugriff auf den Kunden werden benachrichtigt („Neues Ticket per E-Mail“).
 
-Ausgehende E-Mails tragen die Ticketkennung genau einmal am Ende des Betreffs: ohne bisherigen E-Mail-Verlauf `<Betreff des Tickets> [SD-1042]`, sonst `AW: <Betreff des Verlaufs> [SD-1042]` – Kürzel werden nicht gestapelt.
+Ausgehende E-Mails tragen die Ticketkennung genau einmal am Ende des Betreffs: ohne bisherigen E-Mail-Verlauf `<Betreff des Tickets> [SD-1042]`, sonst `AW: <Betreff des Verlaufs> [SD-1042]` – Kürzel werden nicht gestapelt. Weiterleitungen heißen `WG: <Betreff des Tickets> [SD-1042]`; sie und die Antworten der Dritten gehören nicht zum Verlauf mit dem Kunden – die nächste Antwort an den Kunden knüpft weiter an dessen letzte E-Mail an.
 
 ### 6.3 Was aussortiert wird; Unzustellbarkeitsberichte
 
@@ -321,6 +327,20 @@ Ist sie eingeschaltet („Verwaltung“ → „E-Mail“ → „Eingangsbestäti
 - **Im Ticket** steht sie als öffentliche Nachricht des Systems mit dem Vermerk **„Eingangsbestätigung · automatisch per E-Mail“** und dem Stand des Versands. Sie ist **keine Antwort**: Status, Bearbeiter, „Erste Antwort“ und die SLA-Fristen bleiben unverändert. Im Suchindex steht ihr Text nicht.
 - **Fehlschläge** werden wiederholt wie bei Antworten (Abschnitt 6.4) und stehen unter „E-Mail-Eingang“ → „Ausgang“ mit dem Vermerk „Eingangsbestätigung“. Eine Benachrichtigung erhält nur der Bearbeiter des Tickets, falls es schon einen gibt.
 
+### 6.7 Weiterleitung an Dritte
+
+Manche Anfragen muss jemand außerhalb des Kunden prüfen – etwa der Support eines Softwareherstellers. Dafür gibt es im Ticket „Weiterleiten“ (Kurzanleitung in Abschnitt 11.6).
+
+- **Empfänger:** frei eingegeben oder aus den gespeicherten **Weiterleitungszielen** (z. B. „SAP Support“ → Adresse; Pflege durch Administratoren, Abschnitt 11.5). Höchstens 10 unter „An“ und 20 unter „CC“, nie das Support-Postfach. **Nie der Kunde:** Adressen von Ansprechpartnern des Kunden (auch deaktivierten) und Adressen aus seinen E-Mail-Domains werden abgelehnt – im Editor, im Dienst und in der Datenbank. Vorgeschlagen werden nur die Weiterleitungsziele und Empfänger früherer Weiterleitungen dieses Tickets; nichts wird automatisch eingetragen.
+- **Inhalt:** der eigene Text (freiwillig), die Signatur des Postfachs, darunter die gewählten Nachrichten des Tickets als Zitat mit Kopf („Von“, „Gesendet“, „Betreff“) – vorausgewählt ist die erste Nachricht des Kunden. Zitieren lassen sich nur Kundennachrichten und öffentliche Antworten, nie interne Notizen. Eingebettete Bilder werden wie bei Antworten durch ihren Alternativtext ersetzt.
+- **Anhänge:** wählbar aus den Anhängen dieses Tickets (nie aus anderen Tickets); zusammen höchstens `MAIL_MAX_ATTACHMENTS_MB`.
+- **Betreff:** `WG: <Betreff des Tickets> [SD-1042]`. Die Kennung bleibt, damit die Antwort des Dritten ins Ticket findet. Die Weiterleitung beginnt einen eigenen E-Mail-Verlauf (keine Antwort auf eine E-Mail des Kunden).
+- **Im Ticket** steht sie als **interner** Eintrag „Weitergeleitet an …“ (mit dem Namen des Weiterleitungsziels, sonst der Adresse) mit dem Stand des Versands, „E-Mail anzeigen“ und – bei Fehlschlag – „Erneut senden“. Versand, Wiederholungen und Fehlermeldungen laufen wie bei Antworten (Abschnitt 6.4).
+- **Keine Antwort an den Kunden:** Erste Reaktion, SLA-Fristen, „letzte Antwort“ und Bearbeiter bleiben unverändert. Auf Wunsch („Status auf ‚Wartet auf Dritte‘ setzen“) wechselt das Ticket in den Status **„Wartet auf Dritte“**; dann ruht die Lösungsfrist wie bei „Wartet auf Kunde“.
+- **Antwort des Dritten** (Zuordnung siehe Abschnitt 6.2): interne Nachricht „Antwort von … (Weiterleitung)“ mit Anhängen und „Original anzeigen“. Ein Ticket im Status „Wartet auf Dritte“ wird wieder „Offen“ (die Lösungsfrist läuft weiter); sonst ändert sich am Ticket nichts – keine Kundennachricht, keine Wiedereröffnung, keine Eingangsbestätigung. Auch geschlossene Tickets nehmen die Antwort auf (ohne Statusänderung). Benachrichtigt wird wie bei Kundenantworten der Bearbeiter, sonst alle Benutzer mit Zugriff auf den Kunden („Antwort auf Weiterleitung per E-Mail“).
+- **Geschlossene Tickets** lassen sich nicht weiterleiten; ist die Anbindung nicht eingerichtet oder pausiert, auch nicht.
+- **Protokoll:** `ticket.forward` mit Empfängern, Betreff und Zahl der Zitate und Anhänge – ohne den Text. Weiterleitungsziele: `forward_target.create`, `.update`, `.delete`.
+
 ## 7. Grenzen
 
 | Grenze | Wert | Folge beim Überschreiten |
@@ -332,8 +352,8 @@ Ist sie eingeschaltet („Verwaltung“ → „E-Mail“ → „Eingangsbestäti
 | Arten von Anhängen | nur Dateien | Angehängte Outlook-Elemente (weitergeleitete E-Mails, Termine) und Verknüpfungen zu Cloud-Dateien werden nicht übernommen (Hinweis in der Nachricht) |
 | Text einer eingehenden E-Mail | 150 000 Zeichen in der Ticketnachricht, 1 000 000 Zeichen im gespeicherten Original; verarbeitet werden höchstens die ersten 2 000 000 Zeichen des Rohinhalts | Der Text wird gekürzt, mit sichtbarem Hinweis; vollständig liegt die E-Mail im Postfach |
 | Sehr große oder ungewöhnlich aufgebaute E-Mails | Abruf einer Nachricht bis 30 MB (ohne Anhänge, die getrennt geladen werden); sehr tief verschachteltes HTML | Über 30 MB wird die E-Mail ohne ihren Text übernommen, tief verschachteltes HTML ohne Formatierung – jeweils mit sichtbarem Hinweis |
-| Empfänger einer Antwort | 10 unter „An“, 20 unter „CC“ | Die Antwort wird mit Hinweis abgelehnt |
-| Anhänge einer ausgehenden E-Mail | zusammen `MAIL_MAX_ATTACHMENTS_MB`, Standard 20 MB | Die Antwort wird mit Hinweis abgelehnt |
+| Empfänger einer Antwort oder Weiterleitung | 10 unter „An“, 20 unter „CC“ | Die Antwort bzw. Weiterleitung wird mit Hinweis abgelehnt |
+| Anhänge einer ausgehenden E-Mail | zusammen `MAIL_MAX_ATTACHMENTS_MB`, Standard 20 MB | Die Antwort bzw. Weiterleitung wird mit Hinweis abgelehnt |
 | Versandversuche | 5 (Wartezeiten 1, 5, 15, 60 Minuten) | Status „Fehlgeschlagen“, Benachrichtigung an den Verfasser |
 | Verarbeitungsversuche einer eingehenden E-Mail | 5 (Wartezeiten 2, 10, 30, 120 Minuten) | Status „Fehlgeschlagen“ in der Liste der nicht verarbeiteten E-Mails, Benachrichtigung „E-Mail konnte nicht verarbeitet werden“ |
 | Betreff | 250 Zeichen | wird gekürzt |
@@ -357,7 +377,7 @@ Dazu kommen die Grenzen von Exchange Online für das Postfach selbst. Microsoft 
 - **Aufbewahrung:** E-Mails gehören zu den Daten ihres Tickets und werden wie diese aufbewahrt – auch beim Löschen: Wird ein Ticket endgültig gelöscht (aus dem Papierkorb, siehe [ARCHITECTURE.md](ARCHITECTURE.md), Abschnitt 11), verschwinden seine ausgehenden E-Mails ganz; von eingegangenen bleiben nur Graph-ID, Message-ID, Absenderadresse und Eingangszeit (`purgedAt`), damit der Abruf sie wiedererkennt und nicht erneut zum Ticket macht – Betreff, Text, Empfänger und Kopfzeilen sind entfernt. Diese Reste erscheinen nirgends und lassen sich nicht erneut verarbeiten. Eine weitere automatische Löschung gibt es nicht – auch nicht für aussortierte und nicht zugeordnete E-Mails. Das in [OPERATIONS.md](OPERATIONS.md), Abschnitt 8, geforderte Löschkonzept muss E-Mails einschließen. Für das Postfach selbst gelten die Aufbewahrungsregeln Ihres Mandanten.
 - **Zustellberichte lassen sich nicht auf Echtheit prüfen.** Wer die Kennung (Message-ID) einer gesendeten E-Mail kennt – in der Regel nur deren Empfänger –, kann sie mit einem nachgemachten Bericht als „nicht zugestellt“ kennzeichnen lassen. Die Folge sind eine interne Notiz und eine Benachrichtigung; sonst ändert sich am Ticket nichts.
 - **Viele unbekannte Absender:** Jede nicht zugeordnete E-Mail erzeugt eine Benachrichtigung für alle Benutzer, die alle Kunden sehen dürfen. Eine Obergrenze gibt es nicht; Werbung und Spam sollte deshalb schon der Schutz von Exchange Online abfangen.
-- **Nachvollziehbarkeit:** Im Audit-Log stehen die Übernahme jeder E-Mail, Zuordnen, Aussortieren, erneutes Verarbeiten und erneutes Senden, fehlgeschlagene Zustellungen, Änderungen an den Einstellungen des Postfachs, jeder Verbindungstest und bei jeder versendeten Antwort ihre Empfänger.
+- **Nachvollziehbarkeit:** Im Audit-Log stehen die Übernahme jeder E-Mail, Zuordnen, Aussortieren, erneutes Verarbeiten und erneutes Senden, fehlgeschlagene Zustellungen, Änderungen an den Einstellungen des Postfachs, jeder Verbindungstest, bei jeder versendeten Antwort ihre Empfänger, jede Weiterleitung an Dritte (`ticket.forward`, Empfänger ohne Text) und Änderungen an den Weiterleitungszielen.
 
 ## 9. Überwachung und Fehlerbehebung
 
@@ -366,7 +386,7 @@ Dazu kommen die Grenzen von Exchange Online für das Postfach selbst. Microsoft 
 | Ort | Was dort steht |
 |---|---|
 | Zustand des Postfachs unter „Verwaltung“ → „E-Mail“ | „Aktiv“ oder „Pausiert“, letzter vollständiger Abruf, letzter Fehler des Abrufs im Wortlaut, Zahl der nicht zugeordneten, nicht verarbeiteten, wartenden und fehlgeschlagenen E-Mails |
-| Benachrichtigungen | „E-Mail ohne Kundenzuordnung“, „E-Mail konnte nicht verarbeitet werden“, „E-Mail konnte nicht gesendet werden“, „E-Mail konnte nicht zugestellt werden“ |
+| Benachrichtigungen | „E-Mail ohne Kundenzuordnung“, „E-Mail konnte nicht verarbeitet werden“, „E-Mail konnte nicht gesendet werden“, „E-Mail konnte nicht zugestellt werden“, „Antwort auf Weiterleitung per E-Mail“ |
 | `sudo servicedesk-status` (Host) | Zeile „E-Mail“: Postfach, verwendete App-Registrierung, Abstand des Abrufs. Zeile „E-Mail-Abruf“: letzter vollständiger Abruf oder der letzte Fehler. Microsoft Graph wird dabei nicht aufgerufen |
 | Protokoll des Workers | Host: `sudo journalctl -u servicedesk-worker`. Azure: `infra/azure/servicedesk-vm.sh logs worker` bzw. `infra/azure/servicedesk-azure.sh logs worker`. Docker Compose: `docker compose logs worker` |
 
@@ -445,7 +465,7 @@ Dieser Abschnitt beschreibt die Bedienung. Die Bezeichnungen in Anführungszeich
 5. Text schreiben. Das Menü **„Vorlage“** in der Werkzeugleiste fügt eine Antwortvorlage an der Schreibmarke ein. Dateien hängen Sie über die Büroklammer an; unter dem Editor steht dann, wie viel von der Obergrenze für E-Mail-Anhänge belegt ist. Sind die Anhänge zusammen zu groß, nennt eine Meldung die Grenze, und das Senden ist gesperrt, bis Sie Anhänge entfernen oder „Per E-Mail senden“ ausschalten.
 6. **„Antwort senden“** speichert die Antwort im Ticket und sendet die E-Mail an genau die angezeigten Empfänger (Tastenkürzel Strg+Enter; der Pfeil daneben setzt zugleich den Status). Heißt die Schaltfläche **„Antwort dokumentieren“**, geht keine E-Mail hinaus: Die Antwort steht dann nur im Ticket – weil das Kästchen aus ist, kein Empfänger eingetragen ist oder die Anbindung nicht eingerichtet bzw. pausiert ist (ein Hinweis unter dem Editor nennt den Grund).
 
-Für **interne Notizen** und von Hand erfasste **Kundennachrichten** gibt es keinen Versand; der Bereich erscheint dort nicht.
+Für **interne Notizen** und von Hand erfasste **Kundennachrichten** gibt es keinen Versand; der Bereich erscheint dort nicht. An Dritte geht ein Ticket über den eigenen Reiter „Weiterleiten“ (Abschnitt 11.6).
 
 ### 11.2 Was aus der E-Mail geworden ist
 
@@ -454,6 +474,8 @@ Im Verlauf steht an jeder öffentlichen Antwort, ob und wie sie den Kunden errei
 | Anzeige an der Antwort | Bedeutung |
 |---|---|
 | „Öffentliche Antwort · nur dokumentiert“ | Es wurde keine E-Mail gesendet; die Antwort steht nur im Ticket |
+| „Weitergeleitet an … · intern“ | Weiterleitung an Dritte (Abschnitt 6.7) – farblich wie eine interne Notiz; darunter derselbe Stand des Versands wie bei Antworten. Der Kunde erhält sie nicht |
+| „Antwort von … (Weiterleitung) · intern“ | Antwort eines Weiterleitungsempfängers per E-Mail, mit „Original anzeigen“ |
 | „Eingangsbestätigung · automatisch per E-Mail“ | Automatische Bestätigung an den Absender eines neuen Tickets (Abschnitt 6.6); **„Text der Bestätigung“** klappt den gesendeten Text auf. Darunter derselbe Stand des Versands wie bei Antworten |
 | „E-Mail an … wird gesendet …“ | Die E-Mail ist vorgemerkt bzw. wird gerade gesendet. Die Anzeige aktualisiert sich von selbst |
 | „Gesendet an … · Zeitpunkt“ | An Exchange übergeben. **„Empfänger“** zeigt An und CC vollständig, **„E-Mail anzeigen“** genau den gesendeten Inhalt samt Signatur |
@@ -500,6 +522,18 @@ Die Benachrichtigung „E-Mail ohne Kundenzuordnung“ öffnet den E-Mail-Eingan
 - **„Anzeigename“** ist die Bezeichnung des Postfachs im ServiceDesk.
 - **„Signatur“**: Text mit den Platzhaltern `{{agent.name}}` und `{{agent.email}}` (Schaltflächen „+ Name“ und „+ E-Mail-Adresse“). Rechts daneben steht die Vorschau mit Ihren eigenen Angaben; **„Signatur speichern“** übernimmt sie. Eine leere Signatur wird entfernt.
 - **„Eingangsbestätigung“** (Abschnitt 6.6): Zustand „Eingeschaltet“ oder „Ausgeschaltet“ mit der Schaltfläche **„Einschalten“** bzw. **„Ausschalten“** (jeweils mit Rückfrage). Solange noch kein Text gespeichert ist, steht im Editor ein Vorschlag. Platzhalter fügen die Schaltflächen „+ Ticketnummer“, „+ Betreff“ und „+ Ansprechpartner“ ein; rechts steht die Vorschau mit Beispielwerten samt Betreff. **„Text speichern“** übernimmt den Text; beim Einschalten wird ein geänderter Text mitgespeichert. Ausschalten behält den Text.
+- **„Weiterleitungsziele“**: gespeicherte Empfänger für „Weiterleiten“ (z. B. „SAP Support“ → `support@…`): „Ziel anlegen“ mit Name, E-Mail-Adresse und optionaler Beschreibung, bearbeiten, „Deaktivieren“ bzw. „Aktivieren“ (inaktive Ziele erscheinen im Editor nicht) und – nach Rückfrage – löschen. Bereits gesendete Weiterleitungen bleiben unverändert; Antworten der Adresse werden weiterhin zugeordnet. Die Liste steht auch ohne eingerichtete Anbindung zur Verfügung.
 - **„Antwortvorlagen“**: „Vorlage anlegen“, mit den Pfeilen die Reihenfolge im Menü „Vorlage“ festlegen, „Deaktivieren“ bzw. „Aktivieren“, bearbeiten und – nach Rückfrage – löschen. Antwortvorlagen stehen auch ohne E-Mail-Anbindung zur Verfügung.
 
 Ist kein Postfach eingestellt, steht unter „Verwaltung“ → „E-Mail“ statt dieser Angaben ein Hinweis auf die Einrichtung (Abschnitte 2 bis 5).
+
+### 11.6 Ein Ticket an Dritte weiterleiten
+
+1. Im Ticket den Reiter **„Weiterleiten“** wählen (neben „Öffentliche Antwort“, „Interne Notiz“ und „Kundennachricht“). Der Bereich **„Weiterleitung an Dritte“** sagt, dass die E-Mail nicht an den Kunden geht und im Ticket als interne Nachricht steht.
+2. Empfänger bestimmen: ein gespeichertes Ziel unter **„Ziel“** anklicken (z. B. „SAP Support“; erneutes Klicken entfernt es) oder die Adresse unter **„An“** eintippen; **„CC hinzufügen“** wie bei Antworten. Eine Adresse des Kunden lehnt der Editor beim Senden mit einem Hinweis ab.
+3. **„Betreff“** zeigt `WG: <Betreff> [SD-…]`, daneben ggf. „Signatur wird angehängt“.
+4. **„Zitat“**: Vorausgewählt ist die erste Nachricht des Kunden; ein Klick klappt die Liste der Kundennachrichten und öffentlichen Antworten zum An- und Abwählen auf. **„Anhänge“**: die Anhänge des Tickets zum Ankreuzen, mit der belegten Größe; zu viel für eine E-Mail sperrt das Senden mit einem Hinweis.
+5. Eigenen Text schreiben (freiwillig), auf Wunsch **„Status auf ‚Wartet auf Dritte‘ setzen“** ankreuzen.
+6. **„Weiterleitung senden“** (oder Strg+Enter). Erst jetzt wird gesendet. Im Verlauf erscheint „Weitergeleitet an …“ mit dem Stand des Versands; der Editor kehrt zum begonnenen Entwurf zurück (ohne Entwurf zur öffentlichen Antwort); der Entwurf bleibt erhalten.
+
+Antwortet der Empfänger, steht seine E-Mail als „Antwort von … (Weiterleitung)“ im Verlauf; ein Ticket in „Wartet auf Dritte“ ist danach wieder „Offen“. Geschlossene Tickets lassen sich nicht weiterleiten.

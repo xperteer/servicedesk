@@ -45,7 +45,7 @@ export function articleEmbeddingText(title: string, bodyText: string, tags: stri
 type Candidate = { id: string; sourceType: "TICKET" | "KNOWLEDGE_ARTICLE"; sourceId: string; organizationId: string | null; embeddingHash: string | null; hasEmbedding: boolean; updatedAt: Date; aiProcessing: "ALLOWED" | "DISABLED" | null };
 
 /** Öffentliche Nachrichten eines Tickets (ohne Systemnachrichten wie Eingangsbestätigungen), älteste zuerst. */
-export async function publicTicketMessages(ticketId: string, limit = 30): Promise<{ authorType: "AGENT" | "CONTACT" | "SYSTEM"; createdAt: Date; bodyText: string }[]> {
+export async function publicTicketMessages(ticketId: string, limit = 30): Promise<{ authorType: "AGENT" | "CONTACT" | "SYSTEM" | "THIRD_PARTY"; createdAt: Date; bodyText: string }[]> {
   return prisma.comment.findMany({
     where: { ticketId, visibility: "PUBLIC", authorType: { in: ["AGENT", "CONTACT"] } },
     orderBy: { createdAt: "asc" },

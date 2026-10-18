@@ -12,9 +12,9 @@ export type DomainEvent =
   | { type: "ticket.assigned"; ticketId: string; organizationId: string; assigneeId: string | null; actorUserId: string | null }
   | { type: "ticket.status_changed"; ticketId: string; organizationId: string; from: string; to: string }
   | { type: "ticket.merged"; ticketId: string; organizationId: string; intoTicketId: string }
-  | { type: "comment.created"; ticketId: string; organizationId: string; commentId: string; visibility: "PUBLIC" | "INTERNAL"; authorType: "AGENT" | "CONTACT" | "SYSTEM" }
+  | { type: "comment.created"; ticketId: string; organizationId: string; commentId: string; visibility: "PUBLIC" | "INTERNAL"; authorType: "AGENT" | "CONTACT" | "SYSTEM" | "THIRD_PARTY" }
   | { type: "time_entry.created"; ticketId: string; organizationId: string; timeEntryId: string }
-  /** Eine fehlgeschlagene E-Mail wurde erneut in den Versand gestellt. */
+  /** Eine E-Mail wurde (erneut) in den Versand gestellt: „Erneut senden“ oder eine Weiterleitung an Dritte. */
   | { type: "mail.queued"; ticketId: string; organizationId: string; mailMessageId: string };
 
 export type DomainEventType = DomainEvent["type"];

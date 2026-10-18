@@ -186,6 +186,8 @@ function reprocessMessage(result: ReprocessResultDto): string {
       return `Ticket #${result.ticketNumber} wurde angelegt.`;
     case "reply":
       return `Die E-Mail wurde als Kundennachricht in Ticket #${result.ticketNumber} übernommen.`;
+    case "forward_reply":
+      return `Die E-Mail wurde als Antwort auf eine Weiterleitung (interne Nachricht) in Ticket #${result.ticketNumber} übernommen.`;
     case "unassigned":
       return "Der Absender ist keinem Kunden zugeordnet – die E-Mail steht jetzt unter „Nicht zugeordnet“.";
     case "bounce":

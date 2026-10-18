@@ -65,6 +65,7 @@ model User {
   auditLogs          AuditLog[]
   ticketLinks        TicketLink[]
   replyTemplates     ReplyTemplate[]
+  forwardTargets     ForwardTarget[]
   requestedAnalyses  TicketAnalysis[]
   aiFeedback         AiFeedback[]
   authoredArticles   KnowledgeArticle[]       @relation("KnowledgeAuthor")
@@ -332,6 +333,8 @@ enum TicketStatus {
   NEW
   OPEN
   PENDING
+  /// Wartet auf Dritte (z. B. Hersteller-Support nach einer Weiterleitung) – Lösungs-SLA pausiert wie bei „Wartet auf Kunde“.
+  WAITING_THIRD_PARTY
   ON_HOLD
   SOLVED
   CLOSED
@@ -417,7 +420,7 @@ model Ticket {
   firstResponseDueAt DateTime?
   resolutionDueAt    DateTime?
   firstRespondedAt   DateTime?
-  /// Gesetzt, solange die Lösungs-SLA pausiert ist (Status „Wartet auf Kunde“ oder „Zurückgestellt“).
+  /// Gesetzt, solange die Lösungs-SLA pausiert ist (Status „Wartet auf Kunde“, „Wartet auf Dritte“ oder „Zurückgestellt“).
   slaPausedAt        DateTime?
   /// Summe der bisher pausierten Geschäftsminuten (verlängert die Lösungsfrist).
   slaPausedMinutes   Int       @default(0)
@@ -489,6 +492,16 @@ enum AuthorType {
   AGENT
   CONTACT
   SYSTEM
+  /// Dritter außerhalb des Kunden (Antwort auf eine Weiterleitung, z. B. Hersteller-Support) – immer intern.
+  THIRD_PARTY
+}
+
+/// Sonderformen einer Nachricht rund um Weiterleitungen an Dritte (sonst null).
+enum CommentForward {
+  /// Weiterleitung an Dritte: interne Nachricht des Mitarbeiters, deren E-Mail nur an die Weiterleitungsempfänger geht.
+  FORWARD
+  /// Antwort eines Weiterleitungsempfängers per E-Mail – interne Nachricht, keine Kundennachricht.
+  FORWARD_REPLY
 }
 
 model Comment {
@@ -501,6 +514,8 @@ model Comment {
   authorContactId String?
   bodyHtml        String
   bodyText        String
+  /// Weiterleitung an Dritte bzw. Antwort darauf; unveränderlich (Trigger "Comment_guard"), nur bei internen Nachrichten.
+  forward         CommentForward?
   createdAt       DateTime          @default(now())
   editedAt        DateTime?
 
@@ -742,6 +757,8 @@ enum NotificationType {
   MAIL_UNASSIGNED
   /// Ausgehende E-Mail konnte nicht gesendet oder nicht zugestellt werden.
   MAIL_DELIVERY_FAILED
+  /// Ein Weiterleitungsempfänger (Dritter) hat per E-Mail geantwortet.
+  FORWARD_REPLY
 }
 
 model Notification {
@@ -907,6 +924,11 @@ model MailMessage {
   sendRequestedAt   DateTime?
   /// Ausgang: automatische Eingangsbestätigung (statt einer Antwort eines Mitarbeiters).
   isAcknowledgement Boolean       @default(false)
+  /// Gehört zu einer Weiterleitung an Dritte statt zum Verlauf mit dem Kunden: die ausgehende Weiterleitung selbst
+  /// oder eine eingegangene Antwort darauf. Unveränderlich (Trigger "MailMessage_guard").
+  isForward         Boolean       @default(false)
+  /// Ausgang, nur Weiterleitungen: mitgesendete Anhänge des Tickets (IDs; beim Senden erneut auf das Ticket geprüft).
+  forwardAttachmentIds String[]   @default([])
   /// Eingang: Das Ticket dieser E-Mail wurde endgültig gelöscht. Von der E-Mail bleiben nur die Kennungen
   /// (Graph-ID, Message-ID), damit sie beim nächsten Abruf nicht erneut zum Ticket wird; Inhalt und Absender sind entfernt.
   purgedAt          DateTime?
@@ -927,6 +949,7 @@ model MailMessage {
   @@index([internetMessageId])
   @@index([receivedAt])
   @@index([isAcknowledgement, createdAt])
+  @@index([ticketId, isForward])
 }
 
 /// Antwortvorlage (Textbaustein) für öffentliche Antworten.
@@ -935,6 +958,22 @@ model ReplyTemplate {
   name        String   @unique
   /// Bereinigtes HTML.
   bodyHtml    String
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  createdBy User? @relation(fields: [createdById], references: [id], onDelete: SetNull)
+}
+
+/// Gespeichertes Ziel für Weiterleitungen an Dritte, z. B. „SAP Support“ → Adresse (Stammdaten, Verwaltung → E-Mail).
+model ForwardTarget {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  /// Adresse in Kleinbuchstaben.
+  address     String
+  description String?
   isActive    Boolean  @default(true)
   sortOrder   Int      @default(0)
   createdById String?

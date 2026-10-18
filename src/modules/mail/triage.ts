@@ -101,11 +101,18 @@ export async function getMailMessage(ctx: Ctx, id: string) {
   if (!m || m.purgedAt) throw new NotFoundError("E-Mail");
   if (m.ticketId ? !hasOrgAccess(ctx.scope, m.organizationId ?? "") : !canTriageMail(ctx)) throw new NotFoundError("E-Mail");
   const sender = normalizeAddress(m.fromAddress);
+  // Weiterleitungen senden gewählte Anhänge des Tickets mit (nicht die der Nachricht selbst).
+  const forwardedAttachments =
+    m.isForward && m.direction === "OUTBOUND" && m.ticketId && m.forwardAttachmentIds.length
+      ? await prisma.attachment.findMany({ where: { id: { in: m.forwardAttachmentIds }, ticketId: m.ticketId }, select: { id: true, fileName: true, mimeType: true, sizeBytes: true } })
+      : null;
   return {
     id: m.id,
     direction: m.direction,
     /** Ausgang: automatische Eingangsbestätigung statt Antwort eines Mitarbeiters. */
     acknowledgement: m.isAcknowledgement,
+    /** Weiterleitung an Dritte bzw. Antwort eines Weiterleitungsempfängers (gehört nicht zum Verlauf mit dem Kunden). */
+    forward: m.isForward,
     status: m.status,
     statusReason: m.statusReason,
     subject: m.subject,
@@ -119,7 +126,7 @@ export async function getMailMessage(ctx: Ctx, id: string) {
     bodyHtml: m.bodyHtml,
     hasAttachments: m.hasAttachments,
     /** Anhänge der zugehörigen Ticketnachricht (leer, solange die E-Mail keinem Ticket zugeordnet ist). */
-    attachments: m.comment?.attachments ?? [],
+    attachments: forwardedAttachments ? m.forwardAttachmentIds.flatMap((aid) => forwardedAttachments.filter((a) => a.id === aid)) : (m.comment?.attachments ?? []),
     /** Auswahl der Kopfzeilen (Kleinbuchstaben), z. B. `auto-submitted`, `return-path`, `message-id`. */
     headers: (m.headers ?? {}) as Record<string, string>,
     internetMessageId: m.internetMessageId,

@@ -5,8 +5,11 @@ import { pendingMailPollInterval } from "@/lib/mail-ui";
 import type { Serialized } from "@/lib/utils";
 import type { MailSettings, MailStatus, MailTestStep } from "@/modules/mail/admin";
 import type { TicketMailInfo } from "@/modules/mail/compose";
+import type { TicketForwardInfo } from "@/modules/mail/forward";
+import type { ForwardTargetItem } from "@/modules/mail/forward-targets";
 import type { OutboundList } from "@/modules/mail/outbound";
-import type { AssignMailInput, MailSettingsInput, ReplyTemplateInput, TriageStatus } from "@/modules/mail/schemas";
+import type { AssignMailInput, ForwardTargetInput, MailSettingsInput, ReplyTemplateInput, TriageStatus } from "@/modules/mail/schemas";
+import type { ForwardTicketInput } from "@/modules/tickets/schemas";
 import type { ReplyTemplateItem, ReplyTemplateOption } from "@/modules/mail/templates";
 import type { MailMessageDetail, TriageList } from "@/modules/mail/triage";
 import { apiFetch } from "./api";
@@ -16,6 +19,8 @@ import { invalidateTicket, showError } from "./queries";
 
 export type MailStatusDto = Serialized<MailStatus>;
 export type TicketMailDto = Serialized<TicketMailInfo>;
+export type TicketForwardDto = Serialized<TicketForwardInfo>;
+export type ForwardTargetDto = Serialized<ForwardTargetItem>;
 export type MailMessageDto = Serialized<MailMessageDetail>;
 export type TriageListDto = Serialized<TriageList>;
 export type TriageItemDto = TriageListDto["items"][number];
@@ -28,7 +33,7 @@ export type ReplyTemplateDto = Serialized<ReplyTemplateItem>;
 export type MailSettingsDto = Serialized<MailSettings>;
 export type MailTestResultDto = { ok: boolean; steps: MailTestStep[] };
 export type AssignResultDto = { mailMessageId: string; ticketId: string; ticketNumber: number; commentId: string; createdTicket: boolean; alreadyAssigned: boolean };
-export type ReprocessResultDto = { id: string; status: string; statusReason: string | null; outcome: "ticket" | "reply" | "unassigned" | "ignored" | "bounce"; ticketId: string | null; ticketNumber: number | null };
+export type ReprocessResultDto = { id: string; status: string; statusReason: string | null; outcome: "ticket" | "reply" | "forward_reply" | "unassigned" | "ignored" | "bounce"; ticketId: string | null; ticketNumber: number | null };
 export type { TriageStatus };
 
 export const mailKeys = {
@@ -41,6 +46,8 @@ export const mailKeys = {
   templates: ["reply-templates"] as const,
   settings: ["admin", "mail-settings"] as const,
   adminTemplates: ["admin", "reply-templates"] as const,
+  forward: (ref: string | number) => ["ticket-forward", String(ref)] as const,
+  adminForwardTargets: ["admin", "forward-targets"] as const,
 };
 
 /** Nach Änderungen an E-Mails: Zähler, Listen und geöffnete Nachrichten neu laden. */
@@ -76,6 +83,24 @@ export function showMailInbox(status: MailStatusDto | undefined): boolean {
 /** Angaben für den Antwort-Editor: Empfänger, CC, Betreff- und Signaturvorschau. */
 export function useTicketMail(ref: string | number, enabled = true) {
   return useQuery({ queryKey: mailKeys.ticket(ref), queryFn: () => apiFetch<TicketMailDto>(`/api/v1/tickets/${ref}/mail`), enabled, staleTime: 30_000 });
+}
+
+/** Angaben für den Weiterleitungs-Editor: Ziele, zitierbare Nachrichten, Anhänge, Betreff- und Signaturvorschau. */
+export function useTicketForward(ref: string | number, enabled = true) {
+  return useQuery({ queryKey: mailKeys.forward(ref), queryFn: () => apiFetch<TicketForwardDto>(`/api/v1/tickets/${ref}/forward`), enabled, staleTime: 30_000 });
+}
+
+/** Ticket an Dritte weiterleiten (interne Nachricht im Verlauf, E-Mail nur an die bestätigten Empfänger). */
+export function useForwardTicket(ref: string | number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: ForwardTicketInput) => apiFetch<{ id: string; visibility: "INTERNAL"; mailMessageId: string }>(`/api/v1/tickets/${ref}/forward`, { method: "POST", body: input }),
+    onSuccess: () => {
+      invalidateTicket(qc, ref);
+      void qc.invalidateQueries({ queryKey: mailKeys.forward(ref) });
+      void qc.invalidateQueries({ queryKey: ["mail"] });
+    },
+  });
 }
 
 export function useReplyTemplates(enabled = true) {
@@ -204,3 +229,14 @@ export function invalidateReplyTemplates(qc: QueryClient): void {
 }
 
 export type ReplyTemplatePatch = Partial<ReplyTemplateInput>;
+
+export function useAdminForwardTargets() {
+  return useQuery({ queryKey: mailKeys.adminForwardTargets, queryFn: () => apiFetch<ForwardTargetDto[]>("/api/v1/admin/forward-targets") });
+}
+
+export function invalidateForwardTargets(qc: QueryClient): void {
+  void qc.invalidateQueries({ queryKey: mailKeys.adminForwardTargets });
+  void qc.invalidateQueries({ queryKey: ["ticket-forward"] });
+}
+
+export type ForwardTargetPatch = Partial<ForwardTargetInput>;

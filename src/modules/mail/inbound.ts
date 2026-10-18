@@ -9,12 +9,13 @@ import { attachStoredFiles, discardStoredFiles, INLINE_MIME_TYPES, sanitizeFileN
 import { audit } from "@/modules/audit/audit";
 import { notify, usersWithFullAccess, usersWithOrganizationAccess } from "@/modules/notifications/service";
 import { createTicketSchema } from "@/modules/tickets/schemas";
-import { addInboundCustomerMessage, addSystemNote, createTicket, MAX_TICKET_CC_EMAILS } from "@/modules/tickets/service";
+import { addInboundCustomerMessage, addInboundForwardReply, addSystemNote, createTicket, MAX_TICKET_CC_EMAILS } from "@/modules/tickets/service";
 import { domainOf, fromGraphRecipient, isPublicMailDomain, normalizeAddress, parseStoredRecipients, splitDisplayName, uniqueAddresses, type MailAddress } from "./addresses";
 import { cleanSubject, formatMegabytes, isBlankHtml, limitHtml, MAX_COMMENT_HTML_CHARS, MAX_STORED_HTML_CHARS, noteHtml, parseGraphMessage, referencedContentIds, renderMailBody, type ParsedMail } from "./content";
 import { describeMailError, GraphError, isGraphNotFound, SERVICEDESK_HEADER, type GraphDeltaItem, type GraphMailClient } from "./graph";
 import { classifyAutomaticMail, headerValue, normalizeMessageId, summarizeHeaders } from "./headers";
 import { queueAcknowledgement } from "./acknowledgement";
+import { forwardTargetNames, isForwardRecipient } from "./forward";
 import { ensureMailbox, graphClient, mailConfig } from "./mailbox";
 import { findTicketNumbers, ticketSubjectFromMail } from "./subject";
 
@@ -104,6 +105,8 @@ type TicketRef = { id: string; number: number; status: string; organizationId: s
 
 export type AcceptTarget =
   | { kind: "reply"; ticketId: string; organizationId: string; author: AuthorSpec; trusted: boolean; matchedBy: string }
+  /** Antwort eines Weiterleitungsempfängers (Dritter): interne Nachricht im Ticket, keine Kundennachricht. */
+  | { kind: "forwardReply"; ticketId: string; organizationId: string; author: null; trusted: false; matchedBy: string }
   | { kind: "newTicket"; organizationId: string; author: AuthorSpec; trusted: boolean; followUpOfTicketId?: string; matchedBy?: string };
 
 type Classification =
@@ -135,33 +138,41 @@ async function resolveLiveTicket(db: Db, ticketId: string): Promise<TicketRef | 
  *  (c) dieselbe Exchange-Unterhaltung wie eine E-Mail mit Ticket UND der Absender gehört zu dessen Kunden.
  * Kennung oder Unterhaltung allein genügen nie: Sonst könnte ein Fremder Nachrichten in fremde Tickets einschleusen.
  *
+ * Weiterleitungen an Dritte (`viaForward`): Antworten auf eine Weiterleitung finden über (a) zum Ticket – oder über die
+ * Kennung im Betreff, wenn der Absender Empfänger einer Weiterleitung dieses Tickets war. Die Unterhaltung (c) zählt nur
+ * für den Verlauf mit dem Kunden.
+ *
  * Tickets im Papierkorb werden nie getroffen: Eine Antwort auf ein gelöschtes Ticket wird behandelt, als gäbe es das
  * Ticket nicht – bekannter Absender: neues Ticket, unbekannter: „Nicht zugeordnet“. Sie landet nie unbemerkt in einem
  * Ticket, das niemand mehr sieht, und holt es auch nicht aus dem Papierkorb zurück.
  */
-async function matchTicket(db: Db, mailboxId: string, mail: ParsedMail, sender: SenderMapping): Promise<{ ticketId: string; matchedBy: string } | null> {
+async function matchTicket(db: Db, mailboxId: string, mail: ParsedMail, sender: SenderMapping): Promise<{ ticketId: string; matchedBy: string; viaForward: boolean } | null> {
   const referenced = [...new Set([mail.inReplyTo, ...mail.references].filter((id): id is string => Boolean(id)))];
   if (referenced.length) {
     const hit = await db.mailMessage.findFirst({
       where: { mailboxId, internetMessageId: { in: referenced }, ticketId: { not: null }, ticket: { deletedAt: null } },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      select: { ticketId: true },
+      select: { ticketId: true, isForward: true },
     });
-    if (hit?.ticketId) return { ticketId: hit.ticketId, matchedBy: "message-id" };
+    if (hit?.ticketId) return { ticketId: hit.ticketId, matchedBy: "message-id", viaForward: hit.isForward };
   }
-  if (sender.kind === "none") return null;
 
+  const from = mail.from?.address ?? null;
   for (const number of findTicketNumbers(mail.subject, env().MAIL_TICKET_TAG).slice(0, 5)) {
     const ticket = await db.ticket.findFirst({ where: { number, deletedAt: null }, select: { id: true, organizationId: true } });
-    if (ticket && ticket.organizationId === sender.organizationId) return { ticketId: ticket.id, matchedBy: "betreff" };
+    if (!ticket) continue;
+    if (sender.kind !== "none" && ticket.organizationId === sender.organizationId) return { ticketId: ticket.id, matchedBy: "betreff", viaForward: false };
+    // Antwort eines Weiterleitungsempfängers, deren Antwortbezug fehlt (z. B. neu geschrieben, Kennung im Betreff behalten).
+    if (from && (await isForwardRecipient(db, ticket.id, from))) return { ticketId: ticket.id, matchedBy: "betreff", viaForward: true };
   }
+  if (sender.kind === "none") return null;
   if (mail.conversationId) {
     const hit = await db.mailMessage.findFirst({
-      where: { mailboxId, conversationId: mail.conversationId, ticketId: { not: null }, organizationId: sender.organizationId, ticket: { deletedAt: null } },
+      where: { mailboxId, conversationId: mail.conversationId, ticketId: { not: null }, organizationId: sender.organizationId, isForward: false, ticket: { deletedAt: null } },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       select: { ticketId: true },
     });
-    if (hit?.ticketId) return { ticketId: hit.ticketId, matchedBy: "unterhaltung" };
+    if (hit?.ticketId) return { ticketId: hit.ticketId, matchedBy: "unterhaltung", viaForward: false };
   }
   return null;
 }
@@ -215,6 +226,11 @@ export async function classify(db: Db, mailbox: Mailbox, mail: ParsedMail, optio
   const ticket = match ? await resolveLiveTicket(db, match.ticketId) : null;
   if (match && ticket) {
     const sameOrganization = sender.kind !== "none" && sender.organizationId === ticket.organizationId;
+    // Antwort auf eine Weiterleitung: Schreibt der Kunde selbst, gilt das Übliche; sonst ist es die Antwort des Dritten –
+    // eine interne Nachricht, auch in geschlossenen Tickets (dort ohne jede Statusänderung).
+    if (match.viaForward && !sameOrganization) {
+      return { kind: "accept", target: { kind: "forwardReply", ticketId: ticket.id, organizationId: ticket.organizationId, author: null, trusted: false, matchedBy: match.matchedBy } };
+    }
     const author = sameOrganization ? authorFromSender(sender, mail) : null;
     if (ticket.status !== "CLOSED") {
       return { kind: "accept", target: { kind: "reply", ticketId: ticket.id, organizationId: ticket.organizationId, author, trusted: sameOrganization, matchedBy: match.matchedBy } };
@@ -244,6 +260,8 @@ type RowState = {
   commentId: string | null;
   /** Eigene Nachrichten behalten keine Message-ID – sie gehört der gesendeten E-Mail (Eindeutigkeit je Postfach). */
   dropMessageId?: boolean;
+  /** Antwort auf eine Weiterleitung an Dritte (gehört nicht zum Verlauf mit dem Kunden). */
+  isForward?: boolean;
   hasStoredAttachments?: boolean;
 };
 
@@ -296,6 +314,7 @@ async function saveInboundRow(db: Db, mailbox: Mailbox, mail: ParsedMail, stored
     organizationId: state.organizationId,
     ticketId: state.ticketId,
     commentId: state.commentId,
+    isForward: state.isForward === true,
     lastError: null,
     nextAttemptAt: null,
   };
@@ -462,7 +481,7 @@ export async function acceptMail(
   if (!mail.from) throw new AppError("validation", "Die E-Mail hat keine gültige Absenderadresse.");
   const from = mail.from;
   const prepared: PreparedAttachments = deps.client
-    ? await prepareAttachments(deps.client, mail, { organizationId: target.organizationId, ticketId: target.kind === "reply" ? target.ticketId : null })
+    ? await prepareAttachments(deps.client, mail, { organizationId: target.organizationId, ticketId: target.kind === "newTicket" ? null : target.ticketId })
     : { files: [], notes: [], cidUrls: new Map() };
 
   try {
@@ -470,7 +489,7 @@ export async function acceptMail(
     const fullHtml = renderMailBody(mail.body, resolveCid);
     const uniqueHtml = mail.uniqueBody ? renderMailBody(mail.uniqueBody, resolveCid) : null;
     // Antworten: nur der neue Teil (ohne zitierten Verlauf). Neue Tickets: die ganze Nachricht – sie ist der einzige Kontext.
-    let commentHtml = target.kind === "reply" && uniqueHtml && !isBlankHtml(uniqueHtml) ? uniqueHtml : fullHtml;
+    let commentHtml = target.kind !== "newTicket" && uniqueHtml && !isBlankHtml(uniqueHtml) ? uniqueHtml : fullHtml;
     commentHtml = limitHtml(commentHtml, MAX_COMMENT_HTML_CHARS, "Die Nachricht wurde gekürzt: Die E-Mail ist sehr lang. Das vollständige Original finden Sie über „Original anzeigen“.");
     if (isBlankHtml(commentHtml)) commentHtml = `${noteHtml("(Die E-Mail enthält keinen Text.)")}${commentHtml}`;
     for (const note of [...prepared.notes, ...(options.extraNotes ?? [])]) commentHtml += noteHtml(note);
@@ -506,6 +525,10 @@ export async function acceptMail(
         );
         ticket = { id: created.id, number: created.number, assigneeId: null };
         commentId = created.firstCommentId;
+      } else if (target.kind === "forwardReply") {
+        const added = await addInboundForwardReply(tx, deps.ctx, target.ticketId, { bodyHtml: commentHtml, attachmentCount: prepared.files.length }, deps.now);
+        ticket = added.ticket;
+        commentId = added.commentId;
       } else {
         const added = await addInboundCustomerMessage(tx, deps.ctx, target.ticketId, { bodyHtml: commentHtml, authorContactId: contactId, attachmentCount: prepared.files.length, addCcEmails: cc }, deps.now);
         ticket = added.ticket;
@@ -518,7 +541,7 @@ export async function acceptMail(
         deps.mailbox,
         mail,
         storedHtml,
-        { status: "PROCESSED", statusReason: null, organizationId: target.organizationId, ticketId: ticket.id, commentId, hasStoredAttachments: prepared.files.length > 0 },
+        { status: "PROCESSED", statusReason: null, organizationId: target.organizationId, ticketId: ticket.id, commentId, hasStoredAttachments: prepared.files.length > 0, isForward: target.kind === "forwardReply" },
         options.existing?.id,
       );
       // Meldungen „E-Mail ohne Kundenzuordnung“ zu dieser Nachricht sind damit erledigt.
@@ -529,7 +552,12 @@ export async function acceptMail(
         entityId: row.id,
         organizationId: target.organizationId,
         ticketId: ticket.id,
-        metadata: { from: from.address, result: target.kind === "reply" ? "Antwort" : target.followUpOfTicketId ? "Folgeticket" : "Neues Ticket", matchedBy: target.matchedBy ?? null, attachments: prepared.files.length },
+        metadata: {
+          from: from.address,
+          result: target.kind === "reply" ? "Antwort" : target.kind === "forwardReply" ? "Antwort auf Weiterleitung" : target.followUpOfTicketId ? "Folgeticket" : "Neues Ticket",
+          matchedBy: target.matchedBy ?? null,
+          attachments: prepared.files.length,
+        },
       });
       // Eingangsbestätigung nur an Absender, die als Ansprechpartner des Kunden feststehen (nicht z. B. an einen
       // fremden Absender, dessen Antwort auf ein geschlossenes Ticket ein Folgeticket ausgelöst hat).
@@ -543,19 +571,21 @@ export async function acceptMail(
         });
       }
 
-      // Benachrichtigungen: neues Ticket → alle mit Zugriff auf den Kunden; Antwort → Bearbeiter, sonst dieselbe Gruppe.
+      // Benachrichtigungen: neues Ticket → alle mit Zugriff auf den Kunden; Antwort (auch eines Weiterleitungsempfängers)
+      // → Bearbeiter, sonst dieselbe Gruppe.
       const withAccess = await usersWithOrganizationAccess(tx, target.organizationId);
-      const isReply = target.kind === "reply";
+      const isReply = target.kind !== "newTicket";
       const recipients = isReply && ticket.assigneeId && withAccess.includes(ticket.assigneeId) ? [ticket.assigneeId] : withAccess;
+      const forwardName = target.kind === "forwardReply" ? (await forwardTargetNames(tx, [from.address])).get(from.address) : undefined;
       for (const userId of recipients) {
         if (userId === deps.ctx.user?.id) continue; // Wer die E-Mail selbst zugeordnet hat, braucht keine Meldung.
         await notify(tx, {
           userId,
-          type: isReply ? "CUSTOMER_REPLY" : "TICKET_CREATED_BY_EMAIL",
-          title: isReply ? "Neue Kundenantwort per E-Mail" : "Neues Ticket per E-Mail",
-          body: `Von ${fromLabel(from)}`,
+          type: target.kind === "forwardReply" ? "FORWARD_REPLY" : isReply ? "CUSTOMER_REPLY" : "TICKET_CREATED_BY_EMAIL",
+          title: target.kind === "forwardReply" ? "Antwort auf Weiterleitung per E-Mail" : isReply ? "Neue Kundenantwort per E-Mail" : "Neues Ticket per E-Mail",
+          body: forwardName ? `Von ${forwardName} (${from.address})` : `Von ${fromLabel(from)}`,
           ticketId: ticket.id,
-          dedupeKey: `mail-${isReply ? "reply" : "new"}:${row.id}:${userId}`,
+          dedupeKey: `mail-${target.kind === "forwardReply" ? "forward-reply" : isReply ? "reply" : "new"}:${row.id}:${userId}`,
         });
       }
       const accepted: AcceptResult = { mailMessageId: row.id, ticketId: ticket.id, ticketNumber: ticket.number, commentId, createdTicket: target.kind === "newTicket" };
@@ -574,7 +604,7 @@ export async function acceptMail(
   }
 }
 
-export type ProcessResult = { outcome: "ticket" | "reply" | "unassigned" | "ignored" | "bounce"; mailMessageId: string; ticketId: string | null; ticketNumber: number | null };
+export type ProcessResult = { outcome: "ticket" | "reply" | "forward_reply" | "unassigned" | "ignored" | "bounce"; mailMessageId: string; ticketId: string | null; ticketNumber: number | null };
 
 /** Klassifiziert eine eingelesene Nachricht und führt das Ergebnis aus. */
 export async function processParsedMail(deps: InboundDeps, mail: ParsedMail, options: { existing?: ExistingRow; force?: boolean; extraNotes?: string[] } = {}): Promise<ProcessResult> {
@@ -592,7 +622,7 @@ export async function processParsedMail(deps: InboundDeps, mail: ParsedMail, opt
       // Eingangsbestätigung nur bei regulärer Klassifikation – nicht, wenn ein Mitarbeiter eine aussortierte
       // (womöglich automatische) Nachricht ausdrücklich erneut verarbeiten lässt.
       const accepted = await acceptMail(deps, mail, decision.target, { existing: options.existing, extraNotes: options.extraNotes, acknowledge: !options.force });
-      return { outcome: accepted.createdTicket ? "ticket" : "reply", mailMessageId: accepted.mailMessageId, ticketId: accepted.ticketId, ticketNumber: accepted.ticketNumber };
+      return { outcome: accepted.createdTicket ? "ticket" : decision.target.kind === "forwardReply" ? "forward_reply" : "reply", mailMessageId: accepted.mailMessageId, ticketId: accepted.ticketId, ticketNumber: accepted.ticketNumber };
     }
   }
 }
@@ -685,14 +715,15 @@ async function recordInboundFailure(
 
 // ───────────────────────────── Synchronisation ─────────────────────────────
 
-export type MailSyncCounts = { fetched: number; tickets: number; replies: number; unassigned: number; ignored: number; bounces: number; failed: number; retried: number };
+export type MailSyncCounts = { fetched: number; tickets: number; replies: number; forwardReplies: number; unassigned: number; ignored: number; bounces: number; failed: number; retried: number };
 export type MailSyncResult = { state: "disabled" | "locked" | "inactive" | "ok" | "partial" | "error"; error?: string; counts: MailSyncCounts };
 
-const emptyCounts = (): MailSyncCounts => ({ fetched: 0, tickets: 0, replies: 0, unassigned: 0, ignored: 0, bounces: 0, failed: 0, retried: 0 });
+const emptyCounts = (): MailSyncCounts => ({ fetched: 0, tickets: 0, replies: 0, forwardReplies: 0, unassigned: 0, ignored: 0, bounces: 0, failed: 0, retried: 0 });
 
 function count(counts: MailSyncCounts, outcome: ProcessResult["outcome"]): void {
   if (outcome === "ticket") counts.tickets++;
   else if (outcome === "reply") counts.replies++;
+  else if (outcome === "forward_reply") counts.forwardReplies++;
   else if (outcome === "unassigned") counts.unassigned++;
   else if (outcome === "bounce") counts.bounces++;
   else counts.ignored++;

@@ -11,6 +11,7 @@ const STATUS_STYLE: Record<TicketStatus, string> = {
   NEW: "bg-accent text-accent-ink",
   OPEN: "bg-warn-soft text-warn",
   PENDING: "bg-violet-soft text-violet",
+  WAITING_THIRD_PARTY: "bg-accent-soft text-accent",
   ON_HOLD: "bg-surface-2 text-ink-2",
   SOLVED: "bg-ok-soft text-ok",
   CLOSED: "border border-line text-ink-3",

@@ -47,7 +47,7 @@ Jede Service-Funktion erhält als erstes Argument einen `Ctx` (`src/lib/context.
 | `events` | Transaktionale Outbox (fachliche Ereignisse) | `outbox.ts` |
 | `notifications` | Benachrichtigungen in der Anwendung | `service.ts` |
 | `users` | Benutzerverwaltung, Audit-Abfrage | `service.ts` |
-| `mail` | E-Mail-Anbindung: Adapter für Microsoft Graph, Eingang, Versand, manuelle Zuordnung, Postfach-Einstellungen, Antwortvorlagen (Abschnitt 9) | `graph.ts`, `inbound.ts`, `outbound.ts`, `compose.ts`, `triage.ts`, `admin.ts` |
+| `mail` | E-Mail-Anbindung: Adapter für Microsoft Graph, Eingang, Versand, Weiterleitung an Dritte, manuelle Zuordnung, Postfach-Einstellungen, Antwortvorlagen (Abschnitt 9) | `graph.ts`, `inbound.ts`, `outbound.ts`, `compose.ts`, `forward.ts`, `triage.ts`, `admin.ts` |
 | `lexware` | Kundenabgleich Lexware Office → ServiceDesk: Adapter für die Public API (nur lesend), Abbildung, Abgleich, Einstellungen mit verschlüsseltem API-Schlüssel (Abschnitt 12) | `client.ts`, `mapping.ts`, `sync.ts`, `admin.ts` |
 | `ai` | KI-Gateway: Anbieter (Bedrock, Anthropic, Azure OpenAI), Zulässigkeit, Protokoll und Kosten, Prompts, Datensparsamkeit, Ticket-Analyse, Embeddings, Verwaltung (Abschnitt 13) | `gateway.ts`, `providers.ts`, `policy.ts`, `prompt.ts`, `analysis.ts`, `indexing.ts`, `admin.ts` |
 | `knowledge` | Wissensartikel und KI-Entwurf aus einem Ticket (Abschnitt 13) | `service.ts`, `draft.ts` |
@@ -95,8 +95,8 @@ Fachliche Kernregeln sind doppelt abgesichert: in der Service-Schicht (mit verst
 | Ein Ticket verweist nur auf Ansprechpartner und Verträge desselben Kunden | Prüfung beim Anlegen und Ändern | Zusammengesetzte Fremdschlüssel `(contactId, organizationId)` und `(contractId, organizationId)` |
 | Nachrichten, Anhänge und Zeitbuchungen gehören zum Kunden ihres Tickets | `organizationId` wird vom Ticket übernommen | Zusammengesetzter Fremdschlüssel `(ticketId, organizationId)` |
 | Ein Ticket wechselt nie den Kunden | keine Funktion dafür | Trigger `Ticket_guard` |
-| Die Sichtbarkeit einer Nachricht (öffentlich/intern) ist unveränderlich | keine Funktion dafür | Trigger `Comment_guard` |
-| Interne Notizen werden nie per E-Mail versendet | Prüfung beim Vormerken und erneut vor dem Senden | Trigger `MailMessage_guard` (Abschnitt 9) |
+| Die Sichtbarkeit einer Nachricht (öffentlich/intern) und ihre Art (Weiterleitung) sind unveränderlich | keine Funktion dafür | Trigger `Comment_guard`; CHECK `Comment_forward_is_internal`, `Comment_forward_author` |
+| Interne Notizen werden nie per E-Mail versendet; Weiterleitungen an Dritte gehen nie an den Kunden | Prüfung beim Vormerken und erneut vor dem Senden | Trigger `MailMessage_guard` (Abschnitt 9) |
 | Nachrichten von Kontakten sind immer öffentlich | Zuordnung im Service | CHECK-Constraint |
 | Exportierte Zeitbuchungen sind gesperrt (kein Ändern, kein Löschen) | Statusprüfung | Trigger `TimeEntry_guard` |
 | Ein Exportstapel ändert sich nach dem Befüllen nicht mehr | keine Funktion dafür | Trigger `ExportBatch_guard` |
@@ -107,23 +107,23 @@ Fachliche Kernregeln sind doppelt abgesichert: in der Service-Schicht (mit verst
 | Höchstens ein Standardvertrag je Kunde, eine Standard-SLA-Richtlinie | Umschalten im Service | Partielle Unique-Indizes |
 | Für Kunden mit ausgeschalteter KI-Verarbeitung gibt es keine Embeddings; Umschalten entfernt sie sofort | Gateway und Job `ai.embeddings` (Abschnitt 13) | Trigger `SearchDocument_embedding_guard`, `Organization_ai_policy` |
 
-Trigger, CHECK-Constraints und partielle Indizes stehen in der Migration `20261012170100_integrity_and_search`, die der E-Mail-Anbindung in `20261013160000_mail`, die des Papierkorbs in `20261015120000_ticket_trash`, die der KI in `20261017090000_ai_core` – weil sie sich im Prisma-Schema nicht ausdrücken lassen.
+Trigger, CHECK-Constraints und partielle Indizes stehen in der Migration `20261012170100_integrity_and_search`, die der E-Mail-Anbindung in `20261013160000_mail`, die des Papierkorbs in `20261015120000_ticket_trash`, die der KI in `20261017090000_ai_core`, die der Weiterleitung an Dritte in `20261018090000_forward` – weil sie sich im Prisma-Schema nicht ausdrücken lassen.
 
 ### Ticketstatus
 
-Status: Neu, Offen, Wartet auf Kunde, Zurückgestellt, Gelöst, Geschlossen. Zwischen den Status darf frei gewechselt werden – mit drei festen Regeln:
+Status: Neu, Offen, Wartet auf Kunde, Wartet auf Dritte, Zurückgestellt, Gelöst, Geschlossen. Zwischen den Status darf frei gewechselt werden – mit drei festen Regeln:
 
 - Kein Weg zurück nach „Neu“.
 - „Geschlossen“ ist endgültig: keine Änderungen und keine öffentlichen Antworten mehr; interne Notizen und Zeitbuchungen bleiben möglich. Für neue Anliegen gibt es Folgetickets mit Verknüpfung. Die Oberfläche fragt vor dem Schließen nach.
 - Ein gelöstes Ticket lässt sich wieder öffnen, solange es nicht geschlossen ist.
 
-Automatik: Zuweisung oder öffentliche Antwort macht aus „Neu“ „Offen“. Wer antwortet oder ein nicht zugewiesenes Ticket löst, übernimmt es. Eine Kundennachricht – von Hand erfasst oder per E-Mail eingegangen – öffnet wartende, zurückgestellte und gelöste Tickets wieder. Lösen oder Schließen entfernt eine offene Wiedervorlage. Gelöste Tickets schließt der Worker nach `AUTO_CLOSE_SOLVED_AFTER_DAYS` Tagen.
+Automatik: Zuweisung oder öffentliche Antwort macht aus „Neu“ „Offen“. Wer antwortet oder ein nicht zugewiesenes Ticket löst, übernimmt es. Eine Kundennachricht – von Hand erfasst oder per E-Mail eingegangen – öffnet wartende, zurückgestellte und gelöste Tickets wieder. Die Antwort eines Dritten auf eine Weiterleitung öffnet nur Tickets im Status „Wartet auf Dritte“ wieder (MAIL.md, Abschnitt 6.7). Lösen oder Schließen entfernt eine offene Wiedervorlage. Gelöste Tickets schließt der Worker nach `AUTO_CLOSE_SOLVED_AFTER_DAYS` Tagen.
 
 ### SLA
 
 Eine Richtlinie definiert Geschäftszeiten (Zeitzone, Wochentage, Beginn/Ende) und je Priorität eine Reaktions- und eine Lösungsfrist in Geschäftsminuten. Maßgeblich ist die Richtlinie des Supportvertrags, sonst die Standard-Richtlinie. Die Berechnung (`tickets/sla.ts`) ist zeitzonen- und sommerzeitfest; ein Ende um 24:00 Uhr (durchgehende Geschäftszeit) ist zulässig.
 
-- **Pause:** In den Status „Wartet auf Kunde“ und „Zurückgestellt“ ruht die Lösungsfrist; die pausierte Geschäftszeit wird beim Fortsetzen aufaddiert. Die Frist für die erste Reaktion ruht nicht.
+- **Pause:** In den Status „Wartet auf Kunde“, „Wartet auf Dritte“ und „Zurückgestellt“ ruht die Lösungsfrist; die pausierte Geschäftszeit wird beim Fortsetzen aufaddiert. Die Frist für die erste Reaktion ruht nicht.
 - **Neuberechnung:** Prioritäts- oder Vertragswechsel berechnen die Fristen neu (ab Anlagezeitpunkt, zuzüglich pausierter Zeit).
 - **Zustände:** eingehalten, läuft, gefährdet, verletzt, pausiert. „Gefährdet“ heißt: weniger als 60 Minuten bis zur Reaktionsfrist bzw. weniger als 4 Stunden bis zur Lösungsfrist (Echtzeit). Gefährdete und verletzte Fristen meldet der Worker dem Bearbeiter je einmal.
 - **Fälligkeit** (`dueAt`) ist ein davon unabhängiges, manuell gesetztes Datum; der Worker meldet es beim Erreichen.
@@ -264,6 +264,7 @@ Das Modul `src/modules/mail` bindet ein gemeinsames Support-Postfach in Exchange
 | `inbound.ts` | Abgleich des Posteingangs, Klassifikation, Übernahme in Tickets, Unzustellbarkeitsberichte |
 | `headers.ts`, `subject.ts`, `addresses.ts`, `content.ts` | Erkennen automatischer Nachrichten, Ticketkennung im Betreff, Adressen und öffentliche E-Mail-Domains, Bereinigen und Begrenzen des Inhalts |
 | `compose.ts` | Empfänger prüfen, Betreff und Signatur bilden, E-Mail in der Transaktion der Antwort vormerken |
+| `forward.ts`, `forward-targets.ts` | Weiterleitung an Dritte: Empfänger (nie der Kunde), Zitate, Anhänge und Betreff „WG: … [SD-…]“, Vormerken; Angaben für den Editor; Weiterleitungsziele |
 | `acknowledgement.ts` | Eingangsbestätigung für neue Tickets aus E-Mails: Text mit Platzhaltern, Begrenzung je Adresse, Vormerken in der Transaktion des Eingangs |
 | `outbound.ts` | Versand als wiederaufsetzbare Zustandsmaschine, erneutes Senden |
 | `triage.ts` | Manuelle Bearbeitung: zuordnen, aussortieren, erneut verarbeiten |
@@ -288,7 +289,8 @@ erDiagram
 | `MailSyncState` | Je Postfach und Ordner die Fortsetzungsadresse der Delta-Abfrage |
 | `MailMessage` | Jede ein- oder ausgehende E-Mail: Richtung, Status mit Grund, Kennungen (unveränderliche Graph-ID, Message-ID, Unterhaltung, `In-Reply-To`, `References`), Absender, Empfänger, Betreff, bereinigter Inhalt (HTML und Text), Auswahl der Kopfzeilen, Zeitpunkte, Zuordnung (Kunde, Ticket, Nachricht), der Stand von Wiederholungen (`attempts`, `lastError`, `nextAttemptAt`, `sendRequestedAt`) und `isAcknowledgement` (automatische Eingangsbestätigung) |
 | `ReplyTemplate` | Antwortvorlagen (Stammdaten) |
-| Erweiterungen | `Ticket.ccEmails` (CC-Vorgabe für Antworten), `Notification.mailMessageId` und vier weitere Benachrichtigungsarten (`TICKET_CREATED_BY_EMAIL`, `CUSTOMER_REPLY`, `MAIL_UNASSIGNED`, `MAIL_DELIVERY_FAILED`) |
+| `ForwardTarget` | Weiterleitungsziele (Name → Adresse) für Weiterleitungen an Dritte |
+| Erweiterungen | `Ticket.ccEmails` (CC-Vorgabe für Antworten), `Notification.mailMessageId` und vier weitere Benachrichtigungsarten (`TICKET_CREATED_BY_EMAIL`, `CUSTOMER_REPLY`, `MAIL_UNASSIGNED`, `MAIL_DELIVERY_FAILED`); für Weiterleitungen `Comment.forward` (`FORWARD`, `FORWARD_REPLY`), `AuthorType.THIRD_PARTY`, `MailMessage.isForward` und `forwardAttachmentIds`, `NotificationType.FORWARD_REPLY`, Status `WAITING_THIRD_PARTY` |
 
 Eine eingegangene E-Mail hängt an der Nachricht (`Comment`), die aus ihr entstand; eine ausgehende an der öffentlichen Antwort, zu der sie gehört. Der Verlauf eines Tickets bleibt damit die Liste seiner Nachrichten – die E-Mail ist deren Transportbeleg.
 
@@ -349,6 +351,13 @@ Neues Ticket aus einer E-Mail, Eingangsbestätigung eingeschaltet (acknowledgeme
   └─ in der Transaktion, die das Ticket anlegt: Comment (PUBLIC, authorType SYSTEM, nicht im Suchindex)
                        + MailMessage (QUEUED, isAcknowledgement, nur an den Absender, ohne Signatur)
                        + Outbox-Ereignis mail.queued
+
+Weiterleitung an Dritte (forward.ts, MAIL.md Abschnitt 6.7)
+  └─ eine Transaktion: Comment (INTERNAL, forward = FORWARD) + MailMessage (QUEUED, isForward, nur an die
+                       bestätigten Empfänger – nie an Adressen des Kunden; Zitate und gewählte Anhänge des Tickets)
+                       + Audit ticket.forward + Outbox-Ereignis mail.queued
+     keine Änderung an erster Antwort, letzter Antwort, SLA-Fristen oder Bearbeiter; optional Status WAITING_THIRD_PARTY
+     Versand als neuer Entwurf (eigener Verlauf), Anhänge aus forwardAttachmentIds (beim Senden erneut auf das Ticket geprüft)
      höchstens eine je Adresse in 60 Minuten (sonst interne Systemnotiz); keine Änderung an Status, SLA,
      erster Antwort oder Bearbeiter; die E-Mail trägt zusätzlich X-Auto-Response-Suppress: All
 
@@ -386,6 +395,8 @@ Gesendet wird ein Entwurf statt eines einzelnen Sendeaufrufs, weil sich so jeder
 | Regel | Service | Datenbank |
 |---|---|---|
 | Interne Notizen können nicht per E-Mail versendet werden | Der Kern für Nachrichten lehnt den Versand für alles außer öffentlichen Antworten ab; das Vormerken prüft die Sichtbarkeit; der Worker prüft vor dem Senden erneut | Trigger `MailMessage_guard`: Eine ausgehende E-Mail braucht eine Nachricht mit `visibility = PUBLIC` desselben Tickets. Weil die Sichtbarkeit unveränderlich ist (`Comment_guard`), kann aus einer zulässigen Zuordnung keine unzulässige werden |
+| Eine Weiterleitung an Dritte ist die einzige ausgehende E-Mail zu einer internen Nachricht – und geht nie an den Kunden | `forwardTicket` erzeugt eine eigene Nachrichtenart (`Comment.forward = FORWARD`); `queueForwardMail` lehnt Ansprechpartner- und Domain-Adressen des Kunden ab; Zitate nur aus öffentlichen Nachrichten, Anhänge nur des Tickets; der Worker sendet nur, wenn die Nachricht eine Weiterleitung ist | Trigger `MailMessage_guard`: `isForward` verlangt eine Nachricht der Art `FORWARD` desselben Tickets und lehnt beim Anlegen (und bei geänderten Empfängern) jede Adresse eines Ansprechpartners oder einer E-Mail-Domain des Kunden ab; `isForward` einer ausgehenden E-Mail und die Art einer Nachricht sind unveränderlich (`Comment_guard`) |
+| Antworten auf Weiterleitungen sind keine Kundennachrichten | Zuordnung über den Antwortbezug zur Weiterleitung oder über Ticketkennung plus Absender = Empfänger einer Weiterleitung; Absender des Kunden: wie gewohnt Kundennachricht | CHECK `Comment_forward_author`: `THIRD_PARTY` schreibt nur interne `FORWARD_REPLY` |
 | Die Richtung einer E-Mail ändert sich nie | keine Funktion dafür | Trigger `MailMessage_guard` |
 | Eingang und Ausgang haben getrennte Statuswerte | Zustandsmaschinen | CHECK-Constraint `MailMessage_status_matches_direction` |
 | Eine E-Mail gehört zum Kunden ihres Tickets | `organizationId` wird vom Ticket übernommen | Zusammengesetzte Fremdschlüssel `(ticketId, organizationId)` und `(commentId, ticketId)`; CHECK-Constraints, damit kein Teil davon fehlen kann |

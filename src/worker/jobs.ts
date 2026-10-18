@@ -2,7 +2,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { workerCtx } from "@/lib/context";
 import { prisma } from "@/lib/db";
 import { env } from "@/lib/env";
-import { ACTIVE_STATUSES } from "@/lib/labels";
+import { ACTIVE_STATUSES, SLA_PAUSING_STATUSES } from "@/lib/labels";
 import { logger } from "@/lib/logger";
 import { cleanupOrphanAttachments } from "@/modules/attachments/service";
 import { failStaleAnalyses, queueAutoAnalysis } from "@/modules/ai/analysis";
@@ -110,7 +110,7 @@ export async function processFollowUps(now = new Date()): Promise<number> {
     try {
       // Reihenfolge: erst das Ticket wieder öffnen (idempotent), dann melden. Die Benachrichtigung dient als
       // Erledigt-Marke – schlägt das Öffnen fehl, wird beim nächsten Lauf alles erneut versucht.
-      if (ticket.status === "ON_HOLD" || ticket.status === "PENDING") {
+      if (SLA_PAUSING_STATUSES.includes(ticket.status)) {
         // followUpAt ausdrücklich beibehalten: der Mitarbeiter hakt die Wiedervorlage selbst ab.
         await systemUpdateTicket(workerCtx(), ticket.id, { status: "OPEN" }, now);
       }

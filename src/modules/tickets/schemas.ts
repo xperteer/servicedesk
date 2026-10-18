@@ -98,6 +98,24 @@ export const createCommentSchema = z.object({
 });
 export type CreateCommentInput = z.input<typeof createCommentSchema>;
 
+/**
+ * Weiterleitung an Dritte (`POST /tickets/:id/forward`). `to`/`cc` sind genau die Empfänger, die der Mitarbeiter sieht
+ * und bestätigt; der Kunde des Tickets ist als Empfänger ausgeschlossen (Service und Datenbank).
+ */
+export const forwardTicketSchema = z.object({
+  to: emailList(10).refine((list) => list.length > 0, "Für die Weiterleitung fehlt ein Empfänger im Feld „An“."),
+  cc: emailList(20).default([]),
+  /** Eigener Text (freiwillig). */
+  bodyHtml: z.string().max(500_000).default(""),
+  /** Zitierte Nachrichten: Kundennachrichten bzw. öffentliche Antworten dieses Tickets. */
+  quoteCommentIds: z.array(id).max(20).default([]),
+  /** Mitgesendete Anhänge dieses Tickets. */
+  attachmentIds: z.array(id).max(30).default([]),
+  /** Status auf „Wartet auf Dritte“ setzen (Lösungsfrist pausiert, bis der Dritte antwortet). */
+  setWaitingThirdParty: z.boolean().default(false),
+});
+export type ForwardTicketInput = z.input<typeof forwardTicketSchema>;
+
 export const bulkUpdateSchema = z.object({
   ticketIds: z.array(id).min(1).max(200),
   changes: z

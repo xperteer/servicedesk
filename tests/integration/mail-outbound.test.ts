@@ -353,7 +353,7 @@ describe("E-Mail-Versand: Eingaben", () => {
     // Die Jobs tun nichts und sprechen nicht mit Graph.
     fake.resetLog();
     const tokens = fake.tokenRequests;
-    expect(await syncMailbox()).toEqual({ state: "disabled", counts: { fetched: 0, tickets: 0, replies: 0, unassigned: 0, ignored: 0, bounces: 0, failed: 0, retried: 0 } });
+    expect(await syncMailbox()).toEqual({ state: "disabled", counts: { fetched: 0, tickets: 0, replies: 0, forwardReplies: 0, unassigned: 0, ignored: 0, bounces: 0, failed: 0, retried: 0 } });
     expect(await sendQueuedMail()).toEqual({ state: "disabled", counts: { sent: 0, failed: 0, retrying: 0, waiting: 0, finalized: 0 } });
     expect((await dispatchOutbox()).failed).toBe(0);
     expect(fake.requests).toHaveLength(0);

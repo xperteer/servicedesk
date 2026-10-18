@@ -68,9 +68,12 @@ export function wrapMailDocument(fragmentHtml: string): string {
   return `<!DOCTYPE html><html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"></head><body style="font-family:Segoe UI,Arial,sans-serif;font-size:11pt;color:#1f2933">${fragmentHtml}</body></html>`;
 }
 
-/** Jüngste E-Mail des Tickets, die zum Verlauf mit dem Kunden gehört (keine Zustellberichte, keine aussortierten Nachrichten). */
+/**
+ * E-Mails des Tickets, die zum Verlauf mit dem Kunden gehören (keine Zustellberichte, keine aussortierten Nachrichten,
+ * keine Weiterleitungen an Dritte und deren Antworten – die bilden einen eigenen Verlauf).
+ */
 export function threadMessagesWhere(ticketId: string): Prisma.MailMessageWhereInput {
-  return { ticketId, OR: [{ direction: "OUTBOUND" }, { direction: "INBOUND", status: "PROCESSED" }] };
+  return { ticketId, isForward: false, OR: [{ direction: "OUTBOUND" }, { direction: "INBOUND", status: "PROCESSED" }] };
 }
 
 async function threadSubject(db: Db, ticketId: string, excludeId?: string): Promise<string | null> {
@@ -82,8 +85,15 @@ async function threadSubject(db: Db, ticketId: string, excludeId?: string): Prom
   return latest?.subject ?? null;
 }
 
-async function recipientNames(db: Db, organizationId: string, addresses: string[]): Promise<MailAddress[]> {
+async function recipientNames(db: Db, organizationId: string, addresses: string[], forward = false): Promise<MailAddress[]> {
   if (addresses.length === 0) return [];
+  if (forward) {
+    // Weiterleitungen gehen an Dritte: Namen aus den gespeicherten Weiterleitungszielen (z. B. „SAP Support“).
+    const targets = await db.forwardTarget.findMany({ where: { address: { in: addresses } }, orderBy: [{ isActive: "desc" }, { sortOrder: "asc" }], select: { address: true, name: true } });
+    const names = new Map<string, string>();
+    for (const t of targets) if (!names.has(t.address)) names.set(t.address, t.name);
+    return addresses.map((address) => ({ address, name: names.get(address) ?? null }));
+  }
   const contacts = await db.contact.findMany({ where: { organizationId, email: { in: addresses, mode: "insensitive" } }, select: { email: true, firstName: true, lastName: true } });
   const names = new Map(contacts.map((c) => [c.email!.toLowerCase(), [c.firstName, c.lastName].filter(Boolean).join(" ")]));
   return addresses.map((address) => ({ address, name: names.get(address) ?? null }));
@@ -143,7 +153,8 @@ export async function outboundSubject(db: Db, ticket: { id: string; number: numb
 
 /**
  * Legt die ausgehende E-Mail an (Status QUEUED). Der Datenbank-Trigger `MailMessage_guard` lässt sie nur zu einer
- * öffentlichen Nachricht desselben Tickets zu.
+ * öffentlichen Nachricht desselben Tickets zu – bzw. als Weiterleitung nur zu einer Weiterleitungsnachricht und nie an
+ * Adressen des Kunden.
  */
 export async function insertOutboundMessage(
   tx: Tx,
@@ -157,6 +168,8 @@ export async function insertOutboundMessage(
     hasAttachments: boolean;
     now: Date;
     isAcknowledgement?: boolean;
+    /** Weiterleitung an Dritte mit den mitgesendeten Anhängen des Tickets (siehe `forward.ts`). */
+    forward?: { attachmentIds: string[] };
   },
 ): Promise<{ id: string }> {
   return tx.mailMessage.create({
@@ -166,8 +179,8 @@ export async function insertOutboundMessage(
       status: "QUEUED",
       fromAddress: input.mailbox.address,
       fromName: input.mailbox.displayName,
-      toRecipients: (await recipientNames(tx, input.ticket.organizationId, input.recipients.to)) as Prisma.InputJsonValue,
-      ccRecipients: (await recipientNames(tx, input.ticket.organizationId, input.recipients.cc)) as Prisma.InputJsonValue,
+      toRecipients: (await recipientNames(tx, input.ticket.organizationId, input.recipients.to, Boolean(input.forward))) as Prisma.InputJsonValue,
+      ccRecipients: (await recipientNames(tx, input.ticket.organizationId, input.recipients.cc, Boolean(input.forward))) as Prisma.InputJsonValue,
       subject: input.subject,
       bodyHtml: input.bodyHtml,
       bodyText: htmlToText(input.bodyHtml),
@@ -177,6 +190,7 @@ export async function insertOutboundMessage(
       commentId: input.commentId,
       nextAttemptAt: input.now,
       ...(input.isAcknowledgement ? { isAcknowledgement: true, createdAt: input.now } : {}),
+      ...(input.forward ? { isForward: true, forwardAttachmentIds: input.forward.attachmentIds } : {}),
     },
     select: { id: true },
   });

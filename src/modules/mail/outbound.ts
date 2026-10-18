@@ -16,7 +16,7 @@ import { normalizeMessageId } from "./headers";
 import { ensureMailbox, graphClient, MAIL_PAUSED_MESSAGE, mailConfig, requireMailConfig } from "./mailbox";
 
 /**
- * E-Mail-Versand öffentlicher Antworten als wiederaufsetzbare Zustandsmaschine:
+ * E-Mail-Versand öffentlicher Antworten (und Weiterleitungen an Dritte) als wiederaufsetzbare Zustandsmaschine:
  *
  *   QUEUED ──Entwurf anlegen──► SENDING ──Inhalt und Anhänge setzen──► Senden anfordern ──► SENT ──► Nachbereitung
  *
@@ -65,7 +65,7 @@ class SendFailure extends Error {
 }
 
 const outboundInclude = {
-  comment: { select: { id: true, visibility: true, authorUserId: true, attachments: { select: { id: true, fileName: true, mimeType: true, sizeBytes: true, storageKey: true }, orderBy: { createdAt: "asc" as const } } } },
+  comment: { select: { id: true, visibility: true, forward: true, authorUserId: true, attachments: { select: { id: true, fileName: true, mimeType: true, sizeBytes: true, storageKey: true }, orderBy: { createdAt: "asc" as const } } } },
   ticket: { select: { id: true, number: true, organizationId: true, assigneeId: true } },
 } satisfies Prisma.MailMessageInclude;
 type OutboundMessage = Prisma.MailMessageGetPayload<{ include: typeof outboundInclude }>;
@@ -126,6 +126,8 @@ async function finalizeSent(client: GraphMailClient, message: { id: string; grap
  * Postfach nicht mehr vorhanden, wird die nächstältere verwendet.
  */
 async function createDraftForThread(client: GraphMailClient, message: OutboundMessage, content: GraphDraftContent): Promise<{ id: string; reply: boolean }> {
+  // Weiterleitungen beginnen einen eigenen Verlauf mit dem Dritten – nie als Antwort auf eine E-Mail des Kunden.
+  if (message.isForward) return { id: (await client.createDraft(content, message.id, extraHeadersFor(message))).id, reply: false };
   const anchors = await prisma.mailMessage.findMany({
     where: {
       AND: [threadMessagesWhere(message.ticketId!), { OR: [{ direction: "INBOUND" }, { direction: "OUTBOUND", sentAt: { not: null }, status: { in: ["SENT", "FAILED"] } }] }],
@@ -232,7 +234,7 @@ async function runDelivery(client: GraphMailClient, message: OutboundMessage, no
   // Anhänge: Vorhandene zuerst entfernen (Antwortentwürfe übernehmen eingebettete Bilder der Vorlage; nach einem
   // Abbruch können bereits eigene Anhänge am Entwurf hängen), dann genau die Anhänge der Antwort anfügen.
   for (const existing of await client.listAttachments(graphId)) await client.deleteAttachment(graphId, existing.id);
-  for (const attachment of message.comment!.attachments) {
+  for (const attachment of await attachmentsToSend(message)) {
     await client.addAttachment(graphId, { name: attachment.fileName, contentType: attachment.mimeType, data: await readAttachmentData(attachment.storageKey) });
   }
 
@@ -253,6 +255,17 @@ async function runDelivery(client: GraphMailClient, message: OutboundMessage, no
     // (sonst würde erneut gesendet). Die Angaben werden in einem späteren Lauf nachgetragen.
     logger.warn({ err: describeMailError(err), mailMessageId: message.id }, "Angaben der gesendeten E-Mail konnten noch nicht nachgetragen werden");
   }
+}
+
+/**
+ * Anhänge der E-Mail: bei Antworten die der Antwort, bei Weiterleitungen die gewählten Anhänge des Tickets – erneut auf
+ * das Ticket geprüft (ein inzwischen fehlender Anhang wird übergangen statt eine fremde Datei zu senden).
+ */
+async function attachmentsToSend(message: OutboundMessage) {
+  if (!message.isForward) return message.comment!.attachments;
+  if (message.forwardAttachmentIds.length === 0) return [];
+  const rows = await prisma.attachment.findMany({ where: { id: { in: message.forwardAttachmentIds }, ticketId: message.ticketId! }, select: { id: true, fileName: true, mimeType: true, sizeBytes: true, storageKey: true } });
+  return message.forwardAttachmentIds.flatMap((id) => rows.filter((r) => r.id === id));
 }
 
 async function notifyFailure(db: Tx, message: OutboundMessage, reason: string, now: Date): Promise<void> {
@@ -309,9 +322,11 @@ async function deliver(client: GraphMailClient, messageId: string, now: Date, co
   if (!message || message.direction !== "OUTBOUND" || (message.status !== "QUEUED" && message.status !== "SENDING")) return;
   const progress: DeliveryProgress = { sendRequested: false };
   try {
-    // Dritte Sicherung nach Service und Datenbank-Trigger: Nur öffentliche Antworten verlassen das System.
-    if (!message.comment || message.comment.visibility !== "PUBLIC" || !message.ticketId) {
-      throw new SendFailure("Versand verweigert: Die Nachricht ist keine öffentliche Antwort eines Tickets.", true);
+    // Dritte Sicherung nach Service und Datenbank-Trigger: Nur öffentliche Antworten verlassen das System – und
+    // Weiterleitungen, die als solche angelegt wurden (eine gewöhnliche interne Notiz nie).
+    const allowed = message.isForward ? message.comment?.forward === "FORWARD" && message.comment.visibility === "INTERNAL" : message.comment?.visibility === "PUBLIC";
+    if (!message.comment || !allowed || !message.ticketId) {
+      throw new SendFailure(message.isForward ? "Versand verweigert: Die Nachricht ist keine Weiterleitung eines Tickets." : "Versand verweigert: Die Nachricht ist keine öffentliche Antwort eines Tickets.", true);
     }
     await runDelivery(client, message, now, counts, progress);
   } catch (err) {
@@ -407,6 +422,7 @@ export async function listOutboundMessages(ctx: Ctx, query: { status: "FAILED" |
       createdAt: true,
       commentId: true,
       isAcknowledgement: true,
+      isForward: true,
       ticket: { select: { id: true, number: true, subject: true, status: true, organization: { select: { id: true, name: true } } } },
     },
   });
@@ -427,6 +443,8 @@ export async function listOutboundMessages(ctx: Ctx, query: { status: "FAILED" |
       commentId: m.commentId,
       /** Automatische Eingangsbestätigung statt Antwort eines Mitarbeiters. */
       acknowledgement: m.isAcknowledgement,
+      /** Weiterleitung an Dritte statt Antwort an den Kunden. */
+      forward: m.isForward,
       ticket: m.ticket,
     })),
     nextCursor: rows.length > query.limit ? (page.at(-1)?.id ?? null) : null,
