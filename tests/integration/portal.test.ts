@@ -18,6 +18,7 @@ import { PORTAL_SESSION_COOKIE } from "@/lib/portal-host";
 import { createSession, SESSION_COOKIE } from "@/modules/auth/session";
 import { createKnowledgeArticle } from "@/modules/knowledge/service";
 import { updateContact } from "@/modules/organizations/service";
+import type * as EntraModule from "@/modules/portal/entra";
 import { completePortalLogin, PortalLoginDenied, type PortalProfile } from "@/modules/portal/entra";
 import { resolvePortalContact } from "@/modules/portal/login";
 import { portalLoginLimiter } from "@/modules/portal/rate-limits";
@@ -29,7 +30,7 @@ import { html, seedFixtures, type Fixtures } from "./helpers";
 import { PNG, publicReply, ticketInput } from "./mail-helpers";
 
 vi.mock("@/modules/portal/entra", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/modules/portal/entra")>();
+  const actual = await importOriginal<typeof EntraModule>();
   return { ...actual, completePortalLogin: vi.fn() };
 });
 
