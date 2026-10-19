@@ -15,7 +15,7 @@ import { apiFetch } from "@/lib/client/api";
 import { useMailStatus, useTicketMail } from "@/lib/client/mail";
 import { invalidateTicket, showError, useMeta, useOrganizationOptions, useUpdateTicket, type TicketDto } from "@/lib/client/queries";
 import { formatDateTime, fromLocalInputValue, toLocalInputValue } from "@/lib/format";
-import { CHANNEL_LABEL, LINK_LABEL, LINK_LABEL_INVERSE, PRIORITY_LABEL, PRIORITY_ORDER, STATUS_LABEL, STATUS_ORDER } from "@/lib/labels";
+import { CHANNEL_LABEL, LINK_LABEL, LINK_LABEL_INVERSE, PORTAL_PRIORITY_LABEL, PRIORITY_LABEL, PRIORITY_ORDER, STATUS_LABEL, STATUS_ORDER } from "@/lib/labels";
 import { parseRecipientInput } from "@/lib/mail-ui";
 import { toast } from "sonner";
 
@@ -144,6 +144,13 @@ export function TicketProperties({ ticket, onLink }: { ticket: TicketDto; onLink
             renderValue={() => <PriorityMark priority={ticket.priority} />}
           />
         </Row>
+        {ticket.requestedPriority ? (
+          <Row label="Wunsch des Kunden" hint="Dringlichkeit, die der Kunde beim Eröffnen im Kundenportal angegeben hat – die Priorität legen Sie fest.">
+            <span className="text-[12px] text-ink-2" data-testid="requested-priority">
+              {PORTAL_PRIORITY_LABEL[ticket.requestedPriority]} ({PRIORITY_LABEL[ticket.requestedPriority]})
+            </span>
+          </Row>
+        ) : null}
         <Row label="Bearbeiter">
           <Picker
             variant="inline"
@@ -216,7 +223,7 @@ export function TicketProperties({ ticket, onLink }: { ticket: TicketDto; onLink
             variant="inline"
             label="Kanal"
             disabled={closed}
-            options={(["MANUAL", "PHONE", "EMAIL"] as TicketChannel[]).map((c) => ({ value: c, label: CHANNEL_LABEL[c] }))}
+            options={(["MANUAL", "PHONE", "EMAIL", ...(ticket.channel === "PORTAL" ? ["PORTAL"] : [])] as TicketChannel[]).map((c) => ({ value: c, label: CHANNEL_LABEL[c] }))}
             value={ticket.channel}
             onChange={(v) => v && v !== ticket.channel && patch({ channel: v as TicketChannel })}
           />

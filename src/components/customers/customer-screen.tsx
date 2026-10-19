@@ -169,6 +169,11 @@ export function CustomerScreen({ id }: { id: string }) {
                             {c.name}
                             {c.isPrimary ? <Star className="size-3.5 fill-warn text-warn" aria-label="Hauptansprechpartner" /> : null}
                             {!c.isActive ? <span className="text-[12px] font-normal">inaktiv</span> : null}
+                            {c.portalAccess ? (
+                              <span className="rounded bg-accent-soft px-1.5 py-px text-[11px] font-medium text-accent" title={c.portalSeesAllCompanyTickets ? "Zugang zum Kundenportal – sieht alle Tickets der Firma" : "Zugang zum Kundenportal – sieht eigene Tickets"}>
+                                Portal
+                              </span>
+                            ) : null}
                           </span>
                         </td>
                         <td className="hidden text-ink-2 sm:table-cell">{c.position ?? "–"}</td>
@@ -187,6 +192,28 @@ export function CustomerScreen({ id }: { id: string }) {
                 </table>
               )}
             </Section>
+
+            {org.contacts.some((c) => c.portalAccess) ? (
+              <Section title="Kundenportal">
+                <ul aria-label="Benutzer des Kundenportals">
+                  {org.contacts
+                    .filter((c) => c.portalAccess)
+                    .map((c) => (
+                      <li key={c.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-0.5 border-b border-line px-4 py-2.5 last:border-b-0">
+                        <span className={cn("font-medium", !c.isActive && "text-ink-3")}>
+                          {c.name}
+                          <span className="ml-2 font-normal text-ink-3">{c.email}</span>
+                        </span>
+                        <span className="text-[12px] text-ink-3">
+                          {c.portalSeesAllCompanyTickets ? "alle Tickets der Firma" : "eigene Tickets"} ·{" "}
+                          {c.portalLastLoginAt ? `zuletzt angemeldet ${formatRelative(c.portalLastLoginAt)}` : "noch nicht angemeldet"}
+                          {!c.isActive ? " · inaktiv (kein Zugang)" : null}
+                        </span>
+                      </li>
+                    ))}
+                </ul>
+              </Section>
+            ) : null}
 
             <Section
               title="Supportverträge"

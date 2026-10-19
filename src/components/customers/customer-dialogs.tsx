@@ -10,9 +10,10 @@ import { Dialog, DialogContent, DialogFooter } from "@/components/ui/overlays";
 import type { ContractStatus, QuotaPeriod, RoundingMode } from "@/generated/prisma/enums";
 import { apiFetch } from "@/lib/client/api";
 import { useCan, useMeta, type OrganizationDto } from "@/lib/client/queries";
-import { localDayKey, parseMoneyToCents } from "@/lib/format";
+import { formatDateTime, localDayKey, parseMoneyToCents } from "@/lib/format";
 import { CONTRACT_STATUS_LABEL, QUOTA_PERIOD_LABEL, ROUNDING_LABEL } from "@/lib/labels";
 import type { ContactInput, ContractInput, OrganizationInput } from "@/modules/organizations/schemas";
+import { cn } from "@/lib/utils";
 
 const euro = (cents: number | null | undefined) => (cents == null ? "" : (cents / 100).toFixed(2).replace(".", ","));
 
@@ -157,6 +158,8 @@ function ContactForm({ onOpenChange, organizationId, contact }: { open: boolean;
       notes: contact?.notes ?? "",
       isPrimary: contact?.isPrimary ?? false,
       isActive: contact?.isActive ?? true,
+      portalAccess: contact?.portalAccess ?? false,
+      portalSeesAllCompanyTickets: contact?.portalSeesAllCompanyTickets ?? false,
     }),
     [contact],
   );
@@ -175,6 +178,8 @@ function ContactForm({ onOpenChange, organizationId, contact }: { open: boolean;
         notes: form.notes || null,
         isPrimary: form.isPrimary,
         isActive: form.isActive,
+        portalAccess: form.portalAccess,
+        portalSeesAllCompanyTickets: form.portalAccess && form.portalSeesAllCompanyTickets,
       };
       return contact ? apiFetch(`/api/v1/contacts/${contact.id}`, { method: "PATCH", body }) : apiFetch(`/api/v1/organizations/${organizationId}/contacts`, { method: "POST", body });
     },
@@ -220,6 +225,24 @@ function ContactForm({ onOpenChange, organizationId, contact }: { open: boolean;
           </label>
         ) : null}
       </div>
+      <fieldset className="rounded-md border border-line px-3 py-2.5">
+        <legend className="px-1 text-[12px] font-medium text-ink-2">Kundenportal</legend>
+        <div className="space-y-1.5">
+          <label className="flex items-center gap-2">
+            <Checkbox checked={form.portalAccess} onChange={(e) => set("portalAccess", e.target.checked)} /> Zugang zum Kundenportal
+          </label>
+          <label className={cn("flex items-center gap-2", !form.portalAccess && "text-ink-3")}>
+            <Checkbox checked={form.portalAccess && form.portalSeesAllCompanyTickets} disabled={!form.portalAccess} onChange={(e) => set("portalSeesAllCompanyTickets", e.target.checked)} /> Sieht alle Tickets der Firma
+          </label>
+          <p className="text-[12px] text-ink-3">
+            Anmeldung mit dem Microsoft-Geschäftskonto zur obigen E-Mail-Adresse. Ohne „alle Tickets“ sieht der Ansprechpartner nur seine eigenen.
+            {contact?.portalAccess ? (contact.portalLastLoginAt ? ` Zuletzt angemeldet: ${formatDateTime(contact.portalLastLoginAt)}.` : " Noch nicht angemeldet.") : null}
+          </p>
+          {contact?.portalLinked && form.email.trim().toLowerCase() !== (contact.email ?? "").toLowerCase() ? (
+            <p className="text-[12px] text-warn">Mit der neuen E-Mail-Adresse wird die Verknüpfung mit dem bisherigen Microsoft-Konto aufgehoben.</p>
+          ) : null}
+        </div>
+      </fieldset>
       <ErrorNote error={save.error} />
       <DialogFooter>
         <Button variant="ghost" onClick={() => onOpenChange(false)}>Abbrechen</Button>

@@ -65,7 +65,8 @@ const ORGS = [
     address: "Industriestraße 14\n41460 Neuss",
     technicalNotes: "SAP Business One 10.0 FP 2305 auf SAP HANA 2.0 SPS 06\nB1if 2.0 (integrierter Server), 14 Szenarien\nEDI: AS2 über eigenen Konverter, Partner: 3 Großkunden\nFernzugriff: VPN + RDP auf SRV-SAP01",
     contacts: [
-      { key: "mueller_weber", firstName: "Sabine", lastName: "Weber", email: "s.weber@mueller-maschinenbau.example", phone: "+49 2131 555011", position: "IT-Leitung", isPrimary: true },
+      // Mit Zugang zum Kundenportal (alle Tickets der Firma) – zum Ausprobieren über die Entwicklungs-Anmeldung des Portals.
+      { key: "mueller_weber", firstName: "Sabine", lastName: "Weber", email: "s.weber@mueller-maschinenbau.example", phone: "+49 2131 555011", position: "IT-Leitung", isPrimary: true, portalAccess: true, portalSeesAllCompanyTickets: true },
       { key: "mueller_koch", firstName: "Tobias", lastName: "Koch", email: "t.koch@mueller-maschinenbau.example", position: "Leiter Versand" },
     ],
     contract: { name: "Wartungsvertrag Premium", number: "WV-2024-010", sla: "Premium", rate: 13500, included: 600, period: "MONTH" as const },

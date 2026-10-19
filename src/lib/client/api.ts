@@ -25,7 +25,7 @@ function buildUrl(path: string, query?: Options["query"]): string {
   return qs ? `${path}?${qs}` : path;
 }
 
-async function toError(res: Response): Promise<ApiError> {
+export async function toError(res: Response): Promise<ApiError> {
   let message = `Anfrage fehlgeschlagen (${res.status}).`;
   let code = "http_error";
   let details: unknown;
