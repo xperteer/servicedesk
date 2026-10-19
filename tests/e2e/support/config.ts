@@ -31,6 +31,9 @@ export const E2E = {
   redisUrl: process.env.E2E_REDIS_URL ?? "redis://localhost:6379/15",
   storageDir: process.env.E2E_STORAGE_DIR ?? "./storage/e2e",
   mailbox: "support@xperteer.example",
+  /** Eigener Host des Kundenportals (Chromium löst *.localhost selbst zur eigenen Maschine auf). */
+  portalHostname: "portal.localhost",
+  portalURL: `http://portal.localhost:${PORT}`,
 } as const;
 
 /** Umgebungsvariablen, mit denen Anwendung und Worker den Graph-Nachbau statt Microsoft Graph ansprechen (nur Tests). */

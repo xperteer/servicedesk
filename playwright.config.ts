@@ -8,7 +8,7 @@ import { appEnv, E2E, mailEnv } from "./tests/e2e/support/config";
  * Gestartet werden:
  *  - der Hilfsprozess `tests/e2e/support/mail-stack.ts`: Nachbau von Microsoft Graph (nur für Tests) und der echte
  *    Worker, der wie im Betrieb über Redis (E2E_REDIS_URL) abruft und sendet;
- *  - die Anwendung mit E-Mail-Anbindung (Projekt „chromium“);
+ *  - die Anwendung mit E-Mail-Anbindung und eigenem Host des Kundenportals (portal.localhost; Projekt „chromium“);
  *  - dieselbe Anwendung ohne `MAIL_MAILBOX` (Projekt „ohne-e-mail“): Dort verhält sie sich wie vor Phase 2.
  */
 process.env.E2E_DATABASE_URL = E2E.databaseUrl;
@@ -44,7 +44,7 @@ export default defineConfig({
       url: `${E2E.baseURL}/api/health`,
       reuseExistingServer: false,
       timeout: 60_000,
-      env: { ...appEnv(), ...mailEnv(), APP_URL: E2E.baseURL },
+      env: { ...appEnv(), ...mailEnv(), APP_URL: E2E.baseURL, PORTAL_HOSTNAME: E2E.portalHostname },
     },
     {
       command: `npx next start -p ${E2E.portNoMail}`,
