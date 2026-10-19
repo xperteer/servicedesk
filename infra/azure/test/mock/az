@@ -428,6 +428,18 @@ elif cmd == "vm run-command invoke":
             mail_client = config.get("MAIL_GRAPH_CLIENT_ID", "")
             if config.get("MAIL_GRAPH_CLIENT_SECRET") and not mail_client:
                 message("", "\nSERVICEDESK_INSTALL_FAILED: MAIL_GRAPH_CLIENT_SECRET ist nur zusammen mit MAIL_GRAPH_CLIENT_ID zulässig.", 1)
+            # Kundenportal: dieselben Prüfungen wie read_portal_config in infra/host/install.sh.
+            portal_host = config.get("PORTAL_HOSTNAME", "").lower()
+            portal_client = config.get("PORTAL_ENTRA_CLIENT_ID", "") if portal_host else ""
+            portal_secret = ""
+            if portal_host:
+                if not re.fullmatch(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?", portal_host) or portal_host == config["APP_HOSTNAME"]:
+                    message("", "\nSERVICEDESK_INSTALL_FAILED: PORTAL_HOSTNAME ist ungültig", 1)
+                if not portal_client:
+                    message("", "\nSERVICEDESK_INSTALL_FAILED: Zu PORTAL_HOSTNAME gehört PORTAL_ENTRA_CLIENT_ID", 1)
+                portal_secret = config.get("PORTAL_ENTRA_CLIENT_SECRET") or (host.get("portal_secret", "") if host and host.get("portal_client") == portal_client else "")
+                if not portal_secret:
+                    message("", "\nSERVICEDESK_NEED_PORTAL_CLIENT_SECRET\n\nSERVICEDESK_INSTALL_FAILED: Für die App-Registrierung des Kundenportals liegt auf diesem Host kein Clientschlüssel vor.", 1)
             mail_secret = ""
             if mailbox and mail_client:
                 mail_secret = config.get("MAIL_GRAPH_CLIENT_SECRET") or (host.get("mail_secret", "") if host and host.get("mail_client") == mail_client else "")
@@ -438,7 +450,8 @@ elif cmd == "vm run-command invoke":
                 message("", "\nSERVICEDESK_NEED_CLIENT_SECRET\n\nSERVICEDESK_INSTALL_FAILED: Für die App-Registrierung liegt auf diesem Host kein Clientschlüssel vor.", 1)
             install_failure()
             put("host", "env", {"client": config["ENTRA_CLIENT_ID"], "secret": secret, "hostname": config["APP_HOSTNAME"],
-                                "mailbox": mailbox, "mail_client": mail_client if mailbox else "", "mail_secret": mail_secret})
+                                "mailbox": mailbox, "mail_client": mail_client if mailbox else "", "mail_secret": mail_secret,
+                                "portal": portal_host, "portal_client": portal_client, "portal_secret": portal_secret})
             put("host", "install.conf", raw.decode())
             hostname = config["APP_HOSTNAME"]
         else:
@@ -658,10 +671,24 @@ elif cmd in ("ad app create", "ad app update"):
             fail("Die App-Registrierung für das Ausrollen braucht keine Umleitungs-URI")
         if query != "appId":
             fail("ad app create: erwartet --query appId")
-    elif not re.fullmatch(r"https://[a-z0-9.-]+/api/auth/callback", redirect or ""):
+    portal_app = re.fullmatch(r"https://[a-z0-9.-]+/api/portal/auth/callback", redirect or "") is not None
+    if portal_app:
+        # Kundenportal: Geschäftskonten beliebiger Mandanten, als Berechtigungen nur openid, profile und email.
+        if opt("--sign-in-audience") != "AzureADMultipleOrgs":
+            fail("Das Kundenportal braucht den Kontotyp AzureADMultipleOrgs (keine privaten Konten)")
+        source = opt("--required-resource-accesses", default="")
+        if not source.startswith("@"):
+            fail("Berechtigungen des Kundenportals: erwartet --required-resource-accesses @datei")
+        with open(source[1:], encoding="utf-8") as handle:
+            access = json.load(handle)
+        scopes = sorted((r["resourceAppId"], a["id"], a["type"]) for r in access for a in r["resourceAccess"])
+        graph = "00000003-0000-0000-c000-000000000000"
+        if scopes != sorted([(graph, "37f7f235-527c-4136-accd-4a02d197296e", "Scope"), (graph, "14dad69e-099b-42c9-810b-d002981feec1", "Scope"), (graph, "64a6cdd6-aab1-4aaf-94b8-3cc8405e90d0", "Scope")]):
+            fail(f"Kundenportal: unerwartete Berechtigungen {scopes}")
+    elif not deploy_app and not re.fullmatch(r"https://[a-z0-9.-]+/api/auth/callback", redirect or ""):
         fail(f"Unerwartete Umleitungs-URI: {redirect}")
     if cmd.endswith("create"):
-        if opt("--sign-in-audience") != "AzureADMyOrg":
+        if not portal_app and opt("--sign-in-audience") != "AzureADMyOrg":
             fail("Anmeldung muss auf den eigenen Mandanten beschränkt sein")
         same = [a for a in entra_apps() if a["displayName"] == opt("--display-name")]
         if len(same) > 1:
@@ -674,7 +701,7 @@ elif cmd in ("ad app create", "ad app update"):
         else:
             count = int(get("entra", "count")) + 1 if has("entra", "count") else 1
             put("entra", "count", str(count))
-            app = {"appId": f"99999999-8888-7777-6666-{count:012d}", "displayName": opt("--display-name"), "redirect": redirect, "secrets": []}
+            app = {"appId": f"99999999-8888-7777-6666-{count:012d}", "displayName": opt("--display-name"), "redirect": redirect, "secrets": [], "audience": opt("--sign-in-audience")}
     else:
         if not has("entra", "app-" + opt("--id")):
             fail("App-Registrierung nicht gefunden", 3)

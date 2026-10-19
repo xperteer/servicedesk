@@ -27,7 +27,8 @@ export MOCK_PLAIN_SECRET=1
 export SD_SETTINGS_FILE="$SCRATCH/leer.env"
 unset SD_APP_HOSTNAME SD_ADMIN_EMAILS SD_ENTRA_CLIENT_ID SD_ENTRA_CLIENT_SECRET SD_ROTATE_SECRETS SD_RESOURCE_GROUP SD_PREFIX SD_LOCATION \
   SD_DNS_LABEL SD_SSH_SOURCE SD_VM_SIZE SD_VM_DISK_GB SD_TLS_MODE SD_ACME_EMAIL SD_BACKUP_RETENTION_DAYS SD_MAX_UPLOAD_MB SD_LOG_LEVEL \
-  SD_MAIL_MAILBOX SD_MAIL_TICKET_TAG SD_MAIL_SYNC_INTERVAL_SECONDS SD_MAIL_MAX_ATTACHMENTS_MB SD_MAIL_GRAPH_TENANT_ID SD_MAIL_GRAPH_CLIENT_ID SD_MAIL_GRAPH_CLIENT_SECRET
+  SD_MAIL_MAILBOX SD_MAIL_TICKET_TAG SD_MAIL_SYNC_INTERVAL_SECONDS SD_MAIL_MAX_ATTACHMENTS_MB SD_MAIL_GRAPH_TENANT_ID SD_MAIL_GRAPH_CLIENT_ID SD_MAIL_GRAPH_CLIENT_SECRET \
+  SD_PORTAL_HOSTNAME SD_PORTAL_APP_NAME SD_PORTAL_ENTRA_CLIENT_ID SD_PORTAL_ENTRA_CLIENT_SECRET
 
 # Das Skript packt den eingecheckten Stand. Damit der Trockenlauf auch mit nicht eingecheckten Änderungen
 # den aktuellen Stand prüft, arbeitet er auf einer Kopie des Arbeitsverzeichnisses (ohne Git).
@@ -329,6 +330,63 @@ ok "scheitert das update, wird das gemeldet – die bisherige Version läuft wei
 run deploy || fail "deploy ohne SD_MAIL_MAILBOX schlägt fehl"
 [[ "$(grep -c '^MAIL_' "$MOCK_AZ_STATE/host/install.conf" || true)" == "0" && -z "$(host_kept mailbox)" && -z "$(host_kept mail_secret)" ]] || fail "deploy ohne SD_MAIL_MAILBOX schaltet die E-Mail-Anbindung nicht aus"
 ok "update behält die E-Mail-Einstellungen; ein deploy ohne SD_MAIL_MAILBOX schaltet die Anbindung aus und entfernt den Schlüssel des Postfachs"
+
+echo "Kundenportal"
+portal_tag() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["tags"].get("servicedeskPortalAppId", ""))' "$MOCK_AZ_STATE/group/$1"; }
+reset_log
+[[ "$(grep -c '^PORTAL_' "$MOCK_AZ_STATE/host/install.conf" || true)" == "0" && "$(calls 'portal')" == "0" ]] || fail "ohne SD_PORTAL_HOSTNAME erhält der Host PORTAL_-Angaben"
+SD_PORTAL_HOSTNAME="https://support.xperteer.example" run deploy && fail "Hostname mit https:// muss abgelehnt werden"
+said "SD_PORTAL_HOSTNAME" || fail "Meldung nennt SD_PORTAL_HOSTNAME nicht"
+SD_PORTAL_HOSTNAME="$FQDN" run deploy && fail "das Portal unter der Adresse der Anwendung muss abgelehnt werden"
+said "unterscheiden" || fail "Hinweis auf einen eigenen Namen fehlt"
+SD_PORTAL_ENTRA_CLIENT_ID="abcdef01-2345-6789-abcd-ef0123456789" SD_PORTAL_HOSTNAME=support.xperteer.example run deploy && fail "Anwendungs-ID ohne Schlüssel muss abgelehnt werden"
+[[ "$(calls '"ad", "app", "create"')" == "0" && "$(calls '"credential", "reset"')" == "0" ]] || fail "trotz ungültiger Angaben wurde eine Registrierung angelegt"
+ok "SD_PORTAL_HOSTNAME: ungültige Namen, der Name der Anwendung und eine Anwendungs-ID ohne Schlüssel werden abgelehnt"
+
+SD_PORTAL_HOSTNAME=Support.Xperteer.Example run deploy || fail "deploy mit Kundenportal schlägt fehl"
+PORTAL_APP="$(portal_tag rg-servicedesk)"
+[[ -n "$PORTAL_APP" && "$PORTAL_APP" != "$APP_1" ]] || fail "die App-Registrierung des Portals ist nicht an der Ressourcengruppe vermerkt"
+[[ "$(entra "$PORTAL_APP" 'd["displayName"]')" == "xperteer Support-Portal" && "$(entra "$PORTAL_APP" 'd["audience"]')" == "AzureADMultipleOrgs" ]] || fail "Name oder Kontotyp der Registrierung des Portals falsch"
+[[ "$(entra "$PORTAL_APP" 'd["redirect"]')" == "https://support.xperteer.example/api/portal/auth/callback" && "$(entra "$PORTAL_APP" 'len(d["secrets"])')" == "1" ]] || fail "Umleitungs-URI oder Clientschlüssel des Portals falsch"
+[[ "$(entra "$APP_1" 'd["redirect"]')" == "https://${FQDN}/api/auth/callback" ]] || fail "die Registrierung der Mitarbeiter wurde verändert"
+[[ "$(conf PORTAL_HOSTNAME)" == "support.xperteer.example" && "$(conf PORTAL_ENTRA_CLIENT_ID)" == "$PORTAL_APP" && -n "$(conf PORTAL_ENTRA_CLIENT_SECRET)" && "$(host_kept portal_secret)" == "$(conf PORTAL_ENTRA_CLIENT_SECRET)" ]] ||
+  fail "Hostname, Registrierung oder Schlüssel des Portals kommen nicht beim Host an"
+grep -q "Echt.Wirkender" "$MOCK_AZ_STATE/calls.log" && fail "Clientschlüssel des Portals steht auf einer Befehlszeile"
+{ said "Kundenportal:         https://support.xperteer.example" && said "support.xperteer.example CNAME ${FQDN}" && said "docs/PORTAL.md"; } || fail "Übersicht, DNS-Hinweis oder Verweis auf docs/PORTAL.md fehlen"
+ok "SD_PORTAL_HOSTNAME: eigene App-Registrierung (mehrere Mandanten, nur openid, profile, email), Schlüssel und Hostname gehen an den Host; Hinweis auf den DNS-Eintrag"
+
+reset_log
+SD_PORTAL_HOSTNAME=support.xperteer.example run deploy || fail "wiederholtes deploy mit Kundenportal schlägt fehl"
+[[ "$(calls '"ad", "app", "create"')" == "0" && "$(calls '"credential", "reset"')" == "0" && "$(calls "\"ad\", \"app\", \"update\", \"--id\", \"$PORTAL_APP\"")" == "1" ]] || fail "wiederholtes deploy legt neu an oder erzeugt Schlüssel"
+[[ -z "$(conf PORTAL_ENTRA_CLIENT_SECRET)" && -n "$(host_kept portal_secret)" ]] || fail "der Host behält den Schlüssel des Portals nicht"
+run update || fail "update mit Kundenportal schlägt fehl"
+[[ "$(host_kept portal)" == "support.xperteer.example" ]] || fail "update verändert die Einstellungen des Portals"
+python3 - "$MOCK_AZ_STATE/host/env" <<'PY2'
+import json, sys
+env = json.load(open(sys.argv[1]))
+env["portal_secret"] = ""
+json.dump(env, open(sys.argv[1], "w"))
+PY2
+reset_log
+SD_PORTAL_HOSTNAME=support.xperteer.example run deploy || fail "deploy mit verlorenem Schlüssel des Portals schlägt fehl"
+[[ "$(calls '"credential", "reset", "--id", "'"$PORTAL_APP"'"')" == "1" && "$(entra "$PORTAL_APP" 'len(d["secrets"])')" == "1" && -n "$(host_kept portal_secret)" ]] || fail "fehlender Schlüssel des Portals wird nicht ersetzt (oder der alte nicht entfernt)"
+ok "wiederholbar: Registrierung abgeglichen, Schlüssel bleibt auf dem Host; fehlt er dort, entsteht ein neuer und der alte wird entfernt"
+
+run deploy || fail "deploy ohne SD_PORTAL_HOSTNAME schlägt fehl"
+[[ "$(grep -c '^PORTAL_' "$MOCK_AZ_STATE/host/install.conf" || true)" == "0" && -z "$(host_kept portal)" && -z "$(host_kept portal_secret)" ]] || fail "deploy ohne SD_PORTAL_HOSTNAME schaltet das Portal nicht aus"
+said "Kundenportal:         ausgeschaltet" || fail "Übersicht nennt das Portal nicht als ausgeschaltet"
+ok "ein deploy ohne SD_PORTAL_HOSTNAME schaltet das Portal aus und entfernt dessen Schlüssel vom Host"
+
+cp -a "$MOCK_AZ_STATE" "$SCRATCH/zustand-vor-portal"
+SD_RESOURCE_GROUP=rg-portal SD_PREFIX=pp SD_PORTAL_HOSTNAME=portal.kunde.example run deploy || fail "deploy einer zweiten Umgebung mit Portal schlägt fehl"
+OTHER_PORTAL="$(portal_tag rg-portal)"
+[[ -n "$OTHER_PORTAL" && "$OTHER_PORTAL" != "$PORTAL_APP" && "$(entra "$OTHER_PORTAL" 'd["displayName"]')" == "xperteer Support-Portal (rg-portal)" ]] || fail "zweite Umgebung: eigene Registrierung des Portals fehlt"
+SD_RESOURCE_GROUP=rg-portal SD_PREFIX=pp run destroy || fail "destroy der zweiten Umgebung schlägt fehl"
+[[ "$(calls "\"ad\", \"app\", \"delete\", \"--id\", \"$OTHER_PORTAL\"")" == "1" && "$(calls "\"ad\", \"app\", \"delete\", \"--id\", \"$PORTAL_APP\"")" == "0" ]] || fail "destroy entfernt die Registrierung des Portals nicht (oder die einer anderen Umgebung)"
+ok "destroy entfernt auch die App-Registrierung des Kundenportals – nur die der eigenen Umgebung"
+# Die Attrappe führt Maschinen und Gruppen nicht getrennt genug: Danach gilt wieder der zuvor gesicherte Zustand.
+rm -rf "$MOCK_AZ_STATE"
+mv "$SCRATCH/zustand-vor-portal" "$MOCK_AZ_STATE"
 
 # Eingecheckter Stand: Aus einem Git-Verzeichnis wird nur ausgerollt, was eingecheckt ist.
 git -C "$COPY" init -q

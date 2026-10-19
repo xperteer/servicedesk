@@ -154,6 +154,8 @@ init_common_settings() {
   TAG_ENTRA_APP="servicedeskEntraAppId"
   TAG_DEPLOY_APP="servicedeskDeployAppId"
   TAG_DEPLOY_ROLE="servicedeskDeployRoleId"
+  # App-Registrierung des Kundenportals (servicedesk-vm.sh mit SD_PORTAL_HOSTNAME, docs/PORTAL.md).
+  TAG_PORTAL_APP="servicedeskPortalAppId"
 
   # Interne Zustände – bewusst hier belegt, damit gleichnamige Variablen aus der aufrufenden Shell
   # niemals übernommen werden.
@@ -164,6 +166,12 @@ init_common_settings() {
   ENTRA_SECRET_RENEWED=0
   ENTRA_APP_CREATED=0
   ENTRA_EXTERNAL=0
+  PORTAL_CLIENT_ID=""
+  PORTAL_CLIENT_SECRET=""
+  PORTAL_OLD_KEYS=""
+  PORTAL_SECRET_RENEWED=0
+  PORTAL_APP_CREATED=0
+  PORTAL_EXTERNAL=0
   WORKDIR=""
 
   [[ "$PREFIX" =~ ^[a-z][a-z0-9]{1,7}$ ]] || die "SD_PREFIX muss aus 2–8 Kleinbuchstaben/Ziffern bestehen und mit einem Buchstaben beginnen."
@@ -223,6 +231,32 @@ init_mail_settings() {
   MAIL_TICKET_TAG="${MAIL_TICKET_TAG:-SD}"
   MAIL_SYNC_INTERVAL_SECONDS="$((10#${MAIL_SYNC_INTERVAL_SECONDS:-60}))"
   MAIL_MAX_ATTACHMENTS_MB="$((10#${MAIL_MAX_ATTACHMENTS_MB:-20}))"
+}
+
+# Kundenportal (docs/PORTAL.md): eigener Hostname, eigene App-Registrierung für Geschäftskonten beliebiger Mandanten.
+# Ohne SD_PORTAL_HOSTNAME ist das Portal aus; dann gelangt keine Angabe dazu in die Bereitstellung.
+init_portal_settings() {
+  PORTAL_HOSTNAME="$(printf '%s' "${SD_PORTAL_HOSTNAME:-}" | tr '[:upper:]' '[:lower:]')"
+  if [[ "$RG" == "rg-servicedesk" ]]; then
+    PORTAL_APP_NAME="${SD_PORTAL_APP_NAME:-xperteer Support-Portal}"
+  else
+    PORTAL_APP_NAME="${SD_PORTAL_APP_NAME:-xperteer Support-Portal ($RG)}"
+  fi
+  [[ "$PORTAL_APP_NAME" != *"'"* ]] || die "SD_PORTAL_APP_NAME darf kein Hochkomma enthalten."
+  [[ -z "$PORTAL_HOSTNAME" || "$PORTAL_HOSTNAME" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$ ]] ||
+    die "SD_PORTAL_HOSTNAME ist kein gültiger Hostname (z. B. support.xperteer.com – ohne https:// und ohne Pfad)."
+  if [[ -n "${SD_PORTAL_ENTRA_CLIENT_ID:-}${SD_PORTAL_ENTRA_CLIENT_SECRET:-}" ]]; then
+    [[ -n "${SD_PORTAL_ENTRA_CLIENT_ID:-}" && -n "${SD_PORTAL_ENTRA_CLIENT_SECRET:-}" ]] || die "SD_PORTAL_ENTRA_CLIENT_ID und SD_PORTAL_ENTRA_CLIENT_SECRET müssen gemeinsam gesetzt sein."
+    [[ -n "$PORTAL_HOSTNAME" ]] || die "SD_PORTAL_ENTRA_CLIENT_ID ist nur zusammen mit SD_PORTAL_HOSTNAME sinnvoll."
+  fi
+}
+
+portal_summary() {
+  if [[ -n "$PORTAL_HOSTNAME" ]]; then
+    printf 'https://%s (App-Registrierung „%s“, Geschäftskonten beliebiger Mandanten)' "$PORTAL_HOSTNAME" "$PORTAL_APP_NAME"
+  else
+    printf 'ausgeschaltet (SD_PORTAL_HOSTNAME nicht gesetzt)'
+  fi
 }
 
 # Zeile für die Übersicht vor dem Bereitstellen.
@@ -384,6 +418,92 @@ ensure_entra_registration() {
   fi
 }
 
+# Kundenportal: eigene App-Registrierung „xperteer Support-Portal“ – Kontotyp „Konten in einem beliebigen
+# Organisationsverzeichnis“ (AzureADMultipleOrgs, keine privaten Microsoft-Konten), Umleitungs-URI des Portals,
+# als Berechtigungen nur openid, profile und email (Microsoft Graph, delegiert) – keine Graph-API-Rechte, damit die
+# Zustimmung in den Mandanten der Kunden so klein wie möglich bleibt (docs/PORTAL.md). Zuordnung über die
+# Kennzeichnung an der Ressourcengruppe, wie bei der Anmeldung der Mitarbeiter.
+# Erwartet PORTAL_HOSTNAME. Ergebnis: PORTAL_CLIENT_ID; PORTAL_APP_CREATED=1, wenn sie in diesem Lauf entstand;
+# PORTAL_EXTERNAL=1 und PORTAL_CLIENT_SECRET, wenn eine Registrierung vorgegeben wurde.
+ensure_portal_registration() {
+  step "Anmeldung im Kundenportal (Microsoft-Geschäftskonten)"
+  local redirect="https://${PORTAL_HOSTNAME}/api/portal/auth/callback"
+  local graph="00000003-0000-0000-c000-000000000000"
+  # Delegierte Berechtigungen von Microsoft Graph: openid, profile, email (Kennungen sind in allen Mandanten gleich).
+  printf '[{"resourceAppId":"%s","resourceAccess":[{"id":"37f7f235-527c-4136-accd-4a02d197296e","type":"Scope"},{"id":"14dad69e-099b-42c9-810b-d002981feec1","type":"Scope"},{"id":"64a6cdd6-aab1-4aaf-94b8-3cc8405e90d0","type":"Scope"}]}]\n' "$graph" >"$WORKDIR/portal-permissions.json"
+
+  if [[ -n "${SD_PORTAL_ENTRA_CLIENT_ID:-}" ]]; then
+    PORTAL_CLIENT_ID="$SD_PORTAL_ENTRA_CLIENT_ID"
+    PORTAL_CLIENT_SECRET="$SD_PORTAL_ENTRA_CLIENT_SECRET"
+    PORTAL_EXTERNAL=1
+    info "Vorgegebene App-Registrierung $PORTAL_CLIENT_ID wird verwendet."
+    warn "Dort müssen eingestellt sein: Kontotyp „Konten in einem beliebigen Organisationsverzeichnis“ und die Umleitungs-URI (Plattform „Web“) $redirect"
+    return
+  fi
+
+  PORTAL_CLIENT_ID="$(group_tag "$TAG_PORTAL_APP")"
+  if [[ -n "$PORTAL_CLIENT_ID" ]] && ! exists az ad app show --id "$PORTAL_CLIENT_ID"; then
+    warn "Die vermerkte App-Registrierung des Kundenportals $PORTAL_CLIENT_ID existiert nicht mehr – es wird eine neue angelegt."
+    PORTAL_CLIENT_ID=""
+  fi
+  if [[ -z "$PORTAL_CLIENT_ID" ]]; then
+    local same_name
+    same_name="$(az ad app list --filter "displayName eq '${PORTAL_APP_NAME}'" --query "[].appId" -o tsv)" ||
+      die "Die App-Registrierungen des Mandanten konnten nicht gelesen werden."
+    [[ -z "$same_name" ]] || die "Im Mandanten gibt es bereits eine App-Registrierung „$PORTAL_APP_NAME“ (${same_name//$'\n'/, }), die nicht zu dieser Bereitstellung gehört. Bitte SD_PORTAL_APP_NAME anders wählen – oder diese Registrierung bewusst verwenden: SD_PORTAL_ENTRA_CLIENT_ID und SD_PORTAL_ENTRA_CLIENT_SECRET setzen."
+    info "App-Registrierung „$PORTAL_APP_NAME“ wird angelegt (mehrere Mandanten, nur Geschäftskonten)"
+    PORTAL_CLIENT_ID="$(az ad app create --display-name "$PORTAL_APP_NAME" --sign-in-audience AzureADMultipleOrgs \
+      --web-redirect-uris "$redirect" --required-resource-accesses "@$WORKDIR/portal-permissions.json" --query appId -o tsv)" ||
+      die "Die App-Registrierung des Kundenportals konnte nicht angelegt werden (fehlt das Recht, Anwendungen zu registrieren?). Alternative: von Hand anlegen und SD_PORTAL_ENTRA_CLIENT_ID sowie SD_PORTAL_ENTRA_CLIENT_SECRET setzen – siehe docs/PORTAL.md."
+    [[ -n "$PORTAL_CLIENT_ID" ]] || die "Die App-Registrierung des Kundenportals lieferte keine Anwendungs-ID."
+    az tag update --resource-id "/subscriptions/${SUBSCRIPTION_ID}/resourceGroups/${RG}" --operation Merge \
+      --tags "${TAG_PORTAL_APP}=${PORTAL_CLIENT_ID}" -o none
+    PORTAL_APP_CREATED=1
+  else
+    info "App-Registrierung vorhanden ($PORTAL_CLIENT_ID) – Kontotyp, Umleitungs-URI und Berechtigungen werden abgeglichen"
+    az ad app update --id "$PORTAL_CLIENT_ID" --sign-in-audience AzureADMultipleOrgs --web-redirect-uris "$redirect" \
+      --required-resource-accesses "@$WORKDIR/portal-permissions.json" -o none
+  fi
+  # Unternehmensanwendung im eigenen Mandanten (in den Mandanten der Kunden entsteht sie bei der ersten Zustimmung).
+  if ! exists az ad sp show --id "$PORTAL_CLIENT_ID"; then
+    retry 6 "${SD_RETRY_INTERVAL:-10}" az ad sp create --id "$PORTAL_CLIENT_ID" -o none || die "Die Unternehmensanwendung des Kundenportals konnte nicht angelegt werden."
+  fi
+}
+
+# Neuer geheimer Clientschlüssel (PORTAL_CLIENT_SECRET) für die Registrierung des Portals – wie new_entra_client_secret.
+new_portal_client_secret() {
+  info "Neuer geheimer Clientschlüssel für das Kundenportal (gültig 1 Jahr)"
+  if [[ "$PORTAL_SECRET_RENEWED" != "1" ]]; then
+    PORTAL_OLD_KEYS="$(az ad app credential list --id "$PORTAL_CLIENT_ID" --query "[].keyId" -o tsv 2>/dev/null || true)"
+  fi
+  local attempt
+  for attempt in 1 2 3 4 5 6; do
+    if PORTAL_CLIENT_SECRET="$(az ad app credential reset --id "$PORTAL_CLIENT_ID" --append \
+      --display-name "servicedesk-portal-$(date -u +%Y-%m-%d)" --years 1 --query password -o tsv)" && [[ -n "$PORTAL_CLIENT_SECRET" ]]; then
+      PORTAL_SECRET_RENEWED=1
+      return
+    fi
+    PORTAL_CLIENT_SECRET=""
+    [[ "$attempt" == "6" ]] || sleep "${SD_RETRY_INTERVAL:-10}"
+  done
+  die "Der Clientschlüssel des Kundenportals konnte nicht erzeugt werden."
+}
+
+# Nach erfolgreichem Ausrollen: frühere Clientschlüssel der Registrierung des Portals entfernen.
+remove_old_portal_keys() {
+  [[ "$PORTAL_SECRET_RENEWED" == "1" && -n "$PORTAL_OLD_KEYS" ]] || return 0
+  step "Frühere Clientschlüssel des Kundenportals entfernen"
+  local key
+  while IFS= read -r key; do
+    [[ -n "$key" ]] || continue
+    if az ad app credential delete --id "$PORTAL_CLIENT_ID" --key-id "$key" -o none 2>/dev/null; then
+      info "entfernt: $key"
+    else
+      warn "Der frühere Clientschlüssel $key des Kundenportals konnte nicht entfernt werden – bitte im Entra Admin Center löschen."
+    fi
+  done <<<"$PORTAL_OLD_KEYS"
+}
+
 # Erzeugt einen neuen geheimen Clientschlüssel (ENTRA_CLIENT_SECRET) für die eigene Registrierung.
 new_entra_client_secret() {
   info "Neuer geheimer Clientschlüssel (gültig 1 Jahr)"
@@ -445,8 +565,10 @@ destroy_deployment() {
     read -r -p "  Zum Bestätigen den Namen der Ressourcengruppe eingeben: " typed
     [[ "$typed" == "$RG" ]] || die "Abgebrochen – es wurde nichts gelöscht."
   fi
-  local entra_app deploy_app deploy_role app
+  local entra_app deploy_app deploy_role portal_app app
   entra_app="$(group_tag "$TAG_ENTRA_APP")"
+  portal_app="$(group_tag "$TAG_PORTAL_APP")"
+  [[ -z "$portal_app" ]] || info "App-Registrierung des Kundenportals: $portal_app"
   deploy_app="$(group_tag "$TAG_DEPLOY_APP")"
   deploy_role="$(group_tag "$TAG_DEPLOY_ROLE")"
   [[ -z "$entra_app" ]] || info "Zugehörige App-Registrierung: $entra_app"
@@ -457,7 +579,7 @@ destroy_deployment() {
   az group delete -n "$RG" --yes
   info "Ressourcengruppe gelöscht."
   if [[ "${SD_KEEP_ENTRA_APP:-0}" != "1" ]]; then
-    for app in "$entra_app" "$deploy_app"; do
+    for app in "$entra_app" "$deploy_app" "$portal_app"; do
       [[ -n "$app" ]] || continue
       if exists az ad app show --id "$app"; then
         az ad app delete --id "$app"

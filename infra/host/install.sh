@@ -326,6 +326,35 @@ read_mail_config() {
   fi
 }
 
+# Kundenportal (docs/PORTAL.md): eigener Hostname und eigene App-Registrierung (mehrere Mandanten). Ergebnis:
+# PORTAL_HOSTNAME (leer = Portal nur unter /portal erreichbar – ohne eigene Anmeldung praktisch aus) und PORTAL_CLIENT_SECRET.
+read_portal_config() {
+  check_plain PORTAL_HOSTNAME "$PORTAL_HOSTNAME"
+  check_plain PORTAL_ENTRA_CLIENT_ID "$PORTAL_ENTRA_CLIENT_ID"
+  check_plain PORTAL_ENTRA_CLIENT_SECRET "$NEW_PORTAL_CLIENT_SECRET"
+  PORTAL_HOSTNAME="${PORTAL_HOSTNAME,,}"
+  PORTAL_CLIENT_SECRET=""
+  if [[ -z "$PORTAL_HOSTNAME" ]]; then
+    if [[ -n "$PORTAL_ENTRA_CLIENT_ID$NEW_PORTAL_CLIENT_SECRET" ]]; then
+      info "Hinweis: PORTAL_HOSTNAME fehlt – das Kundenportal bleibt ausgeschaltet; die übrigen PORTAL_-Angaben werden nicht übernommen."
+    fi
+    PORTAL_ENTRA_CLIENT_ID=""
+    return 0
+  fi
+  [[ "$PORTAL_HOSTNAME" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || die "PORTAL_HOSTNAME ist kein gültiger Hostname (Kleinbuchstaben, ohne https:// und ohne Pfad)."
+  [[ "$PORTAL_HOSTNAME" != "$APP_HOSTNAME" ]] || die "PORTAL_HOSTNAME muss sich von APP_HOSTNAME unterscheiden – das Kundenportal braucht einen eigenen Namen."
+  [[ -n "$PORTAL_ENTRA_CLIENT_ID" ]] || die "Zu PORTAL_HOSTNAME gehört PORTAL_ENTRA_CLIENT_ID: die App-Registrierung „xperteer Support-Portal“ (siehe docs/PORTAL.md)."
+  # Wie beim Clientschlüssel der Anmeldung: neuer aus der Konfiguration – sonst der vorhandene derselben Registrierung.
+  PORTAL_CLIENT_SECRET="$NEW_PORTAL_CLIENT_SECRET"
+  if [[ -z "$PORTAL_CLIENT_SECRET" && "$(file_value "$ENV_FILE" PORTAL_ENTRA_CLIENT_ID)" == "$PORTAL_ENTRA_CLIENT_ID" ]]; then
+    PORTAL_CLIENT_SECRET="$(file_value "$ENV_FILE" PORTAL_ENTRA_CLIENT_SECRET)"
+  fi
+  if [[ -z "$PORTAL_CLIENT_SECRET" ]]; then
+    printf '\nSERVICEDESK_NEED_PORTAL_CLIENT_SECRET\n' >&2
+    die "Für die App-Registrierung des Kundenportals ($PORTAL_ENTRA_CLIENT_ID) liegt auf diesem Host kein Clientschlüssel vor. Bitte PORTAL_ENTRA_CLIENT_SECRET in der Konfiguration angeben."
+  fi
+}
+
 read_config() {
   APP_HOSTNAME="$(cfg APP_HOSTNAME)"
   TLS_MODE="$(cfg_or TLS_MODE auto)"
@@ -353,6 +382,10 @@ read_config() {
   MAIL_GRAPH_TENANT_ID="$(cfg MAIL_GRAPH_TENANT_ID)"
   MAIL_GRAPH_CLIENT_ID="$(cfg MAIL_GRAPH_CLIENT_ID)"
   NEW_MAIL_CLIENT_SECRET="$(cfg MAIL_GRAPH_CLIENT_SECRET)"
+  # Kundenportal: ohne PORTAL_HOSTNAME ausgeschaltet – siehe docs/PORTAL.md.
+  PORTAL_HOSTNAME="$(cfg PORTAL_HOSTNAME)"
+  PORTAL_ENTRA_CLIENT_ID="$(cfg PORTAL_ENTRA_CLIENT_ID)"
+  NEW_PORTAL_CLIENT_SECRET="$(cfg PORTAL_ENTRA_CLIENT_SECRET)"
 
   [[ "$APP_HOSTNAME" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || die "APP_HOSTNAME fehlt oder ist kein gültiger Hostname (Kleinbuchstaben, ohne https:// und ohne Pfad)."
   [[ "$TLS_MODE" == "auto" || "$TLS_MODE" == "internal" ]] || die "TLS_MODE muss „auto“ (öffentliches Zertifikat) oder „internal“ (eigene Zertifizierungsstelle des Hosts) sein."
@@ -384,6 +417,7 @@ read_config() {
   fi
 
   read_mail_config
+  read_portal_config
 
   # Ohne Erst-Administrator könnte sich nach der ersten Installation niemand anmelden. Bei späteren Läufen
   # gilt die bisherige Liste weiter, wenn die Konfiguration keine nennt.
@@ -714,6 +748,13 @@ write_env_files() {
       [[ -z "$MAIL_GRAPH_CLIENT_ID" ]] || echo "MAIL_GRAPH_CLIENT_ID=${MAIL_GRAPH_CLIENT_ID}"
       [[ -z "$MAIL_CLIENT_SECRET" ]] || echo "MAIL_GRAPH_CLIENT_SECRET=${MAIL_CLIENT_SECRET}"
     fi
+    # Kundenportal: nur mit eigenem Hostnamen. Ohne diese Zeilen ist es ausgeschaltet, und der Clientschlüssel der
+    # App-Registrierung des Portals verlässt den Host.
+    if [[ -n "$PORTAL_HOSTNAME" ]]; then
+      echo "PORTAL_HOSTNAME=${PORTAL_HOSTNAME}"
+      echo "PORTAL_ENTRA_CLIENT_ID=${PORTAL_ENTRA_CLIENT_ID}"
+      echo "PORTAL_ENTRA_CLIENT_SECRET=${PORTAL_CLIENT_SECRET}"
+    fi
   } >"$tmp"
   chown root:"$APP_USER" "$tmp"
   chmod 0640 "$tmp"
@@ -854,8 +895,20 @@ activate_release() {
 
 # ───────────────────────────── Webserver, Firewall, Updates, Sicherung ─────────────────────────────
 
+# Ein Eintrag des Webservers je Hostname: TLS (öffentliches Zertifikat über ACME bzw. eigene Zertifizierungsstelle),
+# Kompression, Größengrenze, Weiterleitung an die Anwendung. Die Anwendung trennt Arbeitsbereich und Portal am Host.
+caddy_site() { # <hostname>
+  printf '%s {\n' "$1"
+  [[ "$TLS_MODE" == "internal" ]] && printf '\ttls internal\n'
+  printf '\tencode zstd gzip\n'
+  # Etwas Luft über dem Upload-Limit der Anwendung, damit sie selbst die verständliche Fehlermeldung liefert.
+  printf '\trequest_body {\n\t\tmax_size %sMiB\n\t}\n' "$((MAX_UPLOAD_MB + 5))"
+  printf '\treverse_proxy 127.0.0.1:3000\n'
+  printf '}\n'
+}
+
 configure_caddy() {
-  step "Webserver (Caddy) für https://${APP_HOSTNAME}"
+  step "Webserver (Caddy) für https://${APP_HOSTNAME}${PORTAL_HOSTNAME:+ und https://${PORTAL_HOSTNAME}}"
   local tmp check_home
   tmp="$(mktemp /etc/caddy/Caddyfile.XXXXXX)"
   {
@@ -866,13 +919,11 @@ configure_caddy() {
     printf '\tadmin off\n'
     [[ -z "$ACME_EMAIL" ]] || printf '\temail %s\n' "$ACME_EMAIL"
     printf '}\n\n'
-    printf '%s {\n' "$APP_HOSTNAME"
-    [[ "$TLS_MODE" == "internal" ]] && printf '\ttls internal\n'
-    printf '\tencode zstd gzip\n'
-    # Etwas Luft über dem Upload-Limit der Anwendung, damit sie selbst die verständliche Fehlermeldung liefert.
-    printf '\trequest_body {\n\t\tmax_size %sMiB\n\t}\n' "$((MAX_UPLOAD_MB + 5))"
-    printf '\treverse_proxy 127.0.0.1:3000\n'
-    printf '}\n'
+    caddy_site "$APP_HOSTNAME"
+    if [[ -n "$PORTAL_HOSTNAME" ]]; then
+      printf '\n'
+      caddy_site "$PORTAL_HOSTNAME"
+    fi
   } >"$tmp"
   chmod 0644 "$tmp"
   # Prüfung mit eigenem Datenverzeichnis: Sonst legte Caddy dabei Dateien im Heimatverzeichnis von root an.
@@ -1022,6 +1073,12 @@ if [[ -n "$ACTIVE_MAILBOX" ]]; then
   fi
 else
   info "E-Mail:  ausgeschaltet (MAIL_MAILBOX nicht gesetzt)"
+fi
+ACTIVE_PORTAL="$(file_value "$ENV_FILE" PORTAL_HOSTNAME)"
+if [[ -n "$ACTIVE_PORTAL" ]]; then
+  info "Portal:  https://${ACTIVE_PORTAL} – Anmeldung mit Microsoft-Geschäftskonten (docs/PORTAL.md)"
+else
+  info "Portal:  ausgeschaltet (PORTAL_HOSTNAME nicht gesetzt)"
 fi
 info "Zustand: servicedesk-status · Protokolle: journalctl -u servicedesk-web -u servicedesk-worker"
 printf '\nSERVICEDESK_INSTALL_OK release=%s url=https://%s\n' "$RELEASE_ID" "$APP_HOSTNAME"

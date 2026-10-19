@@ -38,6 +38,7 @@ VARIANT="vm"
 
 init_settings() {
   init_common_settings
+  init_portal_settings
 
   VM_SIZE="${SD_VM_SIZE:-Standard_B2ls_v2}" # 2 vCPU, 4 GB RAM
   VM_DISK_GB="${SD_VM_DISK_GB:-64}"
@@ -397,6 +398,13 @@ write_host_config() { # <datei>
       value="SD_${key}"
       [[ -z "${!value:-}" ]] || echo "${key}=${!value}"
     done
+    # Kundenportal: nur mit eigenem Hostnamen (ohne diese Zeilen schaltet der Host es aus). Den Clientschlüssel
+    # behält der Host, solange hier keiner mitkommt.
+    if [[ -n "$PORTAL_HOSTNAME" ]]; then
+      echo "PORTAL_HOSTNAME=${PORTAL_HOSTNAME}"
+      echo "PORTAL_ENTRA_CLIENT_ID=${PORTAL_CLIENT_ID}"
+      [[ -z "$PORTAL_CLIENT_SECRET" ]] || echo "PORTAL_ENTRA_CLIENT_SECRET=${PORTAL_CLIENT_SECRET}"
+    fi
     # E-Mail-Anbindung: nur mit Postfach (ohne diese Zeilen schaltet der Host sie aus). Den Clientschlüssel einer
     # eigenen App-Registrierung für das Postfach behält der Host, solange hier keiner mitkommt.
     if [[ -n "$MAIL_MAILBOX" ]]; then
@@ -423,7 +431,7 @@ upload_for_host() { # <lokale datei> <name>
 }
 
 # Lädt Anwendung (und Einstellungen) hoch und startet die Installation auf dem Host: install_on_host <config|keep>
-# Ergebnis in INSTALL_RESULT: „ok“ oder „need-client-secret“. Jeder andere Ausgang bricht ab.
+# Ergebnis in INSTALL_RESULT: „ok“, „need-client-secret“ oder „need-portal-client-secret“. Jeder andere Ausgang bricht ab.
 install_on_host() {
   local mode="$1" sas base
   INSTALL_RESULT=""
@@ -472,6 +480,10 @@ SH
   if [[ "$HOST_OUTPUT" == *"SERVICEDESK_NEED_MAIL_CLIENT_SECRET"* ]]; then
     die "Auf dem Host liegt kein Clientschlüssel für die App-Registrierung des Postfachs ($MAIL_GRAPH_CLIENT_ID). Bitte SD_MAIL_GRAPH_CLIENT_SECRET setzen und „deploy“ erneut ausführen. Eine bereits laufende Version arbeitet unverändert weiter."
   fi
+  if [[ "$HOST_OUTPUT" == *"SERVICEDESK_NEED_PORTAL_CLIENT_SECRET"* ]]; then
+    INSTALL_RESULT="need-portal-client-secret"
+    return 0
+  fi
   if [[ "$HOST_OUTPUT" == *"SERVICEDESK_NEED_CLIENT_SECRET"* ]]; then
     INSTALL_RESULT="need-client-secret"
     return 0
@@ -503,6 +515,25 @@ report_public_health() {
   fi
 }
 
+# Abschluss von „deploy“ mit Kundenportal: Adresse, DNS-Eintrag, App-Registrierung und – von außen geprüft – ob der
+# Name schon auf den Host zeigt (erst dann erhält der Host ein Zertifikat für ihn).
+report_portal_setup() {
+  [[ -n "$PORTAL_HOSTNAME" ]] || return 0
+  info ""
+  info "Kundenportal:          https://${PORTAL_HOSTNAME} (App-Registrierung ${PORTAL_CLIENT_ID})"
+  info "DNS-Eintrag nötig:     ${PORTAL_HOSTNAME} CNAME ${AZURE_FQDN}   (oder A ${PUBLIC_IP})"
+  info "Zugang:                Ansprechpartner im ServiceDesk freischalten („Zugang zum Kundenportal“)."
+  info "                       Manche Kunden müssen der App einmalig zustimmen – siehe docs/PORTAL.md, Abschnitt „Zustimmung“."
+  command -v curl >/dev/null 2>&1 || return 0
+  local code
+  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "https://${PORTAL_HOSTNAME}/api/health" 2>/dev/null || true)"
+  if [[ "$code" == "200" ]]; then
+    info "https://${PORTAL_HOSTNAME} antwortet (Zertifikat gültig)."
+  else
+    warn "https://${PORTAL_HOSTNAME} antwortet von hier aus noch nicht (Status: ${code:-keiner}). Steht der DNS-Eintrag? Das Zertifikat holt der Host, sobald der Name auf ihn zeigt."
+  fi
+}
+
 # ───────────────────────────── Befehle ─────────────────────────────
 
 cmd_deploy() {
@@ -515,6 +546,7 @@ cmd_deploy() {
   info "Ressourcengruppe:     $RG"
   info "Erster Administrator: $ADMIN_EMAILS"
   info "E-Mail-Postfach:      $(mail_summary)"
+  info "Kundenportal:         $(portal_summary)"
   info ""
   info "Kostenpflichtig angelegt werden: eine virtuelle Maschine ($VM_SIZE, ${VM_DISK_GB} GB Datenträger),"
   info "eine öffentliche IP-Adresse und ein Speicherkonto für Sicherungen. Preise: Azure-Preisrechner."
@@ -539,18 +571,37 @@ cmd_deploy() {
       info "Der Clientschlüssel auf dem Host bleibt unverändert"
     fi
   fi
+  if [[ -n "$PORTAL_HOSTNAME" ]]; then
+    [[ "$PORTAL_HOSTNAME" != "$APP_FQDN" ]] || die "SD_PORTAL_HOSTNAME muss sich von der Adresse der Anwendung ($APP_FQDN) unterscheiden."
+    ensure_portal_registration
+    if [[ "$PORTAL_EXTERNAL" != "1" ]] && [[ "$VM_CREATED" == "1" || "$PORTAL_APP_CREATED" == "1" || "$ROTATE_SECRETS" == "1" ]]; then
+      new_portal_client_secret
+    fi
+  fi
 
   step "Anwendung auf dem Host einrichten"
   info "Pakete, Build und Start dauern beim ersten Mal etwa 10 Minuten, später 2–3 Minuten …"
-  install_on_host config
-  if [[ "$INSTALL_RESULT" == "need-client-secret" ]]; then
-    [[ "$ENTRA_EXTERNAL" != "1" ]] || die "Der Host hat den vorgegebenen Clientschlüssel nicht angenommen."
-    info "Auf dem Host liegt kein Clientschlüssel für diese App-Registrierung – es wird ein neuer erzeugt."
-    new_entra_client_secret
+  # Fehlt dem Host ein Clientschlüssel (Anmeldung oder Kundenportal), wird er erzeugt und die Installation wiederholt.
+  local attempt
+  for attempt in 1 2 3; do
     install_on_host config
-  fi
-  [[ "$INSTALL_RESULT" == "ok" ]] || die "Die Installation auf dem Host ist fehlgeschlagen: Der Clientschlüssel wurde nicht angenommen."
+    case "$INSTALL_RESULT" in
+      ok) break ;;
+      need-client-secret)
+        [[ "$ENTRA_EXTERNAL" != "1" && "$ENTRA_SECRET_RENEWED" != "1" ]] || die "Der Host hat den Clientschlüssel der Anmeldung nicht angenommen."
+        info "Auf dem Host liegt kein Clientschlüssel für diese App-Registrierung – es wird ein neuer erzeugt."
+        new_entra_client_secret
+        ;;
+      need-portal-client-secret)
+        [[ "$PORTAL_EXTERNAL" != "1" && "$PORTAL_SECRET_RENEWED" != "1" ]] || die "Der Host hat den Clientschlüssel des Kundenportals nicht angenommen."
+        info "Auf dem Host liegt kein Clientschlüssel für die App-Registrierung des Kundenportals – es wird ein neuer erzeugt."
+        new_portal_client_secret
+        ;;
+    esac
+  done
+  [[ "$INSTALL_RESULT" == "ok" ]] || die "Die Installation auf dem Host ist fehlgeschlagen: Ein Clientschlüssel wurde nicht angenommen."
   remove_old_entra_keys
+  remove_old_portal_keys
 
   step "Erreichbarkeit"
   report_public_health "${SD_HEALTH_ATTEMPTS:-18}"
@@ -561,6 +612,7 @@ cmd_deploy() {
   info "Anmeldung:             mit dem Microsoft-Konto dieses Mandanten"
   info "Sicherung:             jede Nacht in das Speicherkonto ${STORAGE_ACCOUNT} (${BACKUP_RETENTION_DAYS} Tage)"
   report_mail_setup
+  report_portal_setup
   info ""
   info "Neue Version einspielen: infra/azure/servicedesk-vm.sh update"
   info "Zustand prüfen:          infra/azure/servicedesk-vm.sh status"
