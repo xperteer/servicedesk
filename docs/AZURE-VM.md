@@ -62,6 +62,8 @@ Das Skript zeigt zuerst Abonnement, Mandant, Region, den ersten Administrator un
 
 **E-Mail-Anbindung:** Mit `SD_MAIL_MAILBOX=support@firma.de` (Abschnitt 5) ruft die Anwendung das Support-Postfach ab und sendet öffentliche Antworten per E-Mail. `deploy` trägt dafür nur die Einstellungen ein und nennt am Ende die App-Registrierung. Den Zugriff auf das Postfach erteilen Sie einmalig selbst in Exchange Online – beschränkt auf genau dieses Postfach. Anleitung, erster Test und Fehlerbehebung: [MAIL.md](MAIL.md).
 
+**Kundenportal:** Mit `SD_PORTAL_HOSTNAME=support.xperteer.com` (Abschnitt 5) richtet `deploy` das Kundenportal unter diesem Namen ein – samt eigener App-Registrierung für Microsoft-Geschäftskonten beliebiger Mandanten und eigenem TLS-Zertifikat. Vorher bzw. danach beim DNS-Anbieter: `support.xperteer.com CNAME <Azure-Adresse>` (`deploy` nennt den Eintrag). Danach Ansprechpartner im ServiceDesk freischalten. Einrichtung, Zustimmung in den Mandanten der Kunden und Datenschutz: [PORTAL.md](PORTAL.md).
+
 ## 4. Laufender Betrieb
 
 ```bash
@@ -140,7 +142,10 @@ Alle Angaben sind optional. Sie werden als Umgebungsvariablen vor dem Aufruf ges
 | `SD_MAIL_MAILBOX` | – (E-Mail-Anbindung aus) | Adresse des Support-Postfachs in Exchange Online. Schaltet die E-Mail-Anbindung ein; ohne die Angabe schaltet der nächste `deploy` sie wieder aus. Die Berechtigung für das Postfach ist einmalig von Hand zu erteilen: [MAIL.md](MAIL.md) |
 | `SD_MAIL_TICKET_TAG`, `SD_MAIL_SYNC_INTERVAL_SECONDS`, `SD_MAIL_MAX_ATTACHMENTS_MB` | `SD`, `60`, `20` | Kürzel der Ticketkennung im Betreff (2–8 Zeichen, A–Z und 0–9; nach der Inbetriebnahme nicht mehr ändern), Abstand des Abrufs in Sekunden (30–3600), Obergrenze für die Anhänge einer ausgehenden E-Mail in MB (1–100). Nur wirksam mit `SD_MAIL_MAILBOX` |
 | `SD_MAIL_GRAPH_CLIENT_ID`, `SD_MAIL_GRAPH_CLIENT_SECRET`, `SD_MAIL_GRAPH_TENANT_ID` | App-Registrierung und Mandant der Anmeldung | eigene App-Registrierung (und gegebenenfalls anderer Mandant) für den Zugriff auf das Postfach. Der Clientschlüssel muss nur beim ersten Mal angegeben werden: Solange die Anwendungs-ID dieselbe bleibt, behält der Host den gespeicherten. Er kann danach aus `settings.env` entfernt werden |
-| `SD_ROTATE_SECRETS` | `0` | `1`: Datenbankkennwort und Clientschlüssel der Anmeldung erneuern |
+| `SD_PORTAL_HOSTNAME` | – (Kundenportal aus) | eigener Hostname des Kundenportals (z. B. `support.xperteer.com`, ohne `https://`). `deploy` legt die App-Registrierung „xperteer Support-Portal“ an (mehrere Mandanten, nur `openid`, `profile`, `email`), vermerkt sie an der Ressourcengruppe, richtet den zweiten Eintrag im Webserver ein und nennt den nötigen DNS-Eintrag (CNAME auf die Azure-Adresse). Ohne die Angabe schaltet der nächste `deploy` das Portal wieder aus; `destroy` entfernt die Registrierung. Siehe [PORTAL.md](PORTAL.md) |
+| `SD_PORTAL_APP_NAME` | `xperteer Support-Portal`, bei anderer Ressourcengruppe mit deren Namen in Klammern | Anzeigename der App-Registrierung des Portals (beim Anlegen; diesen Namen sehen die Kunden bei der Zustimmung) |
+| `SD_PORTAL_ENTRA_CLIENT_ID`, `SD_PORTAL_ENTRA_CLIENT_SECRET` | – | vorhandene App-Registrierung für das Portal verwenden statt eine anzulegen |
+| `SD_ROTATE_SECRETS` | `0` | `1`: Datenbankkennwort und Clientschlüssel der Anmeldung (und des Kundenportals) erneuern |
 | `SD_GITHUB_REPO`, `SD_GITHUB_BRANCH` | aus der Adresse von `origin`, `production` | für `github-setup`: Repository (`inhaber/name`) und Zweig, aus denen automatisch ausgerollt wird |
 | `SD_GITHUB_SUBJECT` | aus Repository, Kennungen und Zweig | für `github-setup`: Antragsteller (`sub`) im Token von GitHub, falls die Ermittlung nicht passt |
 | `SD_DEPLOY_APP_NAME` | Name der App-Registrierung + „ - Ausrollen (GitHub)“ | für `github-setup`: Anzeigename der App-Registrierung für das Ausrollen (beim Anlegen) |

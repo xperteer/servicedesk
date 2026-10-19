@@ -13,6 +13,7 @@ Service-Management-Plattform für die xperteer GmbH. Dieses Repository enthält 
 | Lexware Office | Kunden (Firmen) und ihre Ansprechpartner werden stündlich – oder mit „Jetzt abgleichen“ – aus Lexware Office übernommen: Name, Kundennummer, Rechnungsanschrift, Telefon, E-Mail-Domains für die Zuordnung eingehender E-Mails (ohne Freemail-Anbieter, nie einem anderen Kunden weggenommen) und Ansprechpartner mit E-Mail-Adresse. Nur lesend; im ServiceDesk wird nichts gelöscht, in Lexware archivierte Kunden werden deaktiviert. Den API-Schlüssel hinterlegen Administratoren unter „Verwaltung“ → „Lexware Office“ (verschlüsselt gespeichert, nie wieder angezeigt) – siehe [docs/LEXWARE.md](docs/LEXWARE.md) |
 | KI (Phase 3) | Standardmäßig aus. **KI-Gateway**: Claude wahlweise über Amazon Bedrock (EU-Inferenzprofil, Frankfurt) oder die Anthropic API (USA), Embeddings über Azure OpenAI (EU); Zugangsdaten verschlüsselt, Verbindungstest, Preise je Modell, Monatsbudget, Kostenübersicht, Protokoll jedes Aufrufs ohne Inhalte. **Ticket-Analyse** für neue Tickets und auf Knopfdruck: Zusammenfassung, Kategorie, Priorität, Dringlichkeit, erkannte Angaben, Rückfragen, mögliche Ursachen – mit Begründung und Quellen; „Kategorie/Priorität übernehmen“ (protokolliert), „Rückfragen in Antwort übernehmen“ (nur als Entwurf), Rückmeldung. **Wissenssuche**: „Ähnliche Tickets & Wissen“ im Ticket und „Semantisch“ in der globalen Suche (Volltext + pgvector). Je Kunde abschaltbar (Datenschutz: dann gehen keine Inhalte dieses Kunden an KI-Anbieter). Die KI macht nur Vorschläge – sie sendet nichts und ändert nichts ohne einen Mitarbeiter. Einrichtung in „Verwaltung“ → „KI“ – siehe [docs/AI.md](docs/AI.md) |
 | Wissen | Wissensartikel (Entwurf, freigegeben, veraltet; allgemein oder je Kunde) mit Suche; „Wissensartikel-Entwurf mit KI“ aus einem gelösten Ticket (nur als Entwurf) |
+| Kundenportal | Unter eigenem Hostnamen (z. B. `support.xperteer.com`) im xperteer-Design, hell und dunkel, für Smartphone und PC: Anmeldung nur mit Microsoft-Geschäftskonten freigeschalteter Ansprechpartner (beliebiger Mandant, an das Konto gebunden), eigene bzw. alle Tickets der Firma, öffentlicher Verlauf mit Anhängen, Ticket eröffnen (mit Dringlichkeit und Anhängen), antworten, „Problem gelöst“, freigegebene Wissensartikel. Nie sichtbar: interne Notizen, Weiterleitungen, KI, Zeiten, interne Felder. Freischalten am Ansprechpartner – siehe [docs/PORTAL.md](docs/PORTAL.md) |
 | Kunden | Kunden, Ansprechpartner, Systemlandschaft, Supportverträge mit Sätzen, Kontingenten und Rundungsregeln; Kundenlogo in Ticketansicht, Ticketliste und Kundenseite – automatisch von der Website der Kunden-Domain geholt (nie über Dienste Dritter) oder hochgeladen |
 | SLA | Richtlinien mit Geschäftszeiten, Reaktions- und Lösungsfristen je Priorität, Pause bei „Wartet auf Kunde“, „Wartet auf Dritte“ und „Zurückgestellt“ |
 | Zeiterfassung | Start/Stopp-Timer, manuelle Buchungen, Leistungsarten, individuelle Sätze, Kontingentverbrauch, Freigabe, CSV-Export mit Prüfsumme |
@@ -84,6 +85,14 @@ Regeln für Zuordnung, Konflikte, Archivierung und Datenschutz: [docs/LEXWARE.md
 
 Schritt für Schritt mit IAM-Richtlinie, Datenflüssen, Kosten und DSGVO-Hinweisen (Auftragsverarbeitung, Drittlandtransfer): [docs/AI.md](docs/AI.md). Die Anbindung ist gegen Nachbildungen der Anbieter getestet, nicht gegen die echten Dienste (siehe „Stand der Prüfung“).
 
+## Kundenportal
+
+1. Namen wählen (z. B. `support.xperteer.com`) und beim DNS-Anbieter `CNAME` auf die Adresse des Hosts setzen.
+2. `SD_PORTAL_HOSTNAME=support.xperteer.com infra/azure/servicedesk-vm.sh deploy` – legt die App-Registrierung „xperteer Support-Portal“ (Geschäftskonten beliebiger Mandanten) an und richtet Webserver und Zertifikat ein. Auf einem eigenen Host: `PORTAL_HOSTNAME` und `PORTAL_ENTRA_CLIENT_ID/SECRET` in der Konfiguration von `install.sh`.
+3. Im ServiceDesk am Ansprechpartner „Zugang zum Kundenportal“ (und ggf. „Sieht alle Tickets der Firma“) setzen.
+
+Zustimmung in den Mandanten der Kunden, Sicherheit und Datenschutz: [docs/PORTAL.md](docs/PORTAL.md). Lokal ist das Portal unter `http://localhost:3000/portal` erreichbar (Entwicklungs-Anmeldung z. B. mit `s.weber@mueller-maschinenbau.example` aus den Demo-Daten). Gegen das echte Entra ID ist die Anmeldung noch nicht geprüft (siehe „Stand der Prüfung“).
+
 ## Betrieb mit Docker Compose
 
 ```bash
@@ -131,13 +140,13 @@ prisma/
   migrations/                SQL-Migrationen (inkl. Trigger und Constraints)
   seed.ts / seed-demo.ts     Basis-Stammdaten / Demo-Daten
 src/
-  app/                       Next.js: Seiten und REST-API (/api/v1, /api/auth)
+  app/                       Next.js: Seiten und REST-API (/api/v1, /api/auth); Kundenportal unter portal/ und api/portal/
   components/                Oberfläche (workspace, tickets, mail, customers, time, admin, ui)
   lib/                       Querschnitt: Konfiguration, DB, API-Wrapper, Fehler, Formate
   modules/                   Fachlogik je Modul (Services, Schemata)
     auth/ audit/ events/ tickets/ organizations/ contracts/ catalog/
     attachments/ time/ search/ notifications/ users/ mail/ lexware/
-    ai/ knowledge/
+    ai/ knowledge/ portal/
   worker/                    Hintergrundjobs (BullMQ)
   proxy.ts                   Content-Security-Policy und Login-Umleitung
 tests/
@@ -161,7 +170,7 @@ Nicht ausgeführt werden konnten in der Entwicklungsumgebung, in der dieses Repo
 
 - **`docker compose up` und der Image-Build** – Docker Hub war dort gesperrt, es ließen sich keine Basis-Images laden. Die Schritte des Dockerfiles sind auf Dateiebene nachgestellt (Installation nur aus den Paketdateien, Build ohne `.env`, Start von Web-App, Stammdaten und Worker allein aus den ins Image kopierten Dateien); der eigentliche Image-Build und die Compose-Dateien sind ungetestet.
 - **Bereitstellung in Azure** – Azure war dort nicht erreichbar. *Inzwischen bestätigt:* Die Host-Variante betreibt seit Oktober 2026 die Produktivumgebung – Anlegen, Aktualisieren, Statusabfrage, nächtliche Sicherung, Paketarchiv für Node.js und öffentliches TLS-Zertifikat liefen gegen das echte Abonnement (siehe [docs/AZURE-VM.md](docs/AZURE-VM.md) und [docs/HOST.md](docs/HOST.md)). Die Container-Apps-Variante ist weiterhin nur gegen die Dokumentation der Azure CLI und im Trockenlauf geprüft.
-- **Anmeldung gegen einen echten Entra-ID-Mandanten** – es lagen keine Zugangsdaten vor. Getestet sind Zuordnung und Berechtigung der Benutzer, Sitzungen und der Entwicklungsadapter.
+- **Anmeldung gegen einen echten Entra-ID-Mandanten** – es lagen keine Zugangsdaten vor. Getestet sind Zuordnung und Berechtigung der Benutzer, Sitzungen und der Entwicklungsadapter. Das gilt ebenso für das **Kundenportal** (Anmeldung mehrerer Mandanten, Zustimmungsdialoge der Kunden): geprüft mit nachgebildeten Tokens, dem Entwicklungsadapter und auf eigenem Host `portal.localhost` ([docs/PORTAL.md](docs/PORTAL.md), Abschnitt 9).
 - **E-Mail gegen ein echtes Postfach** – Microsoft Graph und die Microsoft-Anmeldung waren dort nicht erreichbar. Die Anbindung ist gegen eine Nachbildung von Graph getestet; die Befehle zum Erteilen der Berechtigung in Exchange Online sind ausschließlich gegen die Dokumentation von Microsoft geprüft. Die Einstellungen in den Installations- und Bereitstellungsskripten sind auf einem echten Ubuntu 24.04 und in den Trockenläufen geprüft. Was beim ersten Einrichten zu beobachten ist, steht in [docs/MAIL.md](docs/MAIL.md). *Inzwischen bestätigt:* Berechtigung und Abruf funktionieren mit dem echten Support-Postfach; der Versand über Microsoft Graph ist im Echtbetrieb noch nicht bestätigt.
 - **Lexware Office** – die Public API war dort nicht erreichbar (kein Internetzugang). Der Abgleich ist gegen eine Nachbildung nach der Dokumentation auf developers.lexware.io getestet (Seiten, Ratenbegrenzung, 401, archivierte Kontakte); ein Lauf gegen ein echtes Lexware-Konto steht aus.
 - **KI-Anbieter** – Amazon Bedrock, die Anthropic API und Azure OpenAI waren dort nicht erreichbar, Zugangsdaten lagen nicht vor. Die Anbindung ist über die echten SDKs gegen Nachbildungen der drei Dienste getestet (Anfrageformat, Signatur-Kopfzeile, Fehler, Wiederholungen); nie gegen die echten Dienste. Nicht geprüft sind damit auch die IAM-Richtlinie, die Verfügbarkeit der Modelle in den genannten Regionen und die Qualität der Analysen mit einem echten Modell ([docs/AI.md](docs/AI.md), Abschnitt 9). pgvector ist lokal mit Version 0.6.0 (Ubuntu 24.04) getestet, auf dem Produktionshost noch nicht.

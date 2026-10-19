@@ -1,6 +1,6 @@
 # Architektur
 
-Stand: Phase 3 (Helpdesk-Kern, E-Mail-Anbindung über Microsoft Graph, KI-Kern). Dieses Dokument beschreibt, wie die Anwendung aufgebaut ist, welche Regeln wo durchgesetzt werden und an welchen Stellen die Phasen 4–5 andocken. Die E-Mail-Anbindung hat einen eigenen Abschnitt (9); ihre Einrichtung und ihr Betrieb stehen in [MAIL.md](MAIL.md). Die KI-Funktionen beschreibt Abschnitt 13, Einrichtung und Datenschutz [AI.md](AI.md).
+Stand: Phase 3 (Helpdesk-Kern, E-Mail-Anbindung über Microsoft Graph, KI-Kern). Dieses Dokument beschreibt, wie die Anwendung aufgebaut ist, welche Regeln wo durchgesetzt werden und an welchen Stellen die Phasen 4–5 andocken. Die E-Mail-Anbindung hat einen eigenen Abschnitt (9); ihre Einrichtung und ihr Betrieb stehen in [MAIL.md](MAIL.md). Die KI-Funktionen beschreibt Abschnitt 13, Einrichtung und Datenschutz [AI.md](AI.md); das Kundenportal Abschnitt 14, Einrichtung und Betrieb [PORTAL.md](PORTAL.md).
 
 ## 1. Überblick
 
@@ -51,6 +51,7 @@ Jede Service-Funktion erhält als erstes Argument einen `Ctx` (`src/lib/context.
 | `lexware` | Kundenabgleich Lexware Office → ServiceDesk: Adapter für die Public API (nur lesend), Abbildung, Abgleich, Einstellungen mit verschlüsseltem API-Schlüssel (Abschnitt 12) | `client.ts`, `mapping.ts`, `sync.ts`, `admin.ts` |
 | `ai` | KI-Gateway: Anbieter (Bedrock, Anthropic, Azure OpenAI), Zulässigkeit, Protokoll und Kosten, Prompts, Datensparsamkeit, Ticket-Analyse, Embeddings, Verwaltung (Abschnitt 13) | `gateway.ts`, `providers.ts`, `policy.ts`, `prompt.ts`, `analysis.ts`, `indexing.ts`, `admin.ts` |
 | `knowledge` | Wissensartikel und KI-Entwurf aus einem Ticket (Abschnitt 13) | `service.ts`, `draft.ts` |
+| `portal` | Kundenportal: Anmeldung mit Geschäftskonten (mehrere Mandanten), Zuordnung zu Ansprechpartnern, eigene Sitzungen, Sichtbarkeit, Tickets und Wissen aus Kundensicht (Abschnitt 14) | `entra.ts`, `login.ts`, `session.ts`, `api.ts`, `service.ts` |
 | `worker` | Hintergrundjobs | `jobs.ts`, `main.ts` |
 
 Eingabeschemata (Zod) liegen je Modul in `schemas.ts` und werden von API, Services und Oberfläche gemeinsam verwendet.
@@ -101,13 +102,14 @@ Fachliche Kernregeln sind doppelt abgesichert: in der Service-Schicht (mit verst
 | Exportierte Zeitbuchungen sind gesperrt (kein Ändern, kein Löschen) | Statusprüfung | Trigger `TimeEntry_guard` |
 | Ein Exportstapel ändert sich nach dem Befüllen nicht mehr | keine Funktion dafür | Trigger `ExportBatch_guard` |
 | Audit-Einträge werden nie geändert oder gelöscht | nur Einfügen | Trigger `AuditLog_immutable` |
+| Handelt ein Ansprechpartner (Kundenportal), nennt der Audit-Eintrag genau ihn – und keinen Benutzer | `audit()` aus dem Kontext | CHECK `AuditLog_contact_actor` |
 | Höchstens ein laufender Timer je Benutzer | laufender Timer wird pausiert | Partieller Unique-Index |
 | Tickets im Papierkorb sind schreibgeschützt und überall ausgeblendet | `assertNotInTrash` bei jedem schreibenden Zugriff, `deletedAt: null` in allen Abfragen (Abschnitt 11) | CHECK `Ticket_deleted_by_requires_deleted_at` |
 | Von E-Mails endgültig gelöschter Tickets bleiben nur Kennungen | Endgültiges Löschen (`trash.ts`) | CHECK `MailMessage_purged_has_no_ticket` |
 | Höchstens ein Standardvertrag je Kunde, eine Standard-SLA-Richtlinie | Umschalten im Service | Partielle Unique-Indizes |
 | Für Kunden mit ausgeschalteter KI-Verarbeitung gibt es keine Embeddings; Umschalten entfernt sie sofort | Gateway und Job `ai.embeddings` (Abschnitt 13) | Trigger `SearchDocument_embedding_guard`, `Organization_ai_policy` |
 
-Trigger, CHECK-Constraints und partielle Indizes stehen in der Migration `20261012170100_integrity_and_search`, die der E-Mail-Anbindung in `20261013160000_mail`, die des Papierkorbs in `20261015120000_ticket_trash`, die der KI in `20261017090000_ai_core`, die der Weiterleitung an Dritte in `20261018090000_forward` – weil sie sich im Prisma-Schema nicht ausdrücken lassen.
+Trigger, CHECK-Constraints und partielle Indizes stehen in der Migration `20261012170100_integrity_and_search`, die der E-Mail-Anbindung in `20261013160000_mail`, die des Papierkorbs in `20261015120000_ticket_trash`, die der KI in `20261017090000_ai_core`, die der Weiterleitung an Dritte in `20261018090000_forward`, die des Kundenportals in `20261019090000_customer_portal` – weil sie sich im Prisma-Schema nicht ausdrücken lassen.
 
 ### Ticketstatus
 
@@ -148,7 +150,7 @@ Agenten bearbeiten Tickets, Kunden, Ansprechpartner, eigene Zeiten und Wissensar
 
 | Thema | Umsetzung |
 |---|---|
-| Anmeldung | Microsoft Entra ID, Authorization Code Flow mit PKCE, State und Nonce; nur der konfigurierte Mandant. Keine offene Registrierung. |
+| Anmeldung | Microsoft Entra ID, Authorization Code Flow mit PKCE, State und Nonce; nur der konfigurierte Mandant. Keine offene Registrierung. Kundenportal: eigene App-Registrierung für Geschäftskonten beliebiger Mandanten, Zugang nur für freigeschaltete Ansprechpartner, Bindung an Mandant und Objekt-ID (Abschnitt 14). |
 | Sitzungen | Zufälliges Token im `HttpOnly`-Cookie (`SameSite=Lax`, `Secure` bei HTTPS); in der Datenbank liegt nur der SHA-256-Hash. Gleitende Laufzeit bei Aktivität (`SESSION_TTL_HOURS`), zusätzlich eine absolute Höchstdauer ab Anmeldung (`SESSION_MAX_HOURS`), sofortiger Entzug bei Deaktivierung des Benutzers. |
 | Entwicklungs-Anmeldung | Eigener, gekennzeichneter Adapter. Nur unter `npm run dev` oder – für die automatischen Tests – in einem Build mit `APP_ENV=test` und einer `APP_URL` auf `localhost`. In jeder anderen Konfiguration beendet sich der Server beim Start mit einer Fehlermeldung (`src/instrumentation.ts`). Die Route antwortet mit 404, wenn der Adapter nicht aktiv ist. |
 | Rücksprungziel nach der Anmeldung | Nur Pfade innerhalb der Anwendung; geprüft durch URL-Auflösung gegen den eigenen Ursprung (keine offenen Weiterleitungen). |
@@ -166,7 +168,7 @@ Agenten bearbeiten Tickets, Kunden, Ansprechpartner, eigene Zeiten und Wissensar
 | Audit | Schreibende Vorgänge an Tickets, Nachrichten, Kunden, Verträgen, Zeiten, Stammdaten und Benutzern sowie Anmeldungen (auch abgelehnte), Uploads, Downloads von Exporten und Exporte werden mit Akteur, Zeit, IP und Änderungen protokolliert; Einträge lassen sich in der Datenbank weder ändern noch löschen. Die IP stammt aus dem letzten Eintrag von `X-Forwarded-For`, also vom eigenen Reverse Proxy – sie ist nur so verlässlich wie dessen Konfiguration. |
 | Geheimnisse | Über Umgebungsvariablen; nichts im Code. Ausnahmen in der Datenbank: der API-Schlüssel für Lexware Office und die Zugangsdaten der KI-Anbieter, die ein Administrator in der Oberfläche hinterlegt – nur verschlüsselt (AES-256-GCM, Schlüssel `SETTINGS_ENCRYPTION_KEY` aus der Serverkonfiguration, `src/lib/secret-box.ts`, je Feld eigener Verwendungszweck) und nie an den Browser ausgeliefert (Abschnitte 12 und 13). Zugriffstoken für Microsoft Graph liegen nur im Arbeitsspeicher. Logs schwärzen Token, Cookies, Clientschlüssel, API-Schlüssel und Kennwörter. |
 
-Noch nicht umgesetzt und für den Produktivbetrieb mit sensiblen Kundendaten zu entscheiden: Virenscan für Uploads (die Speicherschnittstelle ist dafür vorbereitet), konfigurierbare Aufbewahrungs- und Löschfristen (derzeit feste Aufräumfristen im Worker), Verschlüsselung der Dateiablage auf Anwendungsebene (derzeit Aufgabe des Hosts bzw. Volumes), Ratenbegrenzung der Anmeldung (bei Entra ID durch Microsoft, für die API sinnvoll am Reverse Proxy).
+Noch nicht umgesetzt und für den Produktivbetrieb mit sensiblen Kundendaten zu entscheiden: Virenscan für Uploads (die Speicherschnittstelle ist dafür vorbereitet), konfigurierbare Aufbewahrungs- und Löschfristen (derzeit feste Aufräumfristen im Worker), Verschlüsselung der Dateiablage auf Anwendungsebene (derzeit Aufgabe des Hosts bzw. Volumes), Ratenbegrenzung der Anmeldung im Arbeitsbereich (bei Entra ID durch Microsoft, für die API sinnvoll am Reverse Proxy; die Anmeldung im Kundenportal begrenzt die Anwendung selbst, Abschnitt 14).
 
 ## 5. Ereignisse und Hintergrundjobs
 
@@ -481,7 +483,7 @@ Proxy-Variablen der Umgebung werden für diese Abrufe nicht verwendet, weil die 
 
 ### Ausgeblendet heißt: überall
 
-Gelöschte Tickets erscheinen nur in der Ansicht „Papierkorb“ der Ticketliste (`filter.trash = true`). Ausgeblendet sind sie in allen Ticketlisten und gespeicherten Ansichten samt Zählern, in der Volltext- und der globalen Suche, bei Verknüpfungen und Zusammenführungen anderer Tickets, auf der Kundenseite (Zähler, offene Tickets), in Benachrichtigungen (sie ruhen und sind nach dem Wiederherstellen wieder da), im Ausgang und in den Zählern des E-Mail-Eingangs sowie in den Jobs des Workers (Wiedervorlagen, Fälligkeiten, SLA-Überwachung, Auto-Schließen, Benachrichtigung bei Zuweisung). Direkt geöffnet zeigt die Ticketansicht das Ticket schreibgeschützt mit dem Hinweis „Im Papierkorb – wird am … endgültig gelöscht“; jeder schreibende Aufruf (Eigenschaften, Nachrichten, Anhänge, Zeiten, Timer, Verknüpfen, Zusammenführen, E-Mail zuordnen oder erneut senden) endet mit 409 und dieser Meldung. Ein Kundenportal oder eine Ticketausgabe für Kunden gibt es nicht; der Abrechnungsexport enthält nur Zeitbuchungen, und die verhindern das Löschen (unten).
+Gelöschte Tickets erscheinen nur in der Ansicht „Papierkorb“ der Ticketliste (`filter.trash = true`). Ausgeblendet sind sie in allen Ticketlisten und gespeicherten Ansichten samt Zählern, in der Volltext- und der globalen Suche, bei Verknüpfungen und Zusammenführungen anderer Tickets, auf der Kundenseite (Zähler, offene Tickets), in Benachrichtigungen (sie ruhen und sind nach dem Wiederherstellen wieder da), im Ausgang und in den Zählern des E-Mail-Eingangs sowie in den Jobs des Workers (Wiedervorlagen, Fälligkeiten, SLA-Überwachung, Auto-Schließen, Benachrichtigung bei Zuweisung). Direkt geöffnet zeigt die Ticketansicht das Ticket schreibgeschützt mit dem Hinweis „Im Papierkorb – wird am … endgültig gelöscht“; jeder schreibende Aufruf (Eigenschaften, Nachrichten, Anhänge, Zeiten, Timer, Verknüpfen, Zusammenführen, E-Mail zuordnen oder erneut senden) endet mit 409 und dieser Meldung. Auch im Kundenportal sind sie unsichtbar (wie nicht vorhanden, Abschnitt 14); der Abrechnungsexport enthält nur Zeitbuchungen, und die verhindern das Löschen (unten).
 
 ### Was das Löschen verhindert
 
@@ -570,3 +572,48 @@ Die KI-Funktionen sind ein Zusatz: Ohne eingeschaltete KI verhält sich die Anwe
 | Embedding je Ticket, gespeichert am Ticket-Eintrag des Suchindex | Die Ähnlichkeitssuche braucht dann bei einem Seitenaufruf keinen Aufruf beim Anbieter; der Index wird inkrementell gepflegt (vorgemerkt beim Speichern, SHA-256 gegen doppelte Übermittlung). |
 | Keine internen Notizen an KI-Anbieter | Datensparsamkeit; interne Notizen enthalten oft Zugangsdaten. |
 | Dimension 1536 fest in der Migration | pgvector braucht eine feste Dimension für den Index; text-embedding-3-small ist günstig und für Deutsch ausreichend. Ein anderes Modell ist eine bewusste Migration. |
+
+## 14. Kundenportal
+
+Ansprechpartner der Kunden eröffnen und verfolgen Tickets in einem eigenen Portal unter eigenem Hostnamen (`PORTAL_HOSTNAME`). Einrichtung, Zustimmung in den Mandanten der Kunden, Datenschutz und Fehlerbehebung: [PORTAL.md](PORTAL.md); Endpunkte: [API.md](API.md), Abschnitt „Kundenportal“.
+
+```
+Browser ──► support.xperteer.com ──► Caddy ──► Next.js ──► proxy.ts: Host = PORTAL_HOSTNAME?
+                                                              ├─ Seiten: Umschreiben auf /portal/… (src/app/portal)
+                                                              └─ API: nur /api/portal/… (Prüfung im Wrapper), sonst 404
+Browser ──► servicedesk.…        ──► Caddy ──► Next.js ──► Arbeitsbereich wie bisher; /portal und /api/portal: 404
+```
+
+| Datei | Aufgabe |
+|---|---|
+| `lib/portal-host.ts` | Reine Regeln der Trennung nach Host (Seiten, API, Pfade aus Sicht des Browsers) – im Proxy, in den API-Wrappern (`assertHostAllowed`) und in den Layouts |
+| `portal/entra.ts` | OIDC mit Authority `organizations`, PKCE, State, Nonce; Prüfung der Claims (Aussteller je Mandant, kein Verbraucher-Mandant, Objekt-ID, E-Mail-Adresse); Rücksprungziele |
+| `portal/login.ts` | Zuordnung Konto → Ansprechpartner (Freischaltung, aktiv, eindeutig), Bindung an `tid`/`oid` beim ersten Login, Audit abgelehnter Anmeldungen |
+| `portal/session.ts`, `portal/api.ts` | Eigene Sitzungen (`PortalSession`, Cookie `__Host-sd_portal`), Wrapper mit Host-, Ursprungs- und Sitzungsprüfung |
+| `portal/service.ts` | Sichtbarkeit und Ausgabe (nur öffentliche Inhalte, Status in Kundensprache), Anlegen, Antworten, „Problem gelöst“, Anhänge, Wissen |
+| `portal/mail-link.ts` | Hinweis mit Link zum Ticket in ausgehenden Antworten an Ansprechpartner mit Zugang |
+| `tickets/service.ts` | `contactTicketWhere`, `createTicketForContact`, `addContactReply`, `markSolvedByContact` – dieselben Kerne wie Arbeitsbereich und E-Mail-Eingang |
+
+Datenmodell: `Contact` erhält `portalAccess`, `portalSeesAllCompanyTickets`, `portalEntraTenantId`, `portalEntraObjectId` (zusammen eindeutig; CHECK `Contact_portal_identity_complete`), `portalLinkedAt`, `portalLastLoginAt`; neue Tabelle `PortalSession`; `AuditLog.actorContactId` mit `ActorType.CONTACT`; `Ticket.requestedPriority` (Dringlichkeit laut Kunde); `TicketChannel.PORTAL`; Benachrichtigungsarten `TICKET_CREATED_BY_PORTAL`, `TICKET_SOLVED_BY_CUSTOMER`. Migration: `20261019090000_customer_portal`.
+
+### Regeln und wo sie durchgesetzt werden
+
+| Regel | Service | Datenbank |
+|---|---|---|
+| Arbeitsbereich und Mitarbeiter-API sind auf dem Host des Portals nicht erreichbar, das Portal nicht auf dem Host des Arbeitsbereichs | Proxy (Seiten), API-Wrapper (`assertHostAllowed`), Layouts | – |
+| Sitzungen der Mitarbeiter und des Portals sind nicht austauschbar | getrennte Cookies und Auflösung | getrennte Tabellen `Session` und `PortalSession` |
+| Ein Ansprechpartner hat keine Rechte des Arbeitsbereichs | `can()` liefert für `CONTACT` immer false; eigene Service-Funktionen für seine Aktionen | – |
+| Sichtbar nur eigene bzw. Tickets der eigenen Firma, nicht im Papierkorb | `contactTicketWhere` in jeder Abfrage, erneut beim Schreiben; Kundenumfang des Kontexts = seine Firma | zusammengesetzte Fremdschlüssel wie bisher |
+| Nie interne Inhalte | Nachrichten nur `visibility = PUBLIC` ohne Weiterleitung; Anhänge nur solcher Nachrichten; eigene Ausgabeform ohne interne Felder | Sichtbarkeit unveränderlich (`Comment_guard`), Weiterleitungen immer intern (`Comment_forward_is_internal`) |
+| Ein Microsoft-Konto gehört zu höchstens einem Ansprechpartner; die Adresse allein genügt nach der ersten Anmeldung nicht | Bindung in `login.ts`, Aufheben bei geänderter Adresse | Unique-Index `(portalEntraTenantId, portalEntraObjectId)` |
+
+### Entscheidungen
+
+| Entscheidung | Begründung |
+|---|---|
+| Eigener Host statt Unterpfad | Getrennte Cookies (host-only, `__Host-`), getrennte CSP, kein gemeinsamer Ursprung mit dem Arbeitsbereich. Hinweis: `SD_ALLOWED_SOURCES` beschränkt Port 443 des Hosts – und damit auch das Portal; mit Portal also nicht verwenden |
+| Gleiche Anwendung statt eigener App | Ein Datenmodell, dieselben Kerne für Status, SLA, Audit und Benachrichtigungen; ein Betrieb |
+| Prüfung des Hosts in den API-Wrappern statt im Proxy | Der Proxy puffert Anfragekörper im Speicher (Grenze 10 MB) – große Uploads der Mitarbeiter-API würden abgeschnitten |
+| Nur Microsoft-Geschäftskonten | Kunden von xperteer arbeiten mit Microsoft 365; keine Kennwörter im ServiceDesk, MFA und Sperren des Kunden gelten automatisch |
+| Status in Kundensprache | Interne Abläufe (Weiterleitung an Hersteller, Zurückstellen) bleiben intern; der Kunde sieht, ob er gefragt ist |
+

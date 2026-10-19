@@ -6,7 +6,7 @@ Basis: `/api/v1`. Authentifizierung über das Sitzungscookie der Anmeldung. Alle
 { "error": { "code": "validation", "message": "Die Eingabe ist ungültig.", "details": [{ "path": "subject", "message": "…" }] } }
 ```
 
-Codes: `unauthorized` (401), `forbidden` (403), `not_found` (404), `conflict` (409), `validation` (400), `too_large` (413), `internal` (500); seit Phase 2 zusätzlich `mail_disabled` (409) und `mail_unavailable` (502), siehe [E-Mail (Phase 2)](#e-mail-phase-2); seit Phase 3 `ai_blocked` (409) und `ai_provider_error` (502), siehe [KI (Phase 3)](#ki-phase-3). Daten fremder Kunden liefern grundsätzlich 404. Schreibende Aufrufe aus dem Browser müssen vom eigenen Ursprung stammen. JSON-Anfragen sind auf 2 MB begrenzt. Eingaben werden mit den Zod-Schemata der Module validiert (`src/modules/*/schemas.ts`) – dort steht die verbindliche Definition aller Felder.
+Codes (Kundenportal: eigene Schnittstelle, siehe [Kundenportal](#kundenportal)): `unauthorized` (401), `forbidden` (403), `not_found` (404), `conflict` (409), `validation` (400), `too_large` (413), `internal` (500); seit Phase 2 zusätzlich `mail_disabled` (409) und `mail_unavailable` (502), siehe [E-Mail (Phase 2)](#e-mail-phase-2); seit Phase 3 `ai_blocked` (409) und `ai_provider_error` (502), siehe [KI (Phase 3)](#ki-phase-3). Daten fremder Kunden liefern grundsätzlich 404. Schreibende Aufrufe aus dem Browser müssen vom eigenen Ursprung stammen. JSON-Anfragen sind auf 2 MB begrenzt. Eingaben werden mit den Zod-Schemata der Module validiert (`src/modules/*/schemas.ts`) – dort steht die verbindliche Definition aller Felder.
 
 `:id` eines Tickets im Pfad darf die interne ID oder die Ticketnummer sein. In Anfragekörpern steht die interne ID (`ticketIds`, `targetTicketId`, `followUpOfTicketId`, `ticketId` bei Anhängen); nur die Zeiterfassung (`ticketId` bei Buchungen, Timern und im Filter) nimmt wahlweise auch die Ticketnummer.
 
@@ -628,6 +628,28 @@ Alle Routen verlangen `ai.manage` (nur Administratoren).
 **`GET /admin/ai/costs`** liefert `{ month, currency, budget, totals, byPurpose[], byModel[], topCustomers[], months[] }`; `totals` und jede Zeile haben `calls`, `errors`, `inputTokens`, `outputTokens`, `costMicros` (Millionstel der Währung, nur Aufrufe mit Preis in der eingestellten Währung) und `unpricedCalls`; `months` sind die letzten 12 Monate mit `calls` und `costMicros`.
 
 `GET /meta` enthält `ai: { enabled, llm, semanticSearch }` (ohne Kundenbezug geprüft) – für die Oberfläche.
+
+## Kundenportal
+
+Eigene Schnittstelle unter `/api/portal` – nur auf dem Host des Portals (`PORTAL_HOSTNAME`; ohne ihn neben `/api/v1`), auf jedem anderen Host 404; umgekehrt antwortet `/api/v1` auf dem Portal-Host nie. Authentifizierung über das Cookie der Portal-Sitzung (`__Host-sd_portal` bzw. `sd_portal` ohne HTTPS); das Cookie der Mitarbeiter gilt hier nicht und umgekehrt. Schreibende Anfragen brauchen den `Origin`-Header des Portals (sonst 403). Fehlerformat wie oben, zusätzlich `rate_limited` (429). Tickets heißen hier nach ihrer Nummer; fremde Tickets, Anhänge und Artikel liefern 404. Einzelheiten: [PORTAL.md](PORTAL.md).
+
+| Methode und Pfad | Zweck |
+|---|---|
+| `GET /api/portal/auth/login?returnTo=` | Anmeldung bei Microsoft starten (Weiterleitung; Authority `organizations`, PKCE) |
+| `GET /api/portal/auth/callback` | Rücksprung von Microsoft: Zuordnung, Bindung, Sitzung; Fehler als `…/anmelden?error=no_access \| personal_account \| consent_required \| flow_expired \| provider_error \| rate_limited \| not_configured` |
+| `POST /api/portal/auth/logout` | Abmelden |
+| `POST /api/portal/auth/dev-login` | Nur Entwicklung und Tests (`AUTH_DEV_LOGIN`): `{ email, objectId?, tenantId? }` – dieselbe Zuordnung ohne Microsoft; sonst 404 |
+| `GET /api/portal/me` | `{ name, email, organizationName, seesAllCompanyTickets }` |
+| `GET /api/portal/tickets?status=open\|done\|all&q=&page=` | Liste: `items[]` mit `number`, `subject`, `status` (`received`, `in_progress`, `waiting_for_you`, `solved`, `closed`), `createdAt`, `lastActivityAt`, `openedBy` (nur mit „alle Tickets der Firma“), dazu `total`, `page`, `pageSize` (25), `counts` (`open`, `waitingForYou`, `done`). Suche über Betreff oder Nummer |
+| `POST /api/portal/tickets` | Neues Ticket, `multipart/form-data`: `subject` (3–200), `description` (Klartext, bis 20.000 Zeichen), `priority` (optional `LOW`…`URGENT` – Dringlichkeit laut Kunde), `files` (bis 10, zusammen ≤ `MAX_UPLOAD_MB`). 201 `{ number }` |
+| `GET /api/portal/tickets/:number` | Ticket mit `messages[]` (`from`: `customer`/`support`, `authorName`, `own`, `bodyHtml`, `createdAt`, `attachments[]`), `canReply`, `canMarkSolved`, `requestedPriority`; zusammengeführt: `{ mergedInto: <Nummer> }` |
+| `POST /api/portal/tickets/:number/replies` | Antwort, `multipart/form-data`: `message`, `files`. Öffnet gelöste und wartende Tickets wieder; geschlossen: 409 |
+| `POST /api/portal/tickets/:number/solve` | „Problem gelöst“ → Status „Gelöst“; bereits erledigt: 409 |
+| `GET /api/portal/attachments/:id[?inline=1]` | Anhang einer sichtbaren Nachricht (Download; Rasterbilder mit `inline=1` eingebettet) |
+| `GET /api/portal/knowledge?q=` | Freigegebene Wissensartikel (allgemein und der eigenen Firma): `items[]` mit `number`, `title`, `excerpt`, `tags`, `forYourCompany`, `updatedAt` |
+| `GET /api/portal/knowledge/:number` | Ein Artikel (`bodyHtml` ohne Bilder) |
+
+Im Arbeitsbereich zusätzlich: `PATCH /contacts/:id` und `POST /organizations/:id/contacts` nehmen `portalAccess` und `portalSeesAllCompanyTickets` (Zugang setzt eine E-Mail-Adresse voraus; eine geänderte Adresse hebt die Bindung an das Microsoft-Konto auf, entzogener Zugang beendet Portal-Sitzungen); `GET /organizations/:id` liefert je Ansprechpartner `portalAccess`, `portalSeesAllCompanyTickets`, `portalLinked`, `portalLastLoginAt`; `GET /tickets/:id` liefert `requestedPriority`; Kanal `PORTAL`; Benachrichtigungsarten `TICKET_CREATED_BY_PORTAL` und `TICKET_SOLVED_BY_CUSTOMER`; Audit-Einträge mit `actorType: "CONTACT"` nennen als Handelnden „<Name> (Kundenportal)“.
 
 ## Sonstiges
 
