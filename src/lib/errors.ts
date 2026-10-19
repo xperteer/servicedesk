@@ -54,3 +54,10 @@ export class MailServiceError extends AppError {
     super("mail_unavailable", message, 502, details);
   }
 }
+
+/** Zu viele Anfragen in kurzer Zeit (Ratenbegrenzung). */
+export class TooManyRequestsError extends AppError {
+  constructor(message = "Zu viele Anfragen. Bitte später erneut versuchen.") {
+    super("rate_limited", message, 429);
+  }
+}

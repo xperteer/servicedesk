@@ -31,6 +31,10 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   "auth.login": "Anmeldung",
   "auth.login_denied": "Anmeldung abgelehnt",
   "auth.logout": "Abmeldung",
+  "portal.login": "Anmeldung im Kundenportal",
+  "portal.login_denied": "Anmeldung im Kundenportal abgelehnt",
+  "portal.logout": "Abmeldung im Kundenportal",
+  "contact.portal_link": "Kundenportal: Microsoft-Konto verknüpft",
   "ticket.create": "Ticket angelegt",
   "ticket.update": "Ticket geändert",
   "ticket.merge": "Tickets zusammengeführt",
@@ -112,6 +116,17 @@ const LOGIN_DENIED_LABEL: Record<string, string> = {
   no_identity: "Konto liefert keinen Anmeldenamen",
 };
 
+const PORTAL_DENIED_LABEL: Record<string, string> = {
+  personal_account: "privates Microsoft-Konto",
+  invalid_token: "ungültige Anmeldung",
+  no_identity: "Konto liefert keine E-Mail-Adresse",
+  no_contact: "kein Ansprechpartner mit dieser Adresse",
+  not_enabled: "kein Zugang zum Kundenportal",
+  inactive: "Ansprechpartner oder Kunde deaktiviert",
+  ambiguous: "Adresse bei mehreren Kunden freigeschaltet",
+  linked_elsewhere: "Ansprechpartner ist mit einem anderen Microsoft-Konto verknüpft",
+};
+
 const COMMENT_KIND_LABEL: Record<string, string> = { PUBLIC_REPLY: "Öffentliche Antwort", INTERNAL_NOTE: "Interne Notiz", CUSTOMER_MESSAGE: "Kundennachricht" };
 
 /** Aufzählungswerte je Feld. „status“ kommt bei Tickets, Verträgen und Wissensartikeln vor – die Werte überschneiden sich nicht. */
@@ -123,6 +138,7 @@ const ENUM_LABELS: Record<string, Record<string, string>> = {
   quotaPeriod: QUOTA_PERIOD_LABEL,
   roundingMode: ROUNDING_LABEL,
   aiProcessing: AI_PROCESSING_LABEL,
+  requestedPriority: PRIORITY_LABEL,
 };
 
 const MONEY_FIELDS = new Set(["defaultHourlyRateCents", "hourlyRateCents", "totalAmountCents"]);
@@ -246,6 +262,15 @@ export function describeAuditEntry(entry: AuditEntryLike): string {
       break;
     case "auth.login_denied":
       parts.push(`${text("email") || "unbekanntes Konto"}: ${LOGIN_DENIED_LABEL[text("reason")] ?? text("reason")}`);
+      break;
+    case "portal.login":
+      parts.push(LOGIN_METHOD_LABEL[text("method")] ?? text("method"));
+      break;
+    case "portal.login_denied":
+      parts.push(`${text("email") || "unbekanntes Konto"}: ${PORTAL_DENIED_LABEL[text("reason")] ?? text("reason")}`);
+      break;
+    case "contact.portal_link":
+      parts.push(`Mandant ${text("tenantId")}`);
       break;
     case "ticket.create":
       parts.push(`Eingang: ${auditValue("channel", m.channel)}`, `Priorität: ${auditValue("priority", m.priority)}`);

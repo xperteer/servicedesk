@@ -84,6 +84,26 @@ const schema = z.object({
   AI_BEDROCK_BASE_URL: z.url().optional(),
   /** Zeitlimit je Aufruf eines Sprachmodells in Sekunden (Wiederholungen bei Drosselung und Ausfällen kommen hinzu). */
   AI_TIMEOUT_SECONDS: z.coerce.number().int().min(10).max(600).default(90),
+
+  // ── Kundenportal (docs/PORTAL.md) ──
+  /**
+   * Eigener Hostname des Kundenportals, z. B. support.xperteer.com (ohne https:// und ohne Pfad). Anfragen an diesen
+   * Host erhalten nur das Portal; der Arbeitsbereich der Mitarbeiter ist dort nicht erreichbar. Leer: Das Portal ist nur
+   * zum Entwickeln und Testen unter <APP_URL>/portal erreichbar.
+   */
+  PORTAL_HOSTNAME: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/, "ein Hostname ohne https://, Port und Pfad (z. B. support.xperteer.com)")
+    .optional(),
+  /** Eigene App-Registrierung „xperteer Support-Portal“ (mehrere Mandanten, nur Geschäftskonten). */
+  PORTAL_ENTRA_CLIENT_ID: z.string().optional(),
+  PORTAL_ENTRA_CLIENT_SECRET: z.string().optional(),
+  /** Abmeldung im Kundenportal nach so vielen Stunden ohne Aktivität. */
+  PORTAL_SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(24 * 7).default(4),
+  /** Spätestens nach so vielen Stunden ist im Kundenportal eine erneute Anmeldung nötig. */
+  PORTAL_SESSION_MAX_HOURS: z.coerce.number().int().min(1).max(24 * 30).default(24),
 });
 
 /** Schlüssel aus SETTINGS_ENCRYPTION_KEY (Base64 oder Hex) – `null`, wenn er nicht genau 32 Byte ergibt. */
@@ -106,6 +126,23 @@ export type MailConfig = {
   loginBaseUrl: string;
 };
 
+/** Aufgelöste Konfiguration des Kundenportals. */
+export type PortalConfig = {
+  /** Eigener Host des Portals; null: nur unter <APP_URL>/portal (Entwicklung und Tests). */
+  hostname: string | null;
+  /** Ursprung (Schema, Host, Port), unter dem Browser das Portal aufrufen. */
+  origin: string;
+  /** Pfad, unter dem die Seiten des Portals für den Browser liegen: "" auf dem eigenen Host, sonst "/portal". */
+  pathPrefix: "" | "/portal";
+  /** Umleitungs-URI der App-Registrierung. */
+  redirectUri: string;
+  entraConfigured: boolean;
+  clientId: string | null;
+  clientSecret: string | null;
+};
+
+const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
+
 export type Env = Omit<z.infer<typeof schema>, "APP_ENV" | "INITIAL_ADMIN_EMAILS"> & {
   APP_ENV: "development" | "test" | "production";
   INITIAL_ADMIN_EMAILS: string[];
@@ -113,7 +150,38 @@ export type Env = Omit<z.infer<typeof schema>, "APP_ENV" | "INITIAL_ADMIN_EMAILS
   devLoginEnabled: boolean;
   /** null = E-Mail-Anbindung ausgeschaltet (das System verhält sich wie ohne Phase 2). */
   mail: MailConfig | null;
+  portal: PortalConfig;
 };
+
+/**
+ * Kundenportal: eigener Host (Produktion: immer https) oder – ohne PORTAL_HOSTNAME – Unterpfad /portal der Anwendung.
+ * Außerhalb der Produktion folgen Schema und Port APP_URL (z. B. http://portal.localhost:3200 in den E2E-Tests).
+ */
+function resolvePortal(raw: z.infer<typeof schema>, appEnv: "development" | "test" | "production"): PortalConfig {
+  const app = new URL(raw.APP_URL);
+  const hostname = raw.PORTAL_HOSTNAME ?? null;
+  const clientId = raw.PORTAL_ENTRA_CLIENT_ID?.trim() || null;
+  const clientSecret = raw.PORTAL_ENTRA_CLIENT_SECRET?.trim() || null;
+  if (Boolean(clientId) !== Boolean(clientSecret)) {
+    throw new Error("PORTAL_ENTRA_CLIENT_ID und PORTAL_ENTRA_CLIENT_SECRET müssen gemeinsam gesetzt sein (App-Registrierung „xperteer Support-Portal“).");
+  }
+  if (hostname) {
+    if (hostname === app.hostname) throw new Error("PORTAL_HOSTNAME muss sich vom Host der Anwendung (APP_URL) unterscheiden – das Portal braucht einen eigenen Namen.");
+    if (appEnv === "production" && !clientId && !LOCAL_HOSTS.includes(app.hostname)) {
+      throw new Error("PORTAL_HOSTNAME ist gesetzt, aber PORTAL_ENTRA_CLIENT_ID und PORTAL_ENTRA_CLIENT_SECRET fehlen. Ohne App-Registrierung kann sich im Kundenportal niemand anmelden.");
+    }
+  }
+  const origin = hostname ? (appEnv === "production" ? `https://${hostname}` : `${app.protocol}//${hostname}${app.port ? `:${app.port}` : ""}`) : app.origin;
+  return {
+    hostname,
+    origin,
+    pathPrefix: hostname ? "" : "/portal",
+    redirectUri: `${origin}/api/portal/auth/callback`,
+    entraConfigured: Boolean(clientId && clientSecret),
+    clientId,
+    clientSecret,
+  };
+}
 
 export function parseEnv(source: Record<string, string | undefined>): Env {
   const cleaned = Object.fromEntries(Object.entries(source).map(([k, v]) => [k, v === "" ? undefined : v]));
@@ -136,8 +204,13 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
     }
     // Testläufe finden lokal statt: Ein öffentlich erreichbarer Server darf den Adapter nie anbieten.
     const host = new URL(raw.APP_URL).hostname;
-    if (raw.NODE_ENV === "production" && !["localhost", "127.0.0.1", "[::1]"].includes(host)) {
+    if (raw.NODE_ENV === "production" && !LOCAL_HOSTS.includes(host)) {
       throw new Error("AUTH_DEV_LOGIN ist in einem Produktions-Build nur zulässig, wenn APP_URL auf localhost zeigt.");
+    }
+    // Dasselbe gilt für den Host des Kundenportals (in den Tests z. B. portal.localhost).
+    const portalHost = raw.PORTAL_HOSTNAME;
+    if (raw.NODE_ENV === "production" && portalHost && portalHost !== "localhost" && !portalHost.endsWith(".localhost")) {
+      throw new Error("AUTH_DEV_LOGIN ist in einem Produktions-Build nur zulässig, wenn PORTAL_HOSTNAME auf localhost zeigt.");
     }
   }
   if (APP_ENV === "production" && !entraConfigured) {
@@ -204,6 +277,7 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
     entraConfigured,
     devLoginEnabled: raw.AUTH_DEV_LOGIN,
     mail,
+    portal: resolvePortal(raw, APP_ENV),
     LEXWARE_API_BASE_URL: raw.LEXWARE_API_BASE_URL.replace(/\/+$/, ""),
     AI_ANTHROPIC_BASE_URL: raw.AI_ANTHROPIC_BASE_URL.replace(/\/+$/, ""),
     AI_BEDROCK_BASE_URL: raw.AI_BEDROCK_BASE_URL?.replace(/\/+$/, ""),

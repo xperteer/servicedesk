@@ -5,6 +5,7 @@ import { env } from "@/lib/env";
 import { MailDisabledError, NotFoundError, ValidationError } from "@/lib/errors";
 import { escapeHtml, htmlToText, replaceInlineImages, sanitizeRichText } from "@/lib/html";
 import { assertCan, orgScopeWhere } from "@/modules/auth/permissions";
+import { portalLinkHtml } from "@/modules/portal/mail-link";
 import { normalizeAddress, parseStoredRecipients, type MailAddress } from "./addresses";
 import { ensureMailbox, findConfiguredMailbox, MAIL_PAUSED_MESSAGE, mailConfig } from "./mailbox";
 import { buildOutboundSubject } from "./subject";
@@ -58,9 +59,9 @@ export function renderSignature(signatureHtml: string | null | undefined, agent:
 }
 
 /** Inhalt der E-Mail: die öffentliche Antwort, darunter die Signatur. Eingebettete Bilder des Systems werden durch ihren Alternativtext ersetzt. */
-export function composeMailHtml(commentHtml: string, signature: string): string {
+export function composeMailHtml(commentHtml: string, signature: string, footerHtml = ""): string {
   const body = replaceInlineImages(commentHtml);
-  return sanitizeRichText(signature ? `${body}<br><div>${signature}</div>` : body);
+  return sanitizeRichText(`${signature ? `${body}<br><div>${signature}</div>` : body}${footerHtml ? `<br>${footerHtml}` : ""}`);
 }
 
 /** Vollständiges HTML-Dokument für den Versand (der gespeicherte Inhalt ist das Fragment im `body`). */
@@ -107,7 +108,7 @@ async function recipientNames(db: Db, organizationId: string, addresses: string[
 export async function queueOutboundMail(
   tx: Tx,
   input: {
-    ticket: { id: string; number: number; subject: string; organizationId: string };
+    ticket: { id: string; number: number; subject: string; organizationId: string; contactId?: string | null };
     comment: { id: string; visibility: "PUBLIC" | "INTERNAL"; bodyHtml: string };
     author: SessionUser;
     recipients: { to: readonly string[]; cc: readonly string[] };
@@ -132,7 +133,9 @@ export async function queueOutboundMail(
   const mailbox = await ensureMailbox(tx, input.now);
   if (!mailbox.isActive) throw new MailDisabledError(`Die Antwort kann nicht per E-Mail gesendet werden: ${MAIL_PAUSED_MESSAGE}`);
   const subject = await outboundSubject(tx, input.ticket);
-  const bodyHtml = composeMailHtml(input.comment.bodyHtml, renderSignature(mailbox.signatureHtml, input.author));
+  // Unter der Signatur ggf. der Hinweis auf das Kundenportal (nur mit eigenem Host und für Empfänger mit Portalzugang).
+  const portalLink = await portalLinkHtml(tx, { ...input.ticket, contactId: input.ticket.contactId ?? null }, recipients.to);
+  const bodyHtml = composeMailHtml(input.comment.bodyHtml, renderSignature(mailbox.signatureHtml, input.author), portalLink);
   const message = await insertOutboundMessage(tx, {
     mailbox,
     ticket: input.ticket,

@@ -63,6 +63,7 @@ function toView(ctx: Ctx, a: Row) {
 export type KnowledgeArticleView = ReturnType<typeof toView>;
 
 function canEditArticle(ctx: Ctx, organizationId: string | null): boolean {
+  if (ctx.actorType === "CONTACT") return false;
   if (ctx.actorType === "USER" && !ctx.user) return false;
   if (ctx.actorType === "USER" && ctx.user && !["ADMIN", "AGENT"].includes(ctx.user.role)) return false;
   return organizationId === null ? ctx.scope.kind === "all" : hasOrgAccess(ctx.scope, organizationId);

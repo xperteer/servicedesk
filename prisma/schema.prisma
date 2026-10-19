@@ -1,4 +1,4 @@
-// xperteer AI ServiceDesk – Datenmodell (Phase 1: Helpdesk-Kern, Phase 2: E-Mail über Microsoft Graph, Phase 3: KI-Kern)
+// xperteer AI ServiceDesk – Datenmodell (Phase 1: Helpdesk-Kern, Phase 2: E-Mail über Microsoft Graph, Phase 3: KI-Kern), Kundenportal
 //
 // Leitlinien:
 //  * Jede kundenbezogene Tabelle trägt `organizationId`. Zusammengesetzte Fremdschlüssel
@@ -87,6 +87,25 @@ model Session {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([expiresAt])
+}
+
+/// Sitzung im Kundenportal – getrennt von den Sitzungen der Mitarbeiter (eigene Tabelle, eigenes Cookie).
+model PortalSession {
+  id         String     @id @default(cuid())
+  /// SHA-256 des Sitzungstokens; das Token selbst liegt nur im Cookie.
+  tokenHash  String     @unique
+  contactId  String
+  authMethod AuthMethod
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime   @default(now())
+  lastSeenAt DateTime   @default(now())
+  expiresAt  DateTime
+
+  contact Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@index([contactId])
   @@index([expiresAt])
 }
 
@@ -200,15 +219,31 @@ model Contact {
   isActive       Boolean  @default(true)
   /// Zuletzt aus Lexware Office angelegt oder geändert (null: nur im ServiceDesk gepflegt).
   lexwareSyncedAt DateTime?
+
+  // Kundenportal (docs/PORTAL.md): Anmeldung mit einem Microsoft-Geschäftskonto, dessen E-Mail-Adresse der des
+  // Ansprechpartners entspricht. Beim ersten Login werden Mandant (tid) und Objekt-ID (oid) des Kontos gespeichert;
+  // spätere Anmeldungen müssen von genau diesem Konto kommen (eine wiederverwendete Adresse genügt nicht).
+  /// Darf sich im Kundenportal anmelden.
+  portalAccess                Boolean   @default(false)
+  /// Sieht im Kundenportal alle Tickets seiner Firma (sonst nur eigene).
+  portalSeesAllCompanyTickets Boolean   @default(false)
+  /// Mandant (tid) und Objekt-ID (oid) des Microsoft-Kontos, mit dem sich der Ansprechpartner zuerst angemeldet hat.
+  portalEntraTenantId         String?
+  portalEntraObjectId         String?
+  portalLinkedAt              DateTime?
+  portalLastLoginAt           DateTime?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  tickets      Ticket[]
-  comments     Comment[]
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  tickets        Ticket[]
+  comments       Comment[]
+  portalSessions PortalSession[]
+  auditLogs      AuditLog[]
 
   @@unique([id, organizationId])
   @@unique([organizationId, email])
+  @@unique([portalEntraTenantId, portalEntraObjectId])
   @@index([email])
   @@index([lastName])
 }
@@ -352,6 +387,8 @@ enum TicketChannel {
   PHONE
   EMAIL
   API
+  /// Vom Ansprechpartner im Kundenportal eröffnet.
+  PORTAL
 }
 
 enum BillingStatus {
@@ -412,6 +449,8 @@ model Ticket {
   status         TicketStatus   @default(NEW)
   priority       TicketPriority @default(NORMAL)
   channel        TicketChannel  @default(MANUAL)
+  /// Dringlichkeit laut Kunde (Kundenportal) – nur ein Hinweis; die Priorität legt das Support-Team fest.
+  requestedPriority TicketPriority?
   categoryId     String?
   contractId     String?
 
@@ -700,6 +739,8 @@ enum ActorType {
   USER
   SYSTEM
   WORKER
+  /// Ansprechpartner eines Kunden im Kundenportal (`AuditLog.actorContactId`).
+  CONTACT
 }
 
 /// Unveränderliches Änderungsprotokoll; dient zugleich als Ticket-Verlauf.
@@ -708,6 +749,8 @@ model AuditLog {
   at             DateTime  @default(now())
   actorType      ActorType @default(USER)
   actorUserId    String?
+  /// Nur bei actorType CONTACT: der handelnde Ansprechpartner (Kundenportal).
+  actorContactId String?
   action         String
   entityType     String
   entityId       String
@@ -718,12 +761,14 @@ model AuditLog {
   ip             String?
   requestId      String?
 
-  actor User? @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+  actor        User?    @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+  actorContact Contact? @relation(fields: [actorContactId], references: [id], onDelete: Restrict)
 
   @@index([ticketId, at])
   @@index([entityType, entityId, at])
   @@index([at])
   @@index([actorUserId, at])
+  @@index([actorContactId, at])
 }
 
 /// Transaktionale Outbox: Ereignisse werden in derselben Transaktion wie die
@@ -759,6 +804,10 @@ enum NotificationType {
   MAIL_DELIVERY_FAILED
   /// Ein Weiterleitungsempfänger (Dritter) hat per E-Mail geantwortet.
   FORWARD_REPLY
+  /// Neues Ticket aus dem Kundenportal.
+  TICKET_CREATED_BY_PORTAL
+  /// Der Kunde hat ein Ticket im Kundenportal als gelöst markiert.
+  TICKET_SOLVED_BY_CUSTOMER
 }
 
 model Notification {

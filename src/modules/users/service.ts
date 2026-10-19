@@ -90,7 +90,7 @@ export async function listAuditLog(ctx: Ctx, query: { page?: number; pageSize?: 
   };
   const [total, rows] = await Promise.all([
     prisma.auditLog.count({ where }),
-    prisma.auditLog.findMany({ where, orderBy: { at: "desc" }, skip: (page - 1) * pageSize, take: pageSize, include: { actor: { select: { name: true } } } }),
+    prisma.auditLog.findMany({ where, orderBy: { at: "desc" }, skip: (page - 1) * pageSize, take: pageSize, include: { actor: { select: { name: true } }, actorContact: { select: { firstName: true, lastName: true } } } }),
   ]);
   const ticketIds = [...new Set(rows.map((r) => r.ticketId).filter((x): x is string => Boolean(x)))];
   const tickets = ticketIds.length ? await prisma.ticket.findMany({ where: { id: { in: ticketIds } }, select: { id: true, number: true } }) : [];
@@ -103,7 +103,15 @@ export async function listAuditLog(ctx: Ctx, query: { page?: number; pageSize?: 
       id: r.id,
       at: r.at,
       actorType: r.actorType,
-      actorName: r.actor?.name ?? (r.actorType === "USER" ? "Unbekannt" : r.actorType === "WORKER" ? "Hintergrunddienst" : "System"),
+      actorName:
+        r.actor?.name ??
+        (r.actorType === "CONTACT"
+          ? `${[r.actorContact?.firstName, r.actorContact?.lastName].filter(Boolean).join(" ") || "Kunde"} (Kundenportal)`
+          : r.actorType === "USER"
+            ? "Unbekannt"
+            : r.actorType === "WORKER"
+              ? "Hintergrunddienst"
+              : "System"),
       action: r.action,
       entityType: r.entityType,
       entityId: r.entityId,

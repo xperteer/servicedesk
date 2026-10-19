@@ -41,13 +41,15 @@ export const ROLE_PERMISSIONS: Record<UserRole, ReadonlySet<Permission>> = {
 };
 
 export function can(ctx: Ctx, permission: Permission): boolean {
+  // Ansprechpartner im Kundenportal haben keine Rechte des Arbeitsbereichs; ihre wenigen Aktionen prüft modules/portal.
+  if (ctx.actorType === "CONTACT") return false;
   if (ctx.actorType !== "USER") return true; // Worker/System handeln mit vollen Rechten.
   if (!ctx.user) return false;
   return ROLE_PERMISSIONS[ctx.user.role].has(permission);
 }
 
 export function assertCan(ctx: Ctx, permission: Permission): void {
-  if (ctx.actorType === "USER" && !ctx.user) throw new UnauthorizedError();
+  if ((ctx.actorType === "USER" && !ctx.user) || (ctx.actorType === "CONTACT" && !ctx.contact)) throw new UnauthorizedError();
   if (!can(ctx, permission)) throw new ForbiddenError();
 }
 

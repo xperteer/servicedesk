@@ -43,6 +43,7 @@ export const CHANNEL_LABEL: Record<TicketChannel, string> = {
   PHONE: "Telefon",
   EMAIL: "E-Mail",
   API: "API",
+  PORTAL: "Kundenportal",
 };
 
 export const BILLING_LABEL: Record<BillingStatus, string> = {
@@ -104,6 +105,42 @@ export const NOTIFICATION_TYPE_LABEL: Record<NotificationType, string> = {
   MAIL_UNASSIGNED: "E-Mail ohne Kundenzuordnung",
   MAIL_DELIVERY_FAILED: "E-Mail nicht zugestellt",
   FORWARD_REPLY: "Antwort auf Weiterleitung",
+  TICKET_CREATED_BY_PORTAL: "Neues Ticket im Kundenportal",
+  TICKET_SOLVED_BY_CUSTOMER: "Vom Kunden als gelöst markiert",
+};
+
+/**
+ * Status aus Sicht des Kunden (Kundenportal). Interne Unterschiede – etwa „Wartet auf Dritte“ nach einer Weiterleitung
+ * oder „Zurückgestellt“ – bleiben verborgen: Für den Kunden ist das Ticket dann „In Bearbeitung“.
+ */
+export type PortalStatus = "received" | "in_progress" | "waiting_for_you" | "solved" | "closed";
+export function portalStatus(status: TicketStatus): PortalStatus {
+  switch (status) {
+    case "NEW":
+      return "received";
+    case "PENDING":
+      return "waiting_for_you";
+    case "SOLVED":
+      return "solved";
+    case "CLOSED":
+      return "closed";
+    default:
+      return "in_progress";
+  }
+}
+export const PORTAL_STATUS_LABEL: Record<PortalStatus, string> = {
+  received: "Eingegangen",
+  in_progress: "In Bearbeitung",
+  waiting_for_you: "Wartet auf Ihre Rückmeldung",
+  solved: "Gelöst",
+  closed: "Abgeschlossen",
+};
+/** Dringlichkeit aus Sicht des Kunden (Auswahl beim Eröffnen eines Tickets). */
+export const PORTAL_PRIORITY_LABEL: Record<TicketPriority, string> = {
+  LOW: "Kann warten",
+  NORMAL: "Normal",
+  HIGH: "Beeinträchtigt unsere Arbeit",
+  URGENT: "Betrieb steht still",
 };
 
 /**
@@ -196,6 +233,9 @@ export const AUDIT_FIELD_LABEL: Record<string, string> = {
   source: "Quelle",
   // KI und Wissen (Phase 3)
   aiProcessing: "KI-Verarbeitung",
+  // Kundenportal
+  portalAccess: "Zugang zum Kundenportal",
+  portalSeesAllCompanyTickets: "Sieht alle Tickets der Firma",
   title: "Titel",
   organizationId: "Kunde",
 };

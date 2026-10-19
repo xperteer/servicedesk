@@ -36,6 +36,9 @@ const contactFields = {
   notes: optionalText(2000),
   isPrimary: z.boolean(),
   isActive: z.boolean(),
+  /** Kundenportal (docs/PORTAL.md): Anmeldung erlaubt; sieht alle Tickets der Firma statt nur eigener. */
+  portalAccess: z.boolean(),
+  portalSeesAllCompanyTickets: z.boolean(),
 };
 export const contactSchema = z.object(contactFields).partial().required({ lastName: true });
 export const updateContactSchema = z.object(contactFields).partial();

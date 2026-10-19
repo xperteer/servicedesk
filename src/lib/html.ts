@@ -215,6 +215,27 @@ export function replaceInlineImages(html: string): string {
   });
 }
 
+/**
+ * HTML einer Nachricht für das Kundenportal: Eingebettete Bilder bleiben nur, wenn ihr Anhang zu den für den Kunden
+ * sichtbaren Anhängen gehört (`visibleAttachmentIds`); ihre Adresse zeigt dann auf die Anhang-Route des Portals.
+ * Alle anderen Bilder werden durch ihren Alternativtext ersetzt – eine Adresse der Mitarbeiter-API erscheint nie.
+ */
+export function portalMessageHtml(html: string, visibleAttachmentIds: ReadonlySet<string>): string {
+  return sanitize(html, {
+    ...richTextOptions,
+    allowedAttributes: { ...richTextOptions.allowedAttributes, img: ["src", "alt"] },
+    exclusiveFilter: undefined,
+    transformTags: {
+      ...richTextOptions.transformTags,
+      img: (_tagName, attribs): sanitizeHtml.Tag => {
+        const match = /^\/api\/v1\/attachments\/([A-Za-z0-9_-]{1,64})\?inline=1$/.exec(attribs.src ?? "");
+        if (match && visibleAttachmentIds.has(match[1]!)) return { tagName: "img", attribs: { src: `/api/portal/attachments/${match[1]}?inline=1`, alt: altText(attribs) } };
+        return imagePlaceholder(attribs);
+      },
+    },
+  });
+}
+
 export function escapeHtml(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }

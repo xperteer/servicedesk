@@ -103,8 +103,8 @@ export type StoredFile = { id: string; fileName: string; mimeType: string; sizeB
  * Typ aus dem Inhalt (nicht aus der Angabe des Absenders), bereinigter Dateiname, zufälliger Speicherschlüssel.
  * Die Datenbankzeile entsteht erst mit `attachStoredFiles` in der Transaktion der Nachricht.
  */
-export async function storeInboundFile(input: { organizationId: string; ticketId: string | null; fileName: string; data: Buffer }): Promise<StoredFile> {
-  const storageKey = `${input.organizationId}/${input.ticketId ?? "mail"}/${randomUUID()}`;
+export async function storeInboundFile(input: { organizationId: string; ticketId: string | null; fileName: string; data: Buffer; folder?: "mail" | "portal" }): Promise<StoredFile> {
+  const storageKey = `${input.organizationId}/${input.ticketId ?? input.folder ?? "mail"}/${randomUUID()}`;
   await storage().put(storageKey, input.data);
   return {
     id: randomUUID(),

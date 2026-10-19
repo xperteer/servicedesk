@@ -3,8 +3,9 @@ import type { NextRequest } from "next/server";
 import { ZodError, type z } from "zod";
 import type { Ctx } from "@/lib/context";
 import { env } from "@/lib/env";
-import { AppError, ForbiddenError, UnauthorizedError, ValidationError } from "@/lib/errors";
+import { AppError, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
+import { apiAllowed } from "@/lib/portal-host";
 import { assertCan, type Permission } from "@/modules/auth/permissions";
 import { ctxFromSession, resolveSession, SESSION_COOKIE } from "@/modules/auth/session";
 
@@ -27,7 +28,7 @@ export function clientIp(req: NextRequest): string | undefined {
   return ip?.slice(0, 64);
 }
 
-function requestIdOf(req: NextRequest): string {
+export function requestIdOf(req: NextRequest): string {
   const given = req.headers.get("x-request-id");
   return given && /^[A-Za-z0-9._-]{8,64}$/.test(given) ? given : randomUUID();
 }
@@ -37,6 +38,15 @@ function requestIdOf(req: NextRequest): string {
  * In Produktion zählt ausschließlich APP_URL; in Entwicklung und Tests zusätzlich der Host der Anfrage
  * (z. B. localhost und 127.0.0.1 nebeneinander).
  */
+/**
+ * Arbeitsbereich und Kundenportal sind nach Host getrennt (src/lib/portal-host.ts): Auf dem Host des Portals antwortet
+ * keine Route des Arbeitsbereichs, auf jedem anderen Host keine des Portals (außer ohne PORTAL_HOSTNAME). Wie „nicht
+ * vorhanden“ – nichts verrät, dass es die Route unter einem anderen Namen gibt.
+ */
+export function assertHostAllowed(req: NextRequest): void {
+  if (!apiAllowed({ host: req.headers.get("host"), pathname: req.nextUrl.pathname, portalHostname: env().portal.hostname })) throw new NotFoundError("Seite");
+}
+
 function assertSameOrigin(req: NextRequest): void {
   if (req.method === "GET" || req.method === "HEAD") return;
   const origin = req.headers.get("origin");
@@ -90,7 +100,7 @@ export async function readFormDataLimited(req: NextRequest, maxBytes: number): P
   }
 }
 
-function errorResponse(err: unknown, requestId: string): Response {
+export function errorResponse(err: unknown, requestId: string): Response {
   const headers = { "x-request-id": requestId };
   if (err instanceof AppError) {
     return Response.json({ error: { code: err.code, message: err.message, details: err.details } }, { status: err.status, headers });
@@ -114,7 +124,7 @@ function errorResponse(err: unknown, requestId: string): Response {
   return Response.json({ error: { code: "internal", message: "Interner Fehler. Bitte erneut versuchen.", requestId } }, { status: 500, headers });
 }
 
-function toResponse(result: unknown, requestId: string): Response {
+export function toResponse(result: unknown, requestId: string): Response {
   if (result instanceof Response) {
     result.headers.set("x-request-id", requestId);
     return result;
@@ -134,6 +144,7 @@ export function api<P extends RouteParams = RouteParams>(options: { permission?:
     let status = 500;
     let userId: string | undefined;
     try {
+      assertHostAllowed(req);
       assertSameOrigin(req);
       const session = await resolveSession(req.cookies.get(SESSION_COOKIE)?.value);
       if (!session) throw new UnauthorizedError();
@@ -158,6 +169,7 @@ export function publicApi<P extends RouteParams = RouteParams>(handler: PublicHa
   return async (req: NextRequest, route: { params: Promise<P> }): Promise<Response> => {
     const requestId = requestIdOf(req);
     try {
+      assertHostAllowed(req);
       assertSameOrigin(req);
       return toResponse(await handler({ req, params: await route.params, requestId, ip: clientIp(req) }), requestId);
     } catch (err) {

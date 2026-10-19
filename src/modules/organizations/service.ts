@@ -1,12 +1,13 @@
 import type { z } from "zod";
 import type { Ctx } from "@/lib/context";
 import { inTransaction, prisma, type Db } from "@/lib/db";
-import { ForbiddenError, NotFoundError } from "@/lib/errors";
+import { ForbiddenError, NotFoundError, ValidationError } from "@/lib/errors";
 import { ACTIVE_STATUSES } from "@/lib/labels";
 import { audit, diffFields } from "@/modules/audit/audit";
 import { assertCan, assertOrgAccess, can, orgIdWhere } from "@/modules/auth/permissions";
 import { currentContractWhere, isContractCurrent } from "@/modules/contracts/validity";
 import { logoFieldsOnDomainChange, logoUrlSelect, organizationLogoInfo, organizationLogoUrl } from "@/modules/logos/service";
+import { revokePortalSessions } from "@/modules/portal/session";
 import { contractUsage } from "@/modules/time/quota";
 import type { contactSchema, organizationSchema, updateContactSchema, updateOrganizationSchema } from "./schemas";
 
@@ -16,7 +17,7 @@ type ContactData = z.output<typeof contactSchema>;
 type ContactPatch = z.output<typeof updateContactSchema>;
 
 const ORG_FIELDS = ["name", "customerNumber", "domains", "website", "phone", "address", "notes", "technicalNotes", "defaultHourlyRateCents", "isActive"] as const;
-const CONTACT_FIELDS = ["firstName", "lastName", "email", "phone", "mobile", "position", "notes", "isPrimary", "isActive"] as const;
+const CONTACT_FIELDS = ["firstName", "lastName", "email", "phone", "mobile", "position", "notes", "isPrimary", "isActive", "portalAccess", "portalSeesAllCompanyTickets"] as const;
 
 export async function listOrganizations(ctx: Ctx, query: { q?: string; includeInactive?: boolean } = {}) {
   assertCan(ctx, "customer.read");
@@ -99,6 +100,11 @@ export async function getOrganization(ctx: Ctx, id: string) {
       notes: c.notes,
       isPrimary: c.isPrimary,
       isActive: c.isActive,
+      portalAccess: c.portalAccess,
+      portalSeesAllCompanyTickets: c.portalSeesAllCompanyTickets,
+      /** Mit einem Microsoft-Konto verknüpft (erste Anmeldung im Portal) und zuletzt angemeldet. */
+      portalLinked: c.portalEntraObjectId !== null,
+      portalLastLoginAt: c.portalLastLoginAt,
     })),
     contracts: org.contracts.map((c, i) => ({
       id: c.id,
@@ -195,6 +201,7 @@ export async function createContact(ctx: Ctx, organizationId: string, input: Con
     if (!(await tx.organization.findUnique({ where: { id: organizationId }, select: { id: true } }))) throw new NotFoundError("Kunde");
     await assertContactEmailRights(tx, ctx, organizationId, input.email);
     if (input.isPrimary) await tx.contact.updateMany({ where: { organizationId, isPrimary: true }, data: { isPrimary: false } });
+    assertPortalAccessPossible(input);
     const contact = await tx.contact.create({ data: { ...input, organizationId } });
     await audit(tx, ctx, { action: "contact.create", entityType: "contact", entityId: contact.id, organizationId, metadata: { name: [contact.firstName, contact.lastName].filter(Boolean).join(" ") } });
     return { id: contact.id };
@@ -209,10 +216,30 @@ export async function updateContact(ctx: Ctx, contactId: string, patch: ContactP
     assertOrgAccess(ctx, before.organizationId, "Ansprechpartner");
     if (patch.email !== undefined && patch.email?.toLowerCase() !== before.email?.toLowerCase()) await assertContactEmailRights(tx, ctx, before.organizationId, patch.email);
     if (patch.isPrimary) await tx.contact.updateMany({ where: { organizationId: before.organizationId, isPrimary: true, id: { not: contactId } }, data: { isPrimary: false } });
-    await tx.contact.update({ where: { id: contactId }, data: patch });
-    await audit(tx, ctx, { action: "contact.update", entityType: "contact", entityId: contactId, organizationId: before.organizationId, changes: diffFields(before, patch, CONTACT_FIELDS) });
+    assertPortalAccessPossible({ ...before, ...patch });
+    // Kundenportal: Eine neue E-Mail-Adresse gehört womöglich zu einem anderen Microsoft-Konto – die Bindung an das
+    // bisherige Konto wird aufgehoben, die nächste Anmeldung bindet neu. Entzogener Zugang oder Deaktivierung beenden
+    // laufende Portal-Sitzungen sofort (zusätzlich zur Prüfung bei jedem Aufruf).
+    const emailChanged = patch.email !== undefined && (patch.email?.toLowerCase() ?? null) !== (before.email?.toLowerCase() ?? null);
+    const unlink = emailChanged && before.portalEntraObjectId !== null;
+    await tx.contact.update({ where: { id: contactId }, data: { ...patch, ...(unlink ? { portalEntraTenantId: null, portalEntraObjectId: null, portalLinkedAt: null } : {}) } });
+    const after = { ...before, ...patch };
+    if (emailChanged || !after.portalAccess || !after.isActive) await revokePortalSessions(tx, contactId);
+    await audit(tx, ctx, {
+      action: "contact.update",
+      entityType: "contact",
+      entityId: contactId,
+      organizationId: before.organizationId,
+      changes: diffFields(before, patch, CONTACT_FIELDS),
+      metadata: unlink ? { portalUnlinked: true } : null,
+    });
     return { id: contactId };
   });
+}
+
+/** Zugang zum Kundenportal setzt eine E-Mail-Adresse voraus – sie ist das, woran die Anmeldung den Ansprechpartner erkennt. */
+function assertPortalAccessPossible(c: { portalAccess?: boolean; email?: string | null }): void {
+  if (c.portalAccess && !c.email) throw new ValidationError("Für den Zugang zum Kundenportal braucht der Ansprechpartner eine E-Mail-Adresse.");
 }
 
 /** Kompakte Listen für Auswahlfelder (Ticketformular). */

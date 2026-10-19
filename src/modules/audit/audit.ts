@@ -19,7 +19,8 @@ export async function audit(db: Db, ctx: Ctx, input: AuditInput): Promise<void> 
   await db.auditLog.create({
     data: {
       actorType: ctx.actorType,
-      actorUserId: ctx.user?.id ?? null,
+      actorUserId: ctx.actorType === "CONTACT" ? null : (ctx.user?.id ?? null),
+      actorContactId: ctx.actorType === "CONTACT" ? (ctx.contact?.id ?? null) : null,
       action: input.action,
       entityType: input.entityType,
       entityId: input.entityId,

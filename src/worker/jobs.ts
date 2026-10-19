@@ -9,6 +9,7 @@ import { failStaleAnalyses, queueAutoAnalysis } from "@/modules/ai/analysis";
 import { processEmbeddingQueue } from "@/modules/ai/indexing";
 import { audit } from "@/modules/audit/audit";
 import { deleteExpiredSessions } from "@/modules/auth/session";
+import { deleteExpiredPortalSessions } from "@/modules/portal/session";
 import { runLexwareSync } from "@/modules/lexware/sync";
 import { processLogoQueue } from "@/modules/logos/service";
 import type { DomainEvent, DomainEventType } from "@/modules/events/outbox";
@@ -199,14 +200,15 @@ export async function autoCloseSolved(now = new Date(), days = env().AUTO_CLOSE_
 export async function housekeeping(now = new Date()): Promise<Record<string, number>> {
   const outboxCutoff = new Date(now.getTime() - 30 * 86_400_000);
   const notificationCutoff = new Date(now.getTime() - 90 * 86_400_000);
-  const [attachments, sessions, outbox, notifications, staleAnalyses] = await Promise.all([
+  const [attachments, sessions, portalSessions, outbox, notifications, staleAnalyses] = await Promise.all([
     cleanupOrphanAttachments(24, now),
     deleteExpiredSessions(now),
+    deleteExpiredPortalSessions(now),
     prisma.outboxEvent.deleteMany({ where: { processedAt: { lt: outboxCutoff } } }),
     prisma.notification.deleteMany({ where: { readAt: { lt: notificationCutoff } } }),
     failStaleAnalyses(now),
   ]);
-  return { attachments, sessions, outbox: outbox.count, notifications: notifications.count, staleAnalyses };
+  return { attachments, sessions, portalSessions, outbox: outbox.count, notifications: notifications.count, staleAnalyses };
 }
 
 /** Stündlicher Kundenabgleich mit Lexware Office; liefert die Zähler (ausgeschaltet oder belegt: leer). */

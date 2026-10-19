@@ -1,9 +1,9 @@
 import type { z } from "zod";
 import type { Prisma } from "@/generated/prisma/client";
-import type { AuthorType, CommentForward, CommentVisibility, LinkType, TicketStatus } from "@/generated/prisma/enums";
-import type { Ctx } from "@/lib/context";
+import type { AuthorType, CommentForward, CommentVisibility, LinkType, TicketPriority, TicketStatus } from "@/generated/prisma/enums";
+import type { Ctx, PortalContact } from "@/lib/context";
 import { inTransaction, prisma, type Db } from "@/lib/db";
-import { ConflictError, NotFoundError, ValidationError } from "@/lib/errors";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/lib/errors";
 import { htmlToText, sanitizeRichText } from "@/lib/html";
 import { SLA_PAUSING_STATUSES } from "@/lib/labels";
 import { hasUnansweredCustomerMessage } from "@/lib/ticket-list-density";
@@ -256,6 +256,8 @@ export async function getTicket(ctx: Ctx, ref: string) {
     description: t.description,
     status: t.status,
     priority: t.priority,
+    /** Dringlichkeit laut Kunde (nur bei Tickets aus dem Kundenportal, sonst null). */
+    requestedPriority: t.requestedPriority,
     channel: t.channel,
     billingStatus: t.billingStatus,
     organization: {
@@ -327,7 +329,7 @@ export async function getTimeline(ctx: Ctx, ref: string) {
         action: { in: ["ticket.create", "ticket.update", "ticket.merge", "ticket.link", "ticket.unlink", "ticket.followup_due", "ticket.auto_close", "ticket.delete", "ticket.restore", "time_entry.create", "time_entry.approve", "mail.assign", "mail.retry", "mail.delivery_failed"] },
       },
       orderBy: { at: "asc" },
-      include: { actor: { select: { id: true, name: true } } },
+      include: { actor: { select: { id: true, name: true } }, actorContact: { select: { firstName: true, lastName: true } } },
     }),
   ]);
   // Weiterleitungen: Empfänger bzw. Absender nach Möglichkeit mit dem Namen des gespeicherten Weiterleitungsziels.
@@ -381,7 +383,7 @@ export async function getTimeline(ctx: Ctx, ref: string) {
           at: e.at,
           action: e.action,
           actorType: e.actorType,
-          actorName: e.actor?.name ?? (e.actorType === "USER" ? "Unbekannt" : "System"),
+          actorName: e.actor?.name ?? (e.actorType === "CONTACT" ? `${contactName(e.actorContact) ?? "Kunde"} (Kundenportal)` : e.actorType === "USER" ? "Unbekannt" : "System"),
           changes: e.changes as FieldChanges | null,
           metadata,
         },
@@ -483,6 +485,11 @@ export type CreateTicketInternal = { db?: Db; fromCustomer?: boolean; ccEmails?:
 
 export async function createTicket(ctx: Ctx, input: CreateTicketData, now = new Date(), internal: CreateTicketInternal = {}) {
   assertCan(ctx, "ticket.write");
+  return createTicketCore(ctx, input, now, internal);
+}
+
+/** Gemeinsamer Kern für das Anlegen (Mitarbeiter, E-Mail-Eingang, Kundenportal) – die Berechtigung prüft der Aufrufer. */
+async function createTicketCore(ctx: Ctx, input: CreateTicketData & { requestedPriority?: TicketPriority | null }, now: Date, internal: CreateTicketInternal) {
   assertOrgAccess(ctx, input.organizationId, "Kunde");
   const fromCustomer = Boolean(input.contactId) || internal.fromCustomer === true;
 
@@ -526,6 +533,7 @@ export async function createTicket(ctx: Ctx, input: CreateTicketData, now = new 
         status: input.assigneeId ? "OPEN" : "NEW",
         priority: input.priority,
         channel: input.channel,
+        requestedPriority: input.requestedPriority ?? null,
         categoryId: input.categoryId ?? null,
         contractId,
         slaPolicyId: policy?.id ?? null,
@@ -1115,6 +1123,83 @@ export async function addAcknowledgementComment(tx: Tx, ticket: { id: string; or
     data: { ticketId: ticket.id, organizationId: ticket.organizationId, visibility: "PUBLIC", authorType: "SYSTEM", bodyHtml: clean, bodyText, createdAt: now },
     select: { id: true, bodyHtml: true },
   });
+}
+
+// ───────────────────────────── Kundenportal ─────────────────────────────
+//
+// Der Ansprechpartner handelt mit eigenem Kontext (`contactCtx`, actorType CONTACT): ohne Mitarbeiterrechte, Kundenumfang
+// = seine Firma. Welche Tickets er sehen darf, prüft modules/portal (eigene bzw. alle der Firma) – hier wird es für
+// jeden schreibenden Zugriff erneut erzwungen. Statusregeln, SLA, Suchindex, Audit und Ereignisse gelten wie für eine
+// Kundennachricht per E-Mail.
+
+function requireContact(ctx: Ctx): PortalContact {
+  if (ctx.actorType !== "CONTACT" || !ctx.contact) throw new ForbiddenError();
+  return ctx.contact;
+}
+
+/** Tickets, die ein Ansprechpartner im Portal sehen darf (siehe docs/PORTAL.md, „Was Kunden sehen“). */
+export function contactTicketWhere(contact: PortalContact): Prisma.TicketWhereInput {
+  return {
+    organizationId: contact.organizationId,
+    deletedAt: null,
+    // Eigene Tickets – auch solche, in die ein eigenes Ticket zusammengeführt wurde (dorthin sind seine Nachrichten gewandert).
+    ...(contact.seesAllCompanyTickets ? {} : { OR: [{ contactId: contact.id }, { mergedFrom: { some: { contactId: contact.id } } }] }),
+  };
+}
+
+async function loadContactTicket(tx: Tx, ctx: Ctx, contact: PortalContact, number: number): Promise<CoreTicket> {
+  const ticket = await tx.ticket.findFirst({ where: { AND: [{ number }, contactTicketWhere(contact), orgScopeWhere(ctx)] }, include: coreInclude });
+  if (!ticket) throw new NotFoundError("Ticket");
+  return ticket;
+}
+
+/** Kundenportal: neues Ticket des angemeldeten Ansprechpartners (Kanal „Kundenportal“). In der Transaktion des Aufrufers. */
+export async function createTicketForContact(
+  tx: Tx,
+  ctx: Ctx,
+  input: { subject: string; descriptionHtml: string; requestedPriority: TicketPriority | null },
+  now = new Date(),
+) {
+  const contact = requireContact(ctx);
+  return createTicketCore(
+    ctx,
+    {
+      subject: input.subject,
+      descriptionHtml: input.descriptionHtml,
+      organizationId: contact.organizationId,
+      contactId: contact.id,
+      // Die Priorität legt das Support-Team fest; der Wunsch des Kunden steht daneben.
+      priority: "NORMAL",
+      requestedPriority: input.requestedPriority,
+      channel: "PORTAL",
+      tags: [],
+    } as CreateTicketData & { requestedPriority: TicketPriority | null },
+    now,
+    { db: tx, fromCustomer: true },
+  );
+}
+
+/**
+ * Kundenportal: Antwort des Ansprechpartners – eine Kundennachricht wie per E-Mail. Sie öffnet wartende, zurückgestellte
+ * und gelöste Tickets wieder; geschlossene Tickets nehmen keine Antwort mehr an. In der Transaktion des Aufrufers.
+ */
+export async function addContactReply(tx: Tx, ctx: Ctx, number: number, input: { bodyHtml: string; attachmentCount: number }, now = new Date()) {
+  const contact = requireContact(ctx);
+  const ticket = await loadContactTicket(tx, ctx, contact, number);
+  if (ticket.mergedIntoId) throw new ConflictError("Dieses Ticket wurde mit einem anderen zusammengeführt. Bitte antworten Sie dort.");
+  if (ticket.status === "CLOSED") throw new ConflictError("Dieses Ticket ist abgeschlossen. Bitte eröffnen Sie für Ihr Anliegen ein neues Ticket.");
+  const { comment } = await addCommentCore(tx, ctx, ticket, { kind: "CUSTOMER_MESSAGE", bodyHtml: input.bodyHtml, authorUserId: null, authorContactId: contact.id, attachmentCount: input.attachmentCount }, now);
+  return { commentId: comment.id, ticket: { id: ticket.id, number: ticket.number, subject: ticket.subject, organizationId: ticket.organizationId, assigneeId: ticket.assigneeId } };
+}
+
+/** Kundenportal: „Problem gelöst“ – setzt den Status „Gelöst“ (protokolliert mit dem Ansprechpartner als Handelndem). */
+export async function markSolvedByContact(tx: Tx, ctx: Ctx, number: number, now = new Date()) {
+  const contact = requireContact(ctx);
+  const ticket = await loadContactTicket(tx, ctx, contact, number);
+  if (ticket.mergedIntoId) throw new ConflictError("Dieses Ticket wurde mit einem anderen zusammengeführt.");
+  if (ticket.status === "SOLVED" || ticket.status === "CLOSED") throw new ConflictError("Dieses Ticket ist bereits erledigt.");
+  await applyTicketPatch(tx, ctx, ticket, { status: "SOLVED" }, now, { source: "portal" });
+  return { id: ticket.id, number: ticket.number, subject: ticket.subject, organizationId: ticket.organizationId, assigneeId: ticket.assigneeId };
 }
 
 // ───────────────────────────── Zusammenführen & Verknüpfen ─────────────────────────────
