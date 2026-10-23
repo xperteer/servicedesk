@@ -16,13 +16,16 @@ Service-Management-Plattform für die xperteer GmbH. Dieses Repository enthält 
 | Wissen | Wissensartikel (Entwurf, freigegeben, veraltet; allgemein oder je Kunde) mit Suche; „Wissensartikel-Entwurf mit KI“ aus einem gelösten Ticket (nur als Entwurf) |
 | Kundenportal | Unter eigenem Hostnamen (z. B. `support.xperteer.com`) im xperteer-Design, hell und dunkel, für Smartphone und PC: Anmeldung nur mit Microsoft-Geschäftskonten freigeschalteter Ansprechpartner (beliebiger Mandant, an das Konto gebunden), eigene bzw. alle Tickets der Firma, öffentlicher Verlauf mit Anhängen, Ticket eröffnen (mit Dringlichkeit und Anhängen), antworten, „Problem gelöst“, freigegebene Wissensartikel. Nie sichtbar: interne Notizen, Weiterleitungen, KI, Zeiten, interne Felder. Freischalten am Ansprechpartner – siehe [docs/PORTAL.md](docs/PORTAL.md) |
 | Kunden | Kunden, Ansprechpartner, Systemlandschaft, Supportverträge mit Sätzen, Kontingenten und Rundungsregeln; Kundenlogo in Ticketansicht, Ticketliste und Kundenseite – automatisch von der Website der Kunden-Domain geholt (nie über Dienste Dritter) oder hochgeladen |
-| SLA | Richtlinien mit Geschäftszeiten, Reaktions- und Lösungsfristen je Priorität, Pause bei „Wartet auf Kunde“, „Wartet auf Dritte“ und „Zurückgestellt“ |
+| SLA | Richtlinien mit Geschäftszeiten, Reaktions- und Lösungsfristen je Priorität, Pause bei „Wartet auf Kunde“, „Wartet auf Dritte“ und „Zurückgestellt“; **Feiertage** (Verwaltung → SLA → Feiertage): gesetzliche Feiertage bundesweit und je Bundesland – im Code berechnet, auch die von Ostern abhängigen – plus eigene freie Tage (ganztägig, einmalig oder jährlich); an Feiertagen ruht die Uhr, Änderungen berechnen die Fristen offener Tickets neu |
+| Benachrichtigungen und Zusammenarbeit | **Mein Profil → Benachrichtigungen:** je Anlass (Zuweisung, Kundenantwort, Erwähnung, SLA, neues Ticket, Regel, Weiterleitung …) In-App, **Web Push** (installierte App auf dem Smartphone – iPhone ab iOS 16.4 nur vom Home-Bildschirm – und Browser am PC) und **E-Mail** (aus dem Support-Postfach, getrennt vom Versand an Kunden); Ruhezeit mit Ausnahme für Dringendes, Geräteliste, Testbenachrichtigung; Zustellung im Worker mit Prüfung des Zugriffs beim Senden, Inhalt nur Anlass, Ticketnummer und Betreff. **@Erwähnungen** in internen Notizen (Auswahl der Mitarbeiter mit Zugriff, Chips im Verlauf, Benachrichtigung). **Anwesenheit:** „Alex sieht sich das Ticket an“ / „… schreibt eine Antwort …“ (kurzlebig in Redis, keine Arbeitszeit) und Rückfrage vor dem Senden, wenn ein Kollege inzwischen geantwortet hat. **Später senden:** Antwort „morgen 8:00“, „Montag 8:00“ oder zu einem gewählten Zeitpunkt – bis dahin für den Kunden unsichtbar, pausiert bei Antwort des Kunden – siehe [docs/BENACHRICHTIGUNGEN.md](docs/BENACHRICHTIGUNGEN.md) |
 | Zeiterfassung | Start/Stopp-Timer, manuelle Buchungen, Leistungsarten, individuelle Sätze, Kontingentverbrauch, Freigabe, CSV-Export mit Prüfsumme |
 | Workspace | Schmale Navigation, Ticket-Tabs, dreispaltige Ticketansicht, Editor, globale Suche (Strg+K), Tastaturkürzel, Kontextmenüs, Hell/Dunkel, responsiv; Ticketliste wahlweise als Tabelle oder zweizeilig (Schalter „Tabelle \| Zweizeilig“: Kundenlogo groß links über beide Zeilen, Nummer, Betreff, Status, Priorität und Frist in Zeile 1, Kunde, Ansprechpartner, Bearbeiter, Kategorie, Tags, letzte Aktivität und „Neue Nachricht“ in Zeile 2 – mit Auswahl, Massenaktionen, Kontextmenü, Tastatur und Sortierauswahl; die Wahl merkt sich der Browser je Benutzer, ohne eigene Wahl zeigen schmale Bildschirme zweizeilig) |
 | Sicherheit | Entra-ID-Anmeldung, Rollen, Kundentrennung, Audit-Log, CSP, sichere Dateiverarbeitung |
-| Hintergrund | Worker für Regeln (Ereignisse und zeitbasiert), E-Mail-Abruf und -Versand, Kundenabgleich mit Lexware Office, KI-Analysen und KI-Suchindex, Wiedervorlagen, Fälligkeiten, SLA-Überwachung, automatisches Schließen, Leeren des Papierkorbs, Logosuche, Aufräumen |
+| Hintergrund | Worker für Benachrichtigungen per Web Push und E-Mail, geplante Antworten, Neuberechnung der SLA-Fristen nach Feiertagsänderungen, Regeln (Ereignisse und zeitbasiert), E-Mail-Abruf und -Versand, Kundenabgleich mit Lexware Office, KI-Analysen und KI-Suchindex, Wiedervorlagen, Fälligkeiten, SLA-Überwachung, automatisches Schließen, Leeren des Papierkorbs, Logosuche, Aufräumen |
 
 Noch **nicht** enthalten (spätere Phasen): Copilot mit Antwortentwürfen und agentische Funktionen mit Freigabe (Phase 4), Reporting und SAP-Business-One-Schnittstelle (Phase 5). Die Oberfläche enthält dafür bewusst keine Platzhalter-Schaltflächen.
+
+Web Push ist ausgeschaltet, solange kein VAPID-Schlüsselpaar gesetzt ist (`WEB_PUSH_VAPID_PUBLIC_KEY`, `WEB_PUSH_VAPID_PRIVATE_KEY`; die Host-Installation erzeugt und behält es selbst, bei Docker Compose `npx web-push generate-vapid-keys`).
 
 Die E-Mail-Anbindung ist ausgeschaltet, solange kein Postfach eingestellt ist (`MAIL_MAILBOX`); die Anwendung verhält sich dann wie in Phase 1, und öffentliche Antworten werden nur im Ticket dokumentiert. Per E-Mail versendet wird ausschließlich, was ein Mitarbeiter als öffentliche Antwort schreibt und ausdrücklich zum Versand wählt, sowie Weiterleitungen, die er ausdrücklich an Dritte sendet. Automatisch gehen an Kunden nur die Eingangsbestätigung (standardmäßig aus) und Erinnerungen von Regeln, deren E-Mail-Versand ein Administrator für genau diese Regel ausdrücklich freigegeben hat (nur an den Ansprechpartner, höchstens einmal je Zeitraum, nie nach einer Antwort des Kunden – [docs/AUTOMATIONEN.md](docs/AUTOMATIONEN.md)).
 
@@ -128,7 +131,7 @@ npm run test:unit            # reine Logik: SLA, Rundung, Berechtigungen, Schema
 npm run test:integration     # Services, API-Routen, Worker gegen echte PostgreSQL- (mit pgvector) und Redis-Instanz; E-Mail gegen eine Nachbildung von Microsoft Graph, Lexware gegen eine Nachbildung der Lexware-API, KI gegen Nachbildungen von Bedrock, Anthropic API und Azure OpenAI
 npm run build && npm run test:e2e    # Playwright gegen den Produktions-Build, mit dem echten Worker und einer Nachbildung von Microsoft Graph
 npm run check                # Typprüfung + Lint + Unit- und Integrationstests
-npm run test:infra           # Trockenlauf der Azure-Skripte gegen eine nachgebildete Azure CLI
+npm run test:infra           # Trockenlauf der Azure-Skripte gegen eine nachgebildete Azure CLI; Schlüssel für Web Push in infra/host/install.sh
 ```
 
 Die Integrations- und E2E-Tests verwenden eigene Datenbanken (`servicedesk_test`, `servicedesk_e2e`), die `docker-compose.dev.yml` automatisch anlegt. Sie leeren diese Datenbanken und verweigern den Lauf, wenn der Datenbankname nicht auf `_test` bzw. `_e2e` endet. Für E2E einmalig `npx playwright install chromium` ausführen. Die E2E-Tests starten neben der Anwendung den Worker und brauchen dafür Redis (`E2E_REDIS_URL`, Standard `redis://localhost:6379/15` – eine eigene Redis-Datenbank, damit ein laufender Entwicklungs-Worker nicht mitarbeitet); belegt werden die Ports 3200, 3201, 3210, 3211, 3212 (Nachbau von Lexware Office) und 3213 (Nachbau der KI-Anbieter); `E2E_PORT` verschiebt sie gemeinsam.
@@ -147,16 +150,17 @@ src/
   modules/                   Fachlogik je Modul (Services, Schemata)
     auth/ audit/ events/ tickets/ organizations/ contracts/ catalog/
     attachments/ time/ search/ notifications/ users/ mail/ lexware/
-    ai/ knowledge/ portal/ automation/
+    ai/ knowledge/ portal/ automation/ presence/
   worker/                    Hintergrundjobs (BullMQ)
   proxy.ts                   Content-Security-Policy und Login-Umleitung
 tests/
   integration/               Vitest gegen echte Datenbank
-  support/                   Nachbildungen von Microsoft Graph, der Lexware-API und der KI-Anbieter für die Tests
+  support/                   Nachbildungen von Microsoft Graph, der Lexware-API, der KI-Anbieter und eines Web-Push-Dienstes für die Tests
   e2e/                       Playwright (support/: Hilfsprozess mit Graph-Nachbildung und Worker)
 infra/host/                  Installation auf einem Host ohne Docker (Ubuntu 24.04): Skript, Dienste, Sicherung
 infra/azure/                 Bereitstellung in Azure (Azure CLI) mit Trockenlauf-Tests
-docs/                        Architektur, Betrieb (Docker, Host, Azure), E-Mail-Anbindung, Lexware Office, KI, Regeln und Makros, API
+public/sw.js                 Service Worker nur für Web Push (kein Zwischenspeicher)
+docs/                        Architektur, Betrieb (Docker, Host, Azure), E-Mail-Anbindung, Lexware Office, KI, Regeln und Makros, Benachrichtigungen, API
 ```
 
 ## Tastaturkürzel
@@ -175,6 +179,7 @@ Nicht ausgeführt werden konnten in der Entwicklungsumgebung, in der dieses Repo
 - **E-Mail gegen ein echtes Postfach** – Microsoft Graph und die Microsoft-Anmeldung waren dort nicht erreichbar. Die Anbindung ist gegen eine Nachbildung von Graph getestet; die Befehle zum Erteilen der Berechtigung in Exchange Online sind ausschließlich gegen die Dokumentation von Microsoft geprüft. Die Einstellungen in den Installations- und Bereitstellungsskripten sind auf einem echten Ubuntu 24.04 und in den Trockenläufen geprüft. Was beim ersten Einrichten zu beobachten ist, steht in [docs/MAIL.md](docs/MAIL.md). *Inzwischen bestätigt:* Berechtigung und Abruf funktionieren mit dem echten Support-Postfach; der Versand über Microsoft Graph ist im Echtbetrieb noch nicht bestätigt.
 - **Lexware Office** – die Public API war dort nicht erreichbar (kein Internetzugang). Der Abgleich ist gegen eine Nachbildung nach der Dokumentation auf developers.lexware.io getestet (Seiten, Ratenbegrenzung, 401, archivierte Kontakte); ein Lauf gegen ein echtes Lexware-Konto steht aus.
 - **KI-Anbieter** – Amazon Bedrock, die Anthropic API und Azure OpenAI waren dort nicht erreichbar, Zugangsdaten lagen nicht vor. Die Anbindung ist über die echten SDKs gegen Nachbildungen der drei Dienste getestet (Anfrageformat, Signatur-Kopfzeile, Fehler, Wiederholungen); nie gegen die echten Dienste. Nicht geprüft sind damit auch die IAM-Richtlinie, die Verfügbarkeit der Modelle in den genannten Regionen und die Qualität der Analysen mit einem echten Modell ([docs/AI.md](docs/AI.md), Abschnitt 9). pgvector ist lokal mit Version 0.6.0 (Ubuntu 24.04) getestet, auf dem Produktionshost noch nicht.
+- **Web Push und E-Mail an Mitarbeiter** – die Push-Dienste der Browser (Google, Apple, Mozilla, Microsoft) waren dort nicht erreichbar. Geprüft sind Verschlüsselung, VAPID-Signatur, abgemeldete Geräte und Zustellregeln gegen eine Nachbildung eines Push-Dienstes (die Nachricht wird im Test entschlüsselt) und der E-Mail-Versand mit `sendMail` gegen die Graph-Nachbildung; nicht geprüft sind echte Geräte (insbesondere iPhone mit App auf dem Home-Bildschirm) und Exchange Online ([docs/BENACHRICHTIGUNGEN.md](docs/BENACHRICHTIGUNGEN.md), Abschnitt 6).
 - **`prisma migrate deploy` über die Prisma-CLI** – der Download der Prisma-Engine war dort gesperrt. Die Migrationen wurden mit der offiziellen WebAssembly-Variante derselben Engine erzeugt, angewendet und auf Abweichungen zum Schema geprüft (keine). *Inzwischen bestätigt:* Auf dem Host wendet die Prisma-CLI die Migrationen bei jedem Update an.
 
 Diese Punkte sollten beim ersten Aufsetzen bewusst geprüft werden.

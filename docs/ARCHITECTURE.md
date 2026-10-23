@@ -1,6 +1,6 @@
 # Architektur
 
-Stand: Phase 3 (Helpdesk-Kern, E-Mail-Anbindung über Microsoft Graph, KI-Kern). Dieses Dokument beschreibt, wie die Anwendung aufgebaut ist, welche Regeln wo durchgesetzt werden und an welchen Stellen die Phasen 4–5 andocken. Die E-Mail-Anbindung hat einen eigenen Abschnitt (9); ihre Einrichtung und ihr Betrieb stehen in [MAIL.md](MAIL.md). Die KI-Funktionen beschreibt Abschnitt 13, Einrichtung und Datenschutz [AI.md](AI.md); das Kundenportal Abschnitt 14, Einrichtung und Betrieb [PORTAL.md](PORTAL.md); Regeln und Makros Abschnitt 15, ausführlich [AUTOMATIONEN.md](AUTOMATIONEN.md).
+Stand: Phase 3 (Helpdesk-Kern, E-Mail-Anbindung über Microsoft Graph, KI-Kern). Dieses Dokument beschreibt, wie die Anwendung aufgebaut ist, welche Regeln wo durchgesetzt werden und an welchen Stellen die Phasen 4–5 andocken. Die E-Mail-Anbindung hat einen eigenen Abschnitt (9); ihre Einrichtung und ihr Betrieb stehen in [MAIL.md](MAIL.md). Die KI-Funktionen beschreibt Abschnitt 13, Einrichtung und Datenschutz [AI.md](AI.md); das Kundenportal Abschnitt 14, Einrichtung und Betrieb [PORTAL.md](PORTAL.md); Regeln und Makros Abschnitt 15, ausführlich [AUTOMATIONEN.md](AUTOMATIONEN.md); Benachrichtigungen per Web Push und E-Mail, @Erwähnungen, Anwesenheit, Feiertage und „Später senden“ Abschnitt 16, ausführlich [BENACHRICHTIGUNGEN.md](BENACHRICHTIGUNGEN.md).
 
 ## 1. Überblick
 
@@ -35,7 +35,7 @@ Jede Service-Funktion erhält als erstes Argument einen `Ctx` (`src/lib/context.
 | Modul | Aufgabe | Wichtige Dateien |
 |---|---|---|
 | `auth` | Entra-ID-Anmeldung (OIDC, PKCE), Sitzungen, Rollen, Kundentrennung | `entra.ts`, `session.ts`, `permissions.ts` |
-| `tickets` | Tickets, Nachrichten, Statusregeln, SLA, Zusammenführen, Verknüpfen, Ansichten, Filter, Papierkorb (Abschnitt 11) | `service.ts`, `sla.ts`, `filters.ts`, `views.ts`, `schemas.ts`, `trash.ts` |
+| `tickets` | Tickets, Nachrichten, Statusregeln, SLA mit Feiertagen, Zusammenführen, Verknüpfen, Ansichten, Filter, Papierkorb (Abschnitt 11), @Erwähnungen und „Später senden“ (Abschnitt 16) | `service.ts`, `sla.ts`, `holidays.ts`, `holiday-service.ts`, `mentions.ts`, `scheduled.ts`, `filters.ts`, `views.ts`, `schemas.ts`, `trash.ts` |
 | `organizations` | Kunden und Ansprechpartner | `service.ts`, `schemas.ts` |
 | `logos` | Kundenlogos: Suche auf der Website der Kunden-Domain (SSRF-geschützt), Prüfung am Inhalt, Ablage, Hochladen, Entfernen (Abschnitt 10) | `net.ts`, `image.ts`, `fetch.ts`, `service.ts` |
 | `contracts` | Supportverträge und Sätze | `service.ts` |
@@ -45,7 +45,8 @@ Jede Service-Funktion erhält als erstes Argument einen `Ctx` (`src/lib/context.
 | `search` | Suchindex, Volltextsuche, hybride Suche mit Embeddings, ähnliche Tickets | `service.ts`, `hybrid.ts`, `similar.ts` |
 | `audit` | Unveränderliches Änderungsprotokoll | `audit.ts` |
 | `events` | Transaktionale Outbox (fachliche Ereignisse) | `outbox.ts` |
-| `notifications` | Benachrichtigungen in der Anwendung | `service.ts` |
+| `notifications` | Benachrichtigungen in der Anwendung, persönliche Einstellungen, Zustellung per Web Push und E-Mail an Mitarbeiter (Abschnitt 16) | `service.ts`, `preferences.ts`, `deliver.ts`, `push.ts`, `staff-mail.ts` |
+| `presence` | Anwesenheit im Ticket (kurzlebig in Redis, Abschnitt 16) | `service.ts` |
 | `users` | Benutzerverwaltung, Audit-Abfrage | `service.ts` |
 | `mail` | E-Mail-Anbindung: Adapter für Microsoft Graph, Eingang, Versand, Weiterleitung an Dritte, manuelle Zuordnung, Postfach-Einstellungen, Antwortvorlagen (Abschnitt 9) | `graph.ts`, `inbound.ts`, `outbound.ts`, `compose.ts`, `forward.ts`, `triage.ts`, `admin.ts` |
 | `lexware` | Kundenabgleich Lexware Office → ServiceDesk: Adapter für die Public API (nur lesend), Abbildung, Abgleich, Einstellungen mit verschlüsseltem API-Schlüssel (Abschnitt 12) | `client.ts`, `mapping.ts`, `sync.ts`, `admin.ts` |
@@ -84,7 +85,7 @@ erDiagram
   User ||--o{ UserOrganizationAccess : Kundenzugriff
 ```
 
-Querschnittstabellen: `AuditLog`, `OutboxEvent`, `Notification`, `SearchDocument`, `TicketView`, `LexwareSettings` (Abschnitt 12), die Tabellen der KI `AiSettings`, `AiModelPrice`, `AiCall`, `TicketAnalysis`, `AiFeedback` und `KnowledgeArticle` (Abschnitt 13), `AutomationRule`, `AutomationRuleExecution` und `Macro` (Abschnitt 15). Die Tabellen der E-Mail-Anbindung (`Mailbox`, `MailMessage`, `MailSyncState`, `ReplyTemplate`) zeigt Abschnitt 9.
+Querschnittstabellen: `AuditLog`, `OutboxEvent`, `Notification`, `SearchDocument`, `TicketView`, `LexwareSettings` (Abschnitt 12), die Tabellen der KI `AiSettings`, `AiModelPrice`, `AiCall`, `TicketAnalysis`, `AiFeedback` und `KnowledgeArticle` (Abschnitt 13), `AutomationRule`, `AutomationRuleExecution` und `Macro` (Abschnitt 15), `UserNotificationSettings`, `PushSubscription`, `HolidaySettings`, `CustomHoliday` und `ScheduledReply` (Abschnitt 16). Die Tabellen der E-Mail-Anbindung (`Mailbox`, `MailMessage`, `MailSyncState`, `ReplyTemplate`) zeigt Abschnitt 9.
 
 Geldbeträge werden in Cent, Zeiten in Minuten gespeichert. Zeitbuchungen halten den zum Buchungszeitpunkt gültigen Stundensatz als Momentaufnahme fest, damit spätere Vertragsänderungen bereits gebuchte Leistungen nicht verändern.
 
@@ -111,8 +112,9 @@ Fachliche Kernregeln sind doppelt abgesichert: in der Service-Schicht (mit verst
 | Für Kunden mit ausgeschalteter KI-Verarbeitung gibt es keine Embeddings; Umschalten entfernt sie sofort | Gateway und Job `ai.embeddings` (Abschnitt 13) | Trigger `SearchDocument_embedding_guard`, `Organization_ai_policy` |
 | Regeln lösen keine Regeln aus; jede Ausführung genau einmal | `causedByRuleId` an den Ereignissen einer Regel, Einmal-Schlüssel je Ereignis bzw. Zeitraum, Obergrenze je Ticket (Abschnitt 15) | Unique-Index `AutomationRuleExecution_dedupeKey_key` |
 | Nachrichten einer Regel stammen immer vom System | `addRuleComment` | CHECK `Comment_rule_is_system` |
+| Eine geplante Antwort ist bis zum Senden keine Nachricht; gesendet hat sie einen Zeitpunkt, nie „Neu“/„Geschlossen“ als Folgestatus | `scheduled.ts` (eigene Tabelle, Senden über den Nachrichtenkern) | CHECK `ScheduledReply_sent_at`, `ScheduledReply_set_status`, `ScheduledReply_email_recipients` |
 
-Trigger, CHECK-Constraints und partielle Indizes stehen in der Migration `20261012170100_integrity_and_search`, die der E-Mail-Anbindung in `20261013160000_mail`, die des Papierkorbs in `20261015120000_ticket_trash`, die der KI in `20261017090000_ai_core`, die der Weiterleitung an Dritte in `20261018090000_forward`, die des Kundenportals in `20261019090000_customer_portal`, die der Regeln in `20261023090000_automationen` – weil sie sich im Prisma-Schema nicht ausdrücken lassen.
+Trigger, CHECK-Constraints und partielle Indizes stehen in der Migration `20261012170100_integrity_and_search`, die der E-Mail-Anbindung in `20261013160000_mail`, die des Papierkorbs in `20261015120000_ticket_trash`, die der KI in `20261017090000_ai_core`, die der Weiterleitung an Dritte in `20261018090000_forward`, die des Kundenportals in `20261019090000_customer_portal`, die der Regeln in `20261023090000_automationen`, die der Benachrichtigungen und Feiertage in `20261023200000_benachrichtigungen` – weil sie sich im Prisma-Schema nicht ausdrücken lassen.
 
 ### Ticketstatus
 
@@ -126,16 +128,16 @@ Jeder Statuswechsel setzt `statusChangedAt` (Bezugspunkt zeitbasierter Regeln, A
 
 ### SLA
 
-Eine Richtlinie definiert Geschäftszeiten (Zeitzone, Wochentage, Beginn/Ende) und je Priorität eine Reaktions- und eine Lösungsfrist in Geschäftsminuten. Maßgeblich ist die Richtlinie des Supportvertrags, sonst die Standard-Richtlinie. Die Berechnung (`tickets/sla.ts`) ist zeitzonen- und sommerzeitfest; ein Ende um 24:00 Uhr (durchgehende Geschäftszeit) ist zulässig.
+Eine Richtlinie definiert Geschäftszeiten (Zeitzone, Wochentage, Beginn/Ende) und je Priorität eine Reaktions- und eine Lösungsfrist in Geschäftsminuten. Maßgeblich ist die Richtlinie des Supportvertrags, sonst die Standard-Richtlinie. Die Berechnung (`tickets/sla.ts`) ist zeitzonen- und sommerzeitfest; ein Ende um 24:00 Uhr (durchgehende Geschäftszeit) ist zulässig. **Feiertage** (gesetzlich bundesweit und je Bundesland, dazu eigene Tage; Verwaltung → SLA → Feiertage) unterbrechen die Uhr ganztägig, sofern die Richtlinie „Feiertage berücksichtigen“ hat (Abschnitt 16).
 
 - **Pause:** In den Status „Wartet auf Kunde“, „Wartet auf Dritte“ und „Zurückgestellt“ ruht die Lösungsfrist; die pausierte Geschäftszeit wird beim Fortsetzen aufaddiert. Die Frist für die erste Reaktion ruht nicht.
-- **Neuberechnung:** Prioritäts- oder Vertragswechsel berechnen die Fristen neu (ab Anlagezeitpunkt, zuzüglich pausierter Zeit).
+- **Neuberechnung:** Prioritäts- oder Vertragswechsel berechnen die Fristen neu (ab Anlagezeitpunkt, zuzüglich pausierter Zeit); ebenso jede Änderung des Feiertagskalenders – für alle offenen Tickets im Job `sla.recompute`.
 - **Zustände:** eingehalten, läuft, gefährdet, verletzt, pausiert. „Gefährdet“ heißt: weniger als 60 Minuten bis zur Reaktionsfrist bzw. weniger als 4 Stunden bis zur Lösungsfrist (Echtzeit). Gefährdete und verletzte Fristen meldet der Worker dem Bearbeiter je einmal.
 - **Fälligkeit** (`dueAt`) ist ein davon unabhängiges, manuell gesetztes Datum; der Worker meldet es beim Erreichen.
 
 ### Zeiterfassung und Abrechnung
 
-- Zeit entsteht nur durch einen ausdrücklich gestarteten Timer oder eine manuelle Buchung. Ein geöffnetes Ticket erzeugt keine Arbeitszeit.
+- Zeit entsteht nur durch einen ausdrücklich gestarteten Timer oder eine manuelle Buchung. Ein geöffnetes Ticket erzeugt keine Arbeitszeit – auch die Anwesenheitsanzeige („… sieht sich das Ticket an“) speichert nichts dauerhaft (Abschnitt 16).
 - Beim Stoppen eines Timers bestätigt oder korrigiert der Mitarbeiter Dauer und Tätigkeit.
 - Stundensatz in dieser Reihenfolge: Vertragssatz der Leistungsart → Standardsatz des Vertrags → Standardsatz der Leistungsart → Standardsatz des Kunden. Eine abrechenbare Buchung ohne ermittelbaren Satz wird abgelehnt (kein stiller Betrag 0). Der Satz wird beim Buchen festgehalten und bleibt beim späteren Bearbeiten der Buchung erhalten.
 - Abrechenbare Minuten nach Rundungsregel des Vertrags (Takt, Aufrunden oder kaufmännisch, Mindestdauer).
@@ -180,6 +182,9 @@ Fachliche Ereignisse (`ticket.created`, `ticket.updated`, `ticket.assigned`, `ti
 | Job | Intervall | Wirkung |
 |---|---|---|
 | `outbox.dispatch` | 5 s | Ereignisse an Handler verteilen: Benachrichtigung bei Zuweisung; E-Mail zu einer eben gespeicherten öffentlichen Antwort sofort senden; KI-Analyse eines neuen Tickets vormerken; Regeln zu „Ticket erstellt“, „Ticket aktualisiert“ und Kundennachrichten ausführen (nicht zu Ereignissen, die eine Regel ausgelöst hat; Abschnitt 15) |
+| `notifications.deliver` | 10 s | Benachrichtigungen per Web Push und E-Mail an Mitarbeiter zustellen – mit Prüfung von Zugriff und Ruhezeit beim Senden (Abschnitt 16) |
+| `replies.scheduled` | 30 s | „Später senden“: fällige geplante Antworten im Namen des Verfassers senden bzw. pausieren (Abschnitt 16) |
+| `sla.recompute` | 1 min | Nach Änderungen am Feiertagskalender die SLA-Fristen offener Tickets neu berechnen |
 | KI-Analysen (eigene Schleife, kein BullMQ-Job) | 3 s | Vorgemerkte Analysen übernehmen und ausführen, höchstens zwei gleichzeitig – neben der Job-Queue, damit langsame KI-Aufrufe keinen anderen Job aufhalten (Abschnitt 13) |
 | `ai.embeddings` | 1 min | Vorgemerkte Tickets und Wissensartikel einbetten (Azure OpenAI); ausgeschaltet, nicht eingerichtet oder Budget erreicht: ohne Wirkung (Abschnitt 13) |
 | `mail.sync` | `MAIL_SYNC_INTERVAL_SECONDS` (Standard 60 s) | Posteingang des Support-Postfachs abgleichen und E-Mails übernehmen (Abschnitt 9); ohne eingerichtetes Postfach ohne Wirkung |
@@ -194,7 +199,7 @@ Fachliche Ereignisse (`ticket.created`, `ticket.updated`, `ticket.assigned`, `ti
 | `lexware.sync` | 1 h | Kunden und Ansprechpartner aus Lexware Office übernehmen (Abschnitt 12); ausgeschaltet oder ohne API-Schlüssel ohne Wirkung |
 | `housekeeping` | 1 h | Verwaiste Uploads, abgelaufene Sitzungen, alte Outbox-Einträge und gelesene Benachrichtigungen entfernen; hängen gebliebene KI-Analysen als fehlgeschlagen markieren |
 
-Alle Jobs sind idempotent und als einfache Funktionen testbar (`src/worker/jobs.ts`). Die Web-Anwendung benötigt Redis nicht; fällt der Worker aus, bleiben Ereignisse in der Outbox liegen und werden nachgeholt. Redis enthält nur die Zeitpläne: Gehen sie verloren (Neustart ohne Persistenz), legt der Worker sie bei seiner minütlichen Prüfung neu an (`src/worker/schedulers.ts`); ein in den Einstellungen geändertes Intervall übernimmt er dabei.
+Alle Jobs sind idempotent und als einfache Funktionen testbar (`src/worker/jobs.ts`). Die Web-Anwendung benötigt Redis nur für die Anwesenheitsanzeige im Ticket – ohne Redis entfällt nur diese Anzeige; fällt der Worker aus, bleiben Ereignisse in der Outbox liegen und werden nachgeholt. Redis enthält nur die Zeitpläne: Gehen sie verloren (Neustart ohne Persistenz), legt der Worker sie bei seiner minütlichen Prüfung neu an (`src/worker/schedulers.ts`); ein in den Einstellungen geändertes Intervall übernimmt er dabei.
 
 ## 6. Suche
 
@@ -651,4 +656,46 @@ Abweichend vom Grundsatz „Automatik sendet keine E-Mails an Kunden“ (Abschni
 | Erinnerung nur an den aktiven Ansprechpartner, nie nach einer Antwort des Kunden, nie im Papierkorb | `planRule` und erneut `queueRuleMail` in der Transaktion | Trigger `MailMessage_guard` (nur zu einer öffentlichen Nachricht desselben Tickets) |
 | Nachrichten einer Regel stammen vom System und behalten den Namen der Regel | `addRuleComment` | CHECK `Comment_rule_is_system`; `ruleId` wird beim Löschen der Regel null, `ruleName` bleibt |
 | Fehlgeschlagene Ausführungen haben einen Grund | `executeRule` | CHECK `AutomationRuleExecution_error_when_failed` |
+
+## 16. Benachrichtigungen, Erwähnungen, Anwesenheit, Feiertage und „Später senden“
+
+Bedienung, Vorgaben, Inhalte und Einrichtung: [BENACHRICHTIGUNGEN.md](BENACHRICHTIGUNGEN.md); Endpunkte: [API.md](API.md), Abschnitt „Benachrichtigungen, Anwesenheit und Später senden“.
+
+```
+notify(tx, …) ──► Notification (inApp; pushStatus/emailStatus PENDING nach Einstellung des Empfängers; deliverAfter)
+                        │ dieselbe Transaktion wie das Ereignis
+                        ▼
+Job notifications.deliver (10 s) ──► Zugriff? Ruhezeit? ──► Web Push (web-push, VAPID; fetch an bekannte Push-Dienste)
+                                                        └─► E-Mail an Mitarbeiter (Graph sendMail aus dem Support-Postfach)
+
+Ticketansicht ──POST/GET /tickets/:id/presence (15 s / 10 s)──► Redis sd:presence:<Ticket> (Ablauf 40 s)
+
+Antwort „Senden um …“ ──► ScheduledReply ──Job replies.scheduled (30 s)──► addCommentInTransaction (Verfasser) ──► Nachricht, E-Mail, SLA
+Kundennachricht ──────────► addCommentCore pausiert geplante Antworten (Benachrichtigung an den Verfasser)
+```
+
+| Datei | Aufgabe |
+|---|---|
+| `notifications/preferences.ts` | Einstellbare Arten, Vorgaben, Zod-Schema, Ruhezeit und „dringend“ – reine Funktionen |
+| `notifications/service.ts` | `notify` (Kanäle nach Einstellung), Glocke, Einstellungen, Geräte, Testbenachrichtigung |
+| `notifications/deliver.ts`, `push.ts`, `staff-mail.ts` | Zustellung im Worker; Web Push mit Prüfung der Adresse (nur bekannte Push-Dienste); E-Mail an Mitarbeiter |
+| `tickets/mentions.ts`, `lib/html.ts` | Erwähnbare Mitarbeiter, Benachrichtigung; Bereinigung mit `mentions: true` nur für interne Notizen |
+| `presence/service.ts`, `lib/redis.ts` | Herzschlag, Abfrage, Verlassen; Redis-Verbindung ohne Warteschlange (fällt Redis aus, nur „nicht verfügbar“) |
+| `tickets/holidays.ts`, `holiday-service.ts` | Feiertage (Ostern, Bundesländer, eigene Tage), Kalender für `sla.ts` und die Werktage der Regeln, Verwaltung, Neuberechnung |
+| `tickets/scheduled.ts`, `scheduled-pause.ts`, `scheduled-list.ts` | Planen, Abbrechen/Bearbeiten, Jetzt senden, Job; Pausieren bei Kundennachricht; Anzeige im Verlauf |
+| `public/sw.js` | Service Worker nur für Push und das Öffnen des Tickets (kein Zwischenspeicher) |
+
+### Regeln und wo sie durchgesetzt werden
+
+| Regel | Service | Datenbank |
+|---|---|---|
+| Push und E-Mail nur an Mitarbeiter, die das Ticket beim Zustellen noch sehen dürfen | `deliverOne` (aktiv, Kundenumfang, nicht im Papierkorb; E-Mails ohne Kunde nur bei vollem Umfang) | – |
+| Zustellung nie im Anfrageprozess | `notify` merkt nur vor; Senden im Job | Index `Notification_deliverAfter_idx` |
+| Web Push nur an Push-Dienste der Browser (kein SSRF) | `assertPushEndpoint` beim Registrieren und vor jedem Senden | CHECK `PushSubscription_endpoint_http` |
+| Benachrichtigungs-E-Mails getrennt von Antworten an Kunden | `staff-mail.ts` (`sendMail`, kein `MailMessage`, kein Ticketbezug im Betreff) | – |
+| Erwähnungen nur in internen Notizen, nur an Mitarbeiter mit Zugriff | `insertComment` (`mentions` nur für `INTERNAL`/`AGENT`), `notifyMentions` | – |
+| Kollision: keine stillschweigende zweite Antwort | `assertNoReplyCollision` (409 `reply_collision`) | – |
+| Anwesenheit ist keine Arbeitszeit und wird nicht gespeichert | `presence/service.ts` (nur Redis mit Ablauf, kein Audit) | – |
+| Geplante Antwort: unsichtbar bis zum Senden, nie nach einer Kundennachricht automatisch, nie zweimal | eigene Tabelle; `pauseScheduledRepliesForCustomerMessage` in der Transaktion der Kundennachricht und erneut im Job; atomare Übernahme `SCHEDULED → SENDING` | CHECKs `ScheduledReply_*`, eindeutige `commentId` |
+| Feiertagskalender genau einmal, Bundesland gültig | `holiday-service.ts` | CHECK `HolidaySettings_singleton`, `HolidaySettings_state` |
 

@@ -35,6 +35,7 @@ In `.env` setzen:
 | `MAIL_TICKET_TAG`, `MAIL_SYNC_INTERVAL_SECONDS`, `MAIL_MAX_ATTACHMENTS_MB` | Kürzel der Ticketkennung im Betreff (Standard `SD`), Abstand des Abrufs in Sekunden (Standard 60, mindestens 30), Obergrenze für die Anhänge einer ausgehenden E-Mail in MB (Standard 20) |
 | `MAIL_GRAPH_TENANT_ID`, `MAIL_GRAPH_CLIENT_ID`, `MAIL_GRAPH_CLIENT_SECRET` | Nur bei eigener App-Registrierung für das Postfach; leer gelten die `ENTRA_…`-Werte |
 | `SETTINGS_ENCRYPTION_KEY` | Schlüssel (32 Byte, Base64 oder 64 Hex-Zeichen, z. B. `openssl rand -base64 32`), mit dem Zugangsdaten aus der Oberfläche verschlüsselt gespeichert werden – derzeit der API-Schlüssel für Lexware Office ([LEXWARE.md](LEXWARE.md)). Leer: Die Anwendung läuft, nur der Lexware-Abgleich lässt sich nicht einrichten. Einmal setzen und **nicht wechseln**; mit der übrigen `.env` sicher aufbewahren |
+| `WEB_PUSH_VAPID_PUBLIC_KEY`, `WEB_PUSH_VAPID_PRIVATE_KEY`, `WEB_PUSH_SUBJECT` | Web Push (Benachrichtigungen auf Smartphone und PC, [BENACHRICHTIGUNGEN.md](BENACHRICHTIGUNGEN.md)): Schlüsselpaar einmal mit `npx web-push generate-vapid-keys` erzeugen und **nicht wechseln** (sonst müssen alle Geräte Push neu aktivieren); `WEB_PUSH_SUBJECT` optional (`mailto:…`). Leer: Web Push aus, alles andere unverändert |
 
 ```bash
 docker compose up -d --build
@@ -86,7 +87,7 @@ Ist unter „Verwaltung“ → „KI“ die KI eingeschaltet, analysiert der Wor
 
 ## 4. Datensicherung
 
-Zu sichern sind **die Datenbank** und **das Volume mit den Anhängen**. Redis enthält keine fachlichen Daten. Die in der Datenbank verschlüsselt gespeicherten Zugangsdaten (Lexware-Schlüssel, Schlüssel der KI-Anbieter) lassen sich nach einer Wiederherstellung nur mit demselben `SETTINGS_ENCRYPTION_KEY` lesen – die `.env` deshalb getrennt sichern (oder die Schlüssel danach neu hinterlegen). Die Embeddings des KI-Suchindex sind Teil der Datenbanksicherung; fehlen sie, baut „Index neu aufbauen“ sie wieder auf. Übernommene E-Mails und ihre Anhänge liegen in Datenbank und Volume und sind damit in der Sicherung enthalten; das Postfach selbst sichert die Anwendung nicht. Was nach einer Wiederherstellung mit zwischenzeitlich eingegangenen und gesendeten E-Mails geschieht, steht in [MAIL.md](MAIL.md), Abschnitt 10.
+Zu sichern sind **die Datenbank** und **das Volume mit den Anhängen**. Redis enthält keine fachlichen Daten (nur Zeitpläne und die kurzlebige Anwesenheit im Ticket). Die in der Datenbank verschlüsselt gespeicherten Zugangsdaten (Lexware-Schlüssel, Schlüssel der KI-Anbieter) lassen sich nach einer Wiederherstellung nur mit demselben `SETTINGS_ENCRYPTION_KEY` lesen – die `.env` deshalb getrennt sichern (oder die Schlüssel danach neu hinterlegen). Die Embeddings des KI-Suchindex sind Teil der Datenbanksicherung; fehlen sie, baut „Index neu aufbauen“ sie wieder auf. Übernommene E-Mails und ihre Anhänge liegen in Datenbank und Volume und sind damit in der Sicherung enthalten; das Postfach selbst sichert die Anwendung nicht. Was nach einer Wiederherstellung mit zwischenzeitlich eingegangenen und gesendeten E-Mails geschieht, steht in [MAIL.md](MAIL.md), Abschnitt 10.
 
 ```bash
 # Datenbank

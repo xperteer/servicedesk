@@ -6,7 +6,7 @@ Basis: `/api/v1`. Authentifizierung über das Sitzungscookie der Anmeldung. Alle
 { "error": { "code": "validation", "message": "Die Eingabe ist ungültig.", "details": [{ "path": "subject", "message": "…" }] } }
 ```
 
-Codes (Kundenportal: eigene Schnittstelle, siehe [Kundenportal](#kundenportal)): `unauthorized` (401), `forbidden` (403), `not_found` (404), `conflict` (409), `validation` (400), `too_large` (413), `internal` (500); seit Phase 2 zusätzlich `mail_disabled` (409) und `mail_unavailable` (502), siehe [E-Mail (Phase 2)](#e-mail-phase-2); seit Phase 3 `ai_blocked` (409) und `ai_provider_error` (502), siehe [KI (Phase 3)](#ki-phase-3). Daten fremder Kunden liefern grundsätzlich 404. Schreibende Aufrufe aus dem Browser müssen vom eigenen Ursprung stammen. JSON-Anfragen sind auf 2 MB begrenzt. Eingaben werden mit den Zod-Schemata der Module validiert (`src/modules/*/schemas.ts`) – dort steht die verbindliche Definition aller Felder.
+Codes (Kundenportal: eigene Schnittstelle, siehe [Kundenportal](#kundenportal)): `unauthorized` (401), `forbidden` (403), `not_found` (404), `conflict` (409), `validation` (400), `too_large` (413), `internal` (500); seit Phase 2 zusätzlich `mail_disabled` (409) und `mail_unavailable` (502), siehe [E-Mail (Phase 2)](#e-mail-phase-2); seit Phase 3 `ai_blocked` (409) und `ai_provider_error` (502), siehe [KI (Phase 3)](#ki-phase-3); dazu `reply_collision` (409) und `push_disabled` (409), siehe [Benachrichtigungen, Anwesenheit und Später senden](#benachrichtigungen-anwesenheit-und-später-senden). Daten fremder Kunden liefern grundsätzlich 404. Schreibende Aufrufe aus dem Browser müssen vom eigenen Ursprung stammen. JSON-Anfragen sind auf 2 MB begrenzt. Eingaben werden mit den Zod-Schemata der Module validiert (`src/modules/*/schemas.ts`) – dort steht die verbindliche Definition aller Felder.
 
 `:id` eines Tickets im Pfad darf die interne ID oder die Ticketnummer sein. In Anfragekörpern steht die interne ID (`ticketIds`, `targetTicketId`, `followUpOfTicketId`, `ticketId` bei Anhängen); nur die Zeiterfassung (`ticketId` bei Buchungen, Timern und im Filter) nimmt wahlweise auch die Ticketnummer.
 
@@ -18,8 +18,8 @@ Codes (Kundenportal: eigene Schnittstelle, siehe [Kundenportal](#kundenportal)):
 | `POST /tickets` | Ticket anlegen (liefert `id`, `number`, `firstCommentId`). Anhänge werden anschließend mit `ticketId` und `commentId = firstCommentId` hochgeladen. `followUpOfTicketId` legt ein Folgeticket mit Verknüpfung an | `ticket.write` |
 | `GET /tickets/:id` | Ticket mit Kunde, Vertrag, SLA, Verknüpfungen, Zeitsummen; seit Phase 2 mit `ccEmails` | `ticket.read` |
 | `PATCH /tickets/:id` | Eigenschaften ändern (Status, Priorität, Bearbeiter, Tags, Fälligkeit, Wiedervorlage, `ccEmails` …). Status: `NEW`, `OPEN`, `PENDING` („Wartet auf Kunde“), `WAITING_THIRD_PARTY` („Wartet auf Dritte“), `ON_HOLD`, `SOLVED`, `CLOSED`. Geschlossene Tickets: 409 | `ticket.write` |
-| `GET /tickets/:id/timeline` | Nachrichten und Änderungsprotokoll; seit Phase 2 trägt jede Nachricht das Feld `mail` | `ticket.read` |
-| `POST /tickets/:id/comments` | Nachricht: `PUBLIC_REPLY`, `INTERNAL_NOTE` oder `CUSTOMER_MESSAGE`, optional `setStatus` und `attachmentIds` (eigene, zuvor hochgeladene Dateien desselben Tickets); öffentliche Antworten optional mit `email` (Versand per E-Mail). Antwort 201: `{ id, visibility, mailMessageId }` | `ticket.write` |
+| `GET /tickets/:id/timeline` | Nachrichten und Änderungsprotokoll; seit Phase 2 trägt jede Nachricht das Feld `mail`; dazu `scheduled[]` – geplante, noch nicht gesendete Antworten (siehe [Benachrichtigungen, Anwesenheit und Später senden](#benachrichtigungen-anwesenheit-und-später-senden)) | `ticket.read` |
+| `POST /tickets/:id/comments` | Nachricht: `PUBLIC_REPLY`, `INTERNAL_NOTE` oder `CUSTOMER_MESSAGE`, optional `setStatus` und `attachmentIds` (eigene, zuvor hochgeladene Dateien desselben Tickets); öffentliche Antworten optional mit `email` (Versand per E-Mail) und `composeStartedAt` (Kollisionserkennung, 409 `reply_collision` – erneut mit `confirmCollision: true`); interne Notizen mit @Erwähnungen. Antwort 201: `{ id, visibility, mailMessageId }` | `ticket.write` |
 | `GET /tickets/:id/mail` | Angaben für den Antwort-Editor (Empfänger, CC, Signatur, Betreff) – siehe E-Mail (Phase 2) | `ticket.read` |
 | `GET /tickets/:id/forward`, `POST /tickets/:id/forward` | Weiterleitung an Dritte: Angaben für den Editor bzw. weiterleiten – siehe [Weiterleitung an Dritte](#weiterleitung-an-dritte) | `ticket.read` / `ticket.write` |
 | `POST /tickets/:id/merge` | In `targetTicketId` zusammenführen | `ticket.write` |
@@ -478,7 +478,7 @@ Wer eine E-Mail selbst zuordnet, erhält dafür keine Benachrichtigung; mit der 
 
 ## Verwaltung (nur Administratoren)
 
-`GET/POST /admin/users`, `PATCH /admin/users/:id` · `GET/POST /admin/categories`, `PATCH /admin/categories/:id` · `GET/POST /admin/service-types`, `PATCH /admin/service-types/:id` · `GET/POST /admin/sla-policies`, `PUT/DELETE /admin/sla-policies/:id` · `GET /admin/audit` · Lexware Office (unten) · KI: `/admin/ai…` ([KI (Phase 3)](#ki-phase-3))
+`GET/POST /admin/users`, `PATCH /admin/users/:id` · `GET/POST /admin/categories`, `PATCH /admin/categories/:id` · `GET/POST /admin/service-types`, `PATCH /admin/service-types/:id` · `GET/POST /admin/sla-policies`, `PUT/DELETE /admin/sla-policies/:id` · Feiertage: `/admin/holidays…` ([unten](#benachrichtigungen-anwesenheit-und-später-senden)) · `GET /admin/audit` · Lexware Office (unten) · KI: `/admin/ai…` ([KI (Phase 3)](#ki-phase-3))
 
 ### Lexware Office
 
@@ -679,6 +679,32 @@ Eigene Schnittstelle unter `/api/portal` – nur auf dem Host des Portals (`PORT
 | `GET /api/portal/knowledge/:number` | Ein Artikel (`bodyHtml` ohne Bilder) |
 
 Im Arbeitsbereich zusätzlich: `PATCH /contacts/:id` und `POST /organizations/:id/contacts` nehmen `portalAccess` und `portalSeesAllCompanyTickets` (Zugang setzt eine E-Mail-Adresse voraus; eine geänderte Adresse hebt die Bindung an das Microsoft-Konto auf, entzogener Zugang beendet Portal-Sitzungen); `GET /organizations/:id` liefert je Ansprechpartner `portalAccess`, `portalSeesAllCompanyTickets`, `portalLinked`, `portalLastLoginAt`; `GET /tickets/:id` liefert `requestedPriority`; Kanal `PORTAL`; Benachrichtigungsarten `TICKET_CREATED_BY_PORTAL` und `TICKET_SOLVED_BY_CUSTOMER`; Audit-Einträge mit `actorType: "CONTACT"` nennen als Handelnden „<Name> (Kundenportal)“.
+
+## Benachrichtigungen, Anwesenheit und Später senden
+
+Fachliche Beschreibung: [BENACHRICHTIGUNGEN.md](BENACHRICHTIGUNGEN.md). Schemata: `src/modules/notifications/preferences.ts` (`notificationSettingsSchema`), `src/modules/presence/service.ts` (`presenceSchema`), `src/modules/tickets/schemas.ts` (`scheduleReplySchema`, `createCommentSchema`), `src/modules/tickets/holiday-schemas.ts`.
+
+| Methode und Pfad | Zweck | Berechtigung |
+|---|---|---|
+| `GET /me/notification-settings` | Eigene Einstellungen: `channels` (je Art `{ inApp, push, email }`, mit Vorgaben aufgefüllt), `quietHoursEnabled`, `quietStartMinutes`, `quietEndMinutes`, `quietWeekends`, `urgentBypassesQuiet`, `timezone`; dazu `preferences[]` (einstellbare Arten mit `label`, `hint`, `group`), `push: { available, publicKey }`, `email: { available, address }`, `devices[]` (`id`, `label`, `createdAt`, `lastSuccessAt`, `failures`) | angemeldet |
+| `PUT /me/notification-settings` | Speichern (vollständig; `channels` nur für einstellbare Arten, Minuten 0–1439, gültige Zeitzone). Antwort wie `GET`; Audit `notification.settings_update` | angemeldet |
+| `POST /me/push-subscriptions` | Dieses Gerät für Web Push registrieren: das Abonnement aus `pushManager.subscribe` (`{ endpoint, keys: { p256dh, auth } }`). In Produktion nur `https` zu bekannten Push-Diensten (sonst 400); ohne VAPID-Schlüssel 409 `push_disabled`; höchstens 20 Geräte. 201 `{ id, label }`; dieselbe Adresse wechselt zum aufrufenden Benutzer | angemeldet |
+| `DELETE /me/push-subscriptions/:id` | Eigenes Gerät entfernen (fremde: 404) | angemeldet |
+| `POST /me/notifications/test` | Testbenachrichtigung an alle Kanäle, zugestellt vom Worker. 202 `{ devices, email }` | angemeldet |
+| `GET /tickets/:id/mentionable` | Mitarbeiter, die in einer internen Notiz erwähnt werden können (aktiv, Zugriff auf den Kunden): `[{ id, name, email, me }]` | `ticket.read` |
+| `GET /tickets/:id/presence` | Wer das Ticket außerdem geöffnet hat: `{ available, others: [{ userId, name, typing: "reply" \| "note" \| null, since }] }` – ohne Redis `available: false` | `ticket.read` |
+| `POST /tickets/:id/presence` | Herzschlag `{ typing }` (alle 15 s und bei Beginn/Ende des Schreibens); Antwort wie `GET` | `ticket.read` |
+| `DELETE /tickets/:id/presence` | Ticket verlassen | `ticket.read` |
+| `POST /tickets/:id/scheduled-replies` | „Später senden“: `{ bodyHtml, attachmentIds?, email?: { send, to, cc }, setStatus?, sendAt }` – `sendAt` mindestens 1 Minute, höchstens 90 Tage in der Zukunft; `setStatus` nie `NEW`/`CLOSED`. 201 `{ id, sendAt }`; geschlossene Tickets 409 | `ticket.write` |
+| `POST /tickets/:id/scheduled-replies/:replyId/send` | Jetzt senden (nur der Verfasser, auch pausiert oder fehlgeschlagen). 201 `{ id, visibility, mailMessageId }` | `ticket.write` |
+| `DELETE /tickets/:id/scheduled-replies/:replyId[?edit=1]` | Abbrechen (Verfasser oder Administrator); mit `edit=1` „Bearbeiten“ (nur der Verfasser): liefert `{ bodyHtml, email, setStatus, attachments[] }` für den Editor | `ticket.write` |
+| `GET /admin/holidays?year=` | Feiertagskalender: `statutoryEnabled`, `state`, `states[]`, `holidays[]` des Jahres (`date`, `name`, `source`: `federal`/`state`/`custom`), `custom[]`, Stand der Neuberechnung | `catalog.manage` |
+| `PUT /admin/holidays` | `{ statutoryEnabled, state }` (`state`: Kürzel wie `NW` oder `null`) – merkt die Neuberechnung offener Tickets vor | `catalog.manage` |
+| `POST /admin/holidays/custom`, `DELETE /admin/holidays/custom/:id` | Eigener freier Tag `{ date: "JJJJ-MM-TT", name, recurring }` anlegen bzw. entfernen | `catalog.manage` |
+
+`GET /tickets/:id/timeline` → `scheduled[]`: `{ id, status: SCHEDULED | SENDING | PAUSED | FAILED, statusReason, sendAt, plannedAt, author: { id, name }, mine, bodyHtml, email: { to, cc } | null, setStatus, attachments[] }`. SLA-Richtlinien (`/admin/sla-policies`) nehmen zusätzlich `observeHolidays` (Vorgabe `true`).
+
+Neue Benachrichtigungsarten: `MENTION`, `SCHEDULED_REPLY_PAUSED`, `SCHEDULED_REPLY_FAILED`, `TEST`. `GET /notifications` liefert nur Benachrichtigungen, die der Benutzer in der Anwendung sehen will (`inApp`).
 
 ## Sonstiges
 

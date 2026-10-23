@@ -343,6 +343,11 @@ Manche Anfragen muss jemand außerhalb des Kunden prüfen – etwa der Support e
 - **Geschlossene Tickets** lassen sich nicht weiterleiten; ist die Anbindung nicht eingerichtet oder pausiert, auch nicht.
 - **Protokoll:** `ticket.forward` mit Empfängern, Betreff und Zahl der Zitate und Anhänge – ohne den Text. Weiterleitungsziele: `forward_target.create`, `.update`, `.delete`.
 
+### 6.8 Benachrichtigungen an Mitarbeiter und „Später senden“
+
+- **Benachrichtigungen per E-Mail** an Mitarbeiter (wer sie unter „Mein Profil“ einschaltet) gehen ebenfalls aus diesem Postfach – mit `sendMail` in einem Schritt, ohne Entwurf, ohne Kopie in „Gesendete Elemente“ und ohne Bezug zu einem Ticket im Postfach. Die vorhandene Rolle `Application Mail.Send` genügt: Ihre Beschränkung betrifft das Absenderpostfach, nicht die Empfänger. Ist die Anbindung pausiert, gehen keine hinaus. Einzelheiten: [BENACHRICHTIGUNGEN.md](BENACHRICHTIGUNGEN.md), Abschnitt 1.6.
+- **„Später senden“:** Eine geplante Antwort wird erst zum gewählten Zeitpunkt zur Nachricht des Tickets und erst dann – wie jede Antwort (Abschnitt 6.4) – per E-Mail vorgemerkt und gesendet. Antwortet der Kunde vorher, wird sie angehalten ([BENACHRICHTIGUNGEN.md](BENACHRICHTIGUNGEN.md), Abschnitt 5).
+
 ## 7. Grenzen
 
 | Grenze | Wert | Folge beim Überschreiten |

@@ -21,7 +21,7 @@ Für Azure legt `infra/azure/servicedesk-vm.sh` den Host an und ruft dieses Skri
 |---|---|---|
 | Node.js 22 | Laufzeit | aus dem Paketarchiv von NodeSource (Ubuntu 24.04 liefert Node.js 18) |
 | PostgreSQL 16 | Datenbank | Paket von Ubuntu; nur lokal erreichbar; Benutzer und Datenbank `servicedesk` mit zufälligem Kennwort; dazu die Erweiterung pgvector (Paket `postgresql-16-pgvector`, Bereich „universe“) für den KI-Suchindex – das Skript legt sie vor jedem Migrationslauf als Benutzer `postgres` an, weil der Anwendungsbenutzer keine Erweiterungen anlegen darf |
-| Redis 7 | Zeitpläne der Hintergrundjobs | Paket von Ubuntu; nur lokal erreichbar; keine fachlichen Daten |
+| Redis 7 | Zeitpläne der Hintergrundjobs, Anwesenheit im Ticket | Paket von Ubuntu; nur lokal erreichbar; keine fachlichen Daten (die Anwesenheit „… sieht sich das Ticket an“ lebt dort höchstens 80 Sekunden) |
 | Caddy | Webserver | einziger Dienst mit Eingang von außen (80, 443); holt und erneuert das TLS-Zertifikat selbst. Seine Verwaltungsschnittstelle ist abgeschaltet – nach Änderungen an `/etc/caddy/Caddyfile` von Hand deshalb `systemctl restart caddy` (nicht `reload`) |
 | `servicedesk-web`, `servicedesk-worker` | Anwendung | Systemdienste unter dem Benutzer `servicedesk`; die Web-Anwendung lauscht nur auf `127.0.0.1:3000` |
 | `servicedesk-backup.timer` | nächtliche Sicherung | täglich gegen 02:15 UTC, siehe Abschnitt 5 |
@@ -83,9 +83,12 @@ Eingespielt wird der **eingecheckte Stand** des Repositorys. Die Konfigurationsd
 | `MAIL_GRAPH_CLIENT_ID`, `MAIL_GRAPH_CLIENT_SECRET`, `MAIL_GRAPH_TENANT_ID` | App-Registrierung und Mandant der Anmeldung | eigene App-Registrierung (und gegebenenfalls anderer Mandant) für den Zugriff auf das Postfach. Für den Clientschlüssel gilt dasselbe wie bei `ENTRA_CLIENT_SECRET`: Pflicht beim ersten Lauf mit dieser Anwendungs-ID; danach bleibt der gespeicherte erhalten, solange hier keiner steht |
 | `PORTAL_HOSTNAME` | – (Kundenportal aus) | eigener DNS-Name des Kundenportals, ohne `https://` (muss sich von `APP_HOSTNAME` unterscheiden). Der Webserver erhält dafür einen zweiten Eintrag mit eigenem Zertifikat; die Anwendung liefert unter diesem Namen nur das Portal. **Fehlt die Zeile bei einem späteren Lauf mit `--config`, wird das Portal wieder ausgeschaltet.** Siehe [PORTAL.md](PORTAL.md) |
 | `PORTAL_ENTRA_CLIENT_ID`, `PORTAL_ENTRA_CLIENT_SECRET` | – | App-Registrierung „xperteer Support-Portal“ (mehrere Mandanten). Pflicht mit `PORTAL_HOSTNAME`; für den Clientschlüssel gilt dasselbe wie bei `ENTRA_CLIENT_SECRET` |
+| `WEB_PUSH_SUBJECT` | `mailto:<MAIL_MAILBOX>` bzw. `mailto:servicedesk@<APP_HOSTNAME>` | Kontakt für die Betreiber der Push-Dienste (`mailto:…` oder `https://…`). Das Schlüsselpaar für Web Push erzeugt das Skript selbst – siehe unten |
 | `BACKUP_URL`, `BACKUP_SAS`, `BACKUP_PREFIX` | – | Ziel der Sicherung außerhalb des Hosts, siehe Abschnitt 5 |
 | `BACKUP_KEEP_LOCAL_DAYS` | `7` | etwa so viele Tage bleiben Sicherungen auf dem Host liegen |
 | `ROTATE_DB_PASSWORD` | `0` | `1`: bei diesem Lauf ein neues Datenbankkennwort setzen |
+
+**Erzeugte Schlüssel:** Das Skript erzeugt beim ersten Einrichten selbst den Schlüssel für gespeicherte Zugangsdaten (`SETTINGS_ENCRYPTION_KEY`) und das **VAPID-Schlüsselpaar für Web Push** (`WEB_PUSH_VAPID_PUBLIC_KEY`, `WEB_PUSH_VAPID_PRIVATE_KEY`; mit Node.js, P-256) und schreibt sie nach `/etc/servicedesk/servicedesk.env`. Beide bleiben bei jedem weiteren Lauf erhalten – mit `--config` wie mit `--keep-config`; Hosts, die vor Web Push eingerichtet wurden, erhalten das Paar beim nächsten `--keep-config` (Schritt „Schlüssel für Web Push“), ohne dass sich an den übrigen Einstellungen etwas ändert. Ein neues Paar würde alle für Push registrierten Geräte ungültig machen; es entsteht deshalb nur, wenn keines vorhanden ist. Geprüft wird das ohne Host mit `infra/host/test/web-push-keys.sh` (Teil von `npm run test:infra`). Benachrichtigungen: [BENACHRICHTIGUNGEN.md](BENACHRICHTIGUNGEN.md).
 
 Schalter für besondere Fälle, anzugeben hinter `sudo` (z. B. `sudo SD_SKIP_FIREWALL=1 infra/host/install.sh --config …`): `SD_SKIP_FIREWALL=1` lässt die Firewall unangetastet (etwa wenn eine andere Firewall davorsteht), `SD_SKIP_SWAP=1` legt keine Auslagerungsdatei an, `SD_SKIP_PACKAGES=1` überspringt die Paketinstallation.
 
