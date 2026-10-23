@@ -238,7 +238,7 @@ test.describe("Verwaltung", () => {
 });
 
 test.describe("Schmale Bildschirme", () => {
-  test("Ticketansicht auf dem Smartphone: Betreff lesbar, rechte Spalte ausklappbar", async ({ page }) => {
+  test("Ticketansicht auf dem Smartphone: Betreff lesbar, Details als Blatt", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await login(page, "admin");
     const subject = `E2E Mobil ${Date.now()} mit einem bewusst langen Betreff für die schmale Kopfzeile`;
@@ -248,16 +248,13 @@ test.describe("Schmale Bildschirme", () => {
     const heading = page.getByRole("heading", { name: subject });
     const box = await heading.boundingBox();
     expect(box!.width).toBeGreaterThan(250);
-    await expect(composer(page, "Öffentliche Antwort")).toBeVisible();
 
-    // Rechte Spalte (Zeit und Kunde) lässt sich ein- und ausblenden und liegt unter der Kopfzeile.
-    const context = page.getByRole("complementary", { name: "Zeiterfassung und Kunde" });
-    await expect(context).toBeHidden();
-    await page.getByRole("button", { name: "Zeit und Kunde ein- oder ausblenden" }).click();
-    await expect(context).toBeVisible();
-    const panel = await context.boundingBox();
-    const head = await heading.boundingBox();
-    expect(panel!.y).toBeGreaterThanOrEqual(head!.y + head!.height);
-    await expect(context.getByRole("button", { name: "Timer starten" })).toBeVisible();
+    // Eigenschaften, Zeit und Kunde liegen auf dem Smartphone in einem Blatt „Details“.
+    await page.getByRole("button", { name: "Details" }).click();
+    const sheet = page.getByRole("dialog", { name: "Details" });
+    await expect(sheet).toBeVisible();
+    await expect(sheet.getByRole("button", { name: "Timer starten" })).toBeVisible();
+    // Keine waagerechte Verschiebung der Seite.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   });
 });

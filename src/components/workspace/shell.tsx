@@ -1,18 +1,19 @@
 "use client";
 
-import { BookOpen, Building2, Clock, Inbox, Keyboard, LogOut, Mail, Monitor, Moon, Plus, Search, Settings2, Sun, X } from "lucide-react";
+import { BookOpen, Building2, Clock, Inbox, Keyboard, LogOut, Mail, Menu, Monitor, Moon, Plus, Search, Settings2, Sun, X } from "lucide-react";
 import { BrandMark } from "@/components/common/brand";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import * as React from "react";
 import { Avatar, Kbd } from "@/components/ui/misc";
-import { Dialog, DialogContent, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, Tip } from "@/components/ui/overlays";
+import { Dialog, DialogContent, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, SheetContent, Tip } from "@/components/ui/overlays";
 import { apiFetch } from "@/lib/client/api";
 import { SHORTCUT_HELP, useHotkeys } from "@/lib/client/hotkeys";
 import { mailAttentionCount, showMailInbox, useMailStatus } from "@/lib/client/mail";
 import { useMeta } from "@/lib/client/queries";
 import { useWorkspace } from "@/lib/client/store";
+import { useVisualViewportHeight } from "@/lib/client/viewport";
 import type { SessionUser } from "@/lib/context";
 import { ROLE_LABEL } from "@/lib/labels";
 import { cn } from "@/lib/utils";
@@ -97,6 +98,95 @@ function ThemeMenuItems() {
   );
 }
 
+/** Eintrag der unteren Navigation (Smartphone): Symbol über kurzer Beschriftung, mindestens 44 × 56 px. */
+function BottomNavLink({ href, label, active, badge, icon: Icon, onClick }: { href?: string; label: string; active: boolean; badge?: number; icon: React.ComponentType<{ className?: string }>; onClick?: () => void }) {
+  const className = cn("relative flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-ink-3", active && "text-accent");
+  const content = (
+    <>
+      <span className={cn("flex h-7 w-12 items-center justify-center rounded-full transition-colors", active && "bg-accent-soft")}>
+        <Icon className="size-5" />
+      </span>
+      <span className="max-w-full truncate px-0.5">{label}</span>
+      {badge ? <span className="tnum absolute top-1 left-[calc(50%+0.4rem)] flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold text-accent-ink">{badge > 99 ? "99+" : badge}</span> : null}
+    </>
+  );
+  if (!href) {
+    return (
+      <button type="button" onClick={onClick} aria-haspopup="dialog" className={className}>
+        {content}
+      </button>
+    );
+  }
+  return (
+    <Link href={href} aria-label={badge ? `${label}, ${badge} zu bearbeiten` : label} aria-current={active ? "page" : undefined} className={className}>
+      {content}
+    </Link>
+  );
+}
+
+/** „Mehr“ auf dem Smartphone: übrige Bereiche, Darstellung und Abmelden – was am Arbeitsplatz in der Seitenleiste steht. */
+function MoreSheet({ open, onOpenChange, user, isAdmin, pathname, onLogout }: { open: boolean; onOpenChange: (open: boolean) => void; user: SessionUser; isAdmin: boolean; pathname: string; onLogout: () => void }) {
+  const { theme, setTheme } = useTheme();
+  const row = "flex h-12 w-full items-center gap-3 rounded-lg px-3 text-left text-[15px] hover:bg-surface-2 [&_svg]:size-5 [&_svg]:text-ink-3";
+  const links = [
+    { href: "/time", label: "Zeiterfassung", icon: Clock },
+    ...(isAdmin ? [{ href: "/admin", label: "Verwaltung", icon: Settings2 }] : []),
+  ];
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <SheetContent title="Mehr" bodyClassName="p-2">
+        <nav aria-label="Weitere Bereiche">
+          {links.map((l) => (
+            <Link key={l.href} href={l.href} onClick={() => onOpenChange(false)} aria-current={pathname.startsWith(l.href) ? "page" : undefined} className={cn(row, pathname.startsWith(l.href) && "bg-accent-soft text-accent [&_svg]:text-accent")}>
+              <l.icon /> {l.label}
+            </Link>
+          ))}
+        </nav>
+        <div className="mx-1 my-2 h-px bg-line" />
+        <p className="px-3 pt-1 pb-2 text-[12px] font-medium text-ink-3" id="more-theme">
+          Darstellung
+        </p>
+        <div role="radiogroup" aria-labelledby="more-theme" className="mx-1 grid grid-cols-3 gap-1 rounded-lg bg-surface-2 p-1">
+          {(
+            [
+              { value: "light", label: "Hell", icon: Sun },
+              { value: "dark", label: "Dunkel", icon: Moon },
+              { value: "system", label: "System", icon: Monitor },
+            ] as const
+          ).map((o) => (
+            <button key={o.value} type="button" role="radio" aria-checked={theme === o.value} onClick={() => setTheme(o.value)} className={cn("flex h-11 items-center justify-center gap-1.5 rounded-md text-[13px] text-ink-2", theme === o.value && "bg-surface font-medium text-ink shadow-sm")}>
+              <o.icon className="size-4" /> {o.label}
+            </button>
+          ))}
+        </div>
+        <div className="mx-1 my-3 h-px bg-line" />
+        <div className="flex items-center gap-3 px-3 pb-1">
+          <Avatar name={user.name} size={36} />
+          <div className="min-w-0">
+            <p className="truncate font-medium">{user.name}</p>
+            <p className="truncate text-[12px] text-ink-3">
+              {user.email} – {ROLE_LABEL[user.role]}
+            </p>
+          </div>
+        </div>
+        <button type="button" onClick={onLogout} className={cn(row, "mt-1")}>
+          <LogOut /> Abmelden
+        </button>
+      </SheetContent>
+    </Dialog>
+  );
+}
+
+/** Farbe der Browserleiste folgt der gewählten Darstellung (nicht nur der des Systems). */
+function useThemeColorMeta() {
+  const { resolvedTheme } = useTheme();
+  React.useEffect(() => {
+    if (!resolvedTheme) return;
+    const color = resolvedTheme === "dark" ? "#181d25" : "#ffffff";
+    document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]').forEach((meta) => (meta.content = color));
+  }, [resolvedTheme]);
+}
+
 /** Rahmen des Agent Workspace: schmale Navigation, Tab-Leiste für parallel geöffnete Tickets, globale Werkzeuge. */
 export function Shell({ user, children }: { user: SessionUser; children: React.ReactNode }) {
   const pathname = usePathname();
@@ -109,6 +199,9 @@ export function Shell({ user, children }: { user: SessionUser; children: React.R
   const resetWorkspace = useWorkspace((s) => s.reset);
   const [paletteOpen, setPaletteOpen] = React.useState(false);
   const [helpOpen, setHelpOpen] = React.useState(false);
+  const [moreOpen, setMoreOpen] = React.useState(false);
+  useVisualViewportHeight();
+  useThemeColorMeta();
   // Tabs stammen aus dem lokalen Speicher und werden erst nach der Hydration angezeigt.
   const hydrated = React.useSyncExternalStore(subscribeNever, () => true, () => false);
   // Tabs und Entwürfe liegen im Browser. Gehören sie einem anderen Benutzer (gemeinsam genutzter Rechner),
@@ -125,6 +218,12 @@ export function Shell({ user, children }: { user: SessionUser; children: React.R
 
   const activeNumber = /^\/tickets\/(\d+)/.exec(pathname)?.[1];
   const activeTabIndex = tabs.findIndex((t) => String(t.number) === activeNumber);
+
+  // Der aktive Tab bleibt sichtbar – auf schmalen Bildschirmen scrollt die Tab-Leiste mit.
+  React.useEffect(() => {
+    if (!activeNumber) return;
+    document.querySelector(`[data-tab-number="${activeNumber}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [activeNumber, ready]);
 
   const close = React.useCallback(
     (number: number) => {
@@ -168,13 +267,14 @@ export function Shell({ user, children }: { user: SessionUser; children: React.R
   }
 
   return (
-    <div className="flex h-dvh overflow-hidden">
+    // Höhe: sichtbarer Bereich (auf Touch-Geräten über der Bildschirmtastatur); seitlich Abstand zu Kamera und Rundungen.
+    <div className="flex h-app overflow-hidden pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:m-2 focus:rounded-md focus:bg-surface focus:px-3 focus:py-2">
         Zum Inhalt springen
       </a>
 
       {/* Schmale Hauptnavigation */}
-      <nav aria-label="Hauptnavigation" className="flex w-[52px] shrink-0 flex-col items-center border-r border-line bg-surface py-2.5">
+      <nav aria-label="Hauptnavigation" className="flex w-[52px] shrink-0 flex-col items-center border-r border-line bg-surface py-2.5 max-md:hidden">
         <Link href={lastListUrl} className="mb-3 flex size-8 items-center justify-center rounded-lg transition-colors hover:bg-surface-2" aria-label="xperteer ServiceDesk – Startseite">
           <BrandMark size={22} />
         </Link>
@@ -192,7 +292,8 @@ export function Shell({ user, children }: { user: SessionUser; children: React.R
         </div>
         <div className="mt-auto flex flex-col items-center gap-1">
           <Tip label="Tastaturkürzel" shortcut="?" side="right">
-            <button type="button" onClick={() => setHelpOpen(true)} aria-label="Tastaturkürzel anzeigen" className="flex size-9 items-center justify-center rounded-lg text-ink-3 hover:bg-surface-2 hover:text-ink">
+            {/* Mit Touch-Bedienung ohne Tastatur bedeutungslos. */}
+            <button type="button" onClick={() => setHelpOpen(true)} aria-label="Tastaturkürzel anzeigen" className="flex size-9 items-center justify-center rounded-lg text-ink-3 hover:bg-surface-2 hover:text-ink pointer-coarse:hidden">
               <Keyboard className="size-[18px]" />
             </button>
           </Tip>
@@ -220,8 +321,9 @@ export function Shell({ user, children }: { user: SessionUser; children: React.R
 
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Kopfzeile: Ticket-Tabs und globale Werkzeuge */}
-        <header className="flex h-11 shrink-0 items-stretch border-b border-line bg-surface">
-          <div role="tablist" aria-label="Geöffnete Tickets" className="scroll-thin flex min-w-0 flex-1 items-stretch overflow-x-auto">
+        {/* Smartphone: Abstand zur Statusleiste (als App vom Startbildschirm); die Tab-Leiste scrollt waagerecht. */}
+        <header className="flex h-11 shrink-0 items-stretch border-b border-line bg-surface max-md:h-[calc(3rem+env(safe-area-inset-top))] max-md:pt-[env(safe-area-inset-top)]">
+          <div role="tablist" aria-label="Geöffnete Tickets" className="scroll-thin flex min-w-0 flex-1 items-stretch overflow-x-auto max-md:scroll-x-touch">
             <Link
               href={lastListUrl}
               role="tab"
@@ -231,13 +333,13 @@ export function Shell({ user, children }: { user: SessionUser; children: React.R
                 pathname === "/tickets" && "bg-canvas font-medium text-ink shadow-[inset_0_-2px_0_var(--accent)]",
               )}
             >
-              <Inbox className="size-4" /> Tickets
+              <Inbox className="size-4" /> <span className="max-md:sr-only">Tickets</span>
             </Link>
             {ready &&
               tabs.map((tab) => {
                 const active = String(tab.number) === activeNumber;
                 return (
-                  <div key={tab.number} className={cn("group flex max-w-56 min-w-28 shrink items-stretch border-r border-line", active ? "bg-canvas shadow-[inset_0_-2px_0_var(--accent)]" : "hover:bg-surface-2")}>
+                  <div key={tab.number} data-tab-number={tab.number} className={cn("group flex max-w-56 min-w-28 shrink items-stretch border-r border-line max-md:max-w-44 max-md:min-w-32 max-md:shrink-0", active ? "bg-canvas shadow-[inset_0_-2px_0_var(--accent)]" : "hover:bg-surface-2")}>
                     <Link href={`/tickets/${tab.number}`} role="tab" aria-selected={active} title={`#${tab.number} ${tab.subject}`} className="flex min-w-0 flex-1 items-center gap-1.5 pr-1 pl-3">
                       <span className={cn("tnum shrink-0 text-[12px]", active ? "text-accent" : "text-ink-3")}>#{tab.number}</span>
                       <span className={cn("truncate", active ? "font-medium text-ink" : "text-ink-2")}>{tab.subject}</span>
@@ -246,7 +348,8 @@ export function Shell({ user, children }: { user: SessionUser; children: React.R
                       type="button"
                       onClick={() => close(tab.number)}
                       aria-label={`Tab #${tab.number} schließen`}
-                      className={cn("mr-1.5 flex size-5 shrink-0 items-center justify-center self-center rounded text-ink-3 hover:bg-line hover:text-ink", !active && "opacity-0 group-hover:opacity-100 focus-visible:opacity-100")}
+                      // Mit Touch immer sichtbar (kein Darüberfahren) und groß genug zum Antippen.
+                      className={cn("mr-1.5 flex size-5 shrink-0 items-center justify-center self-center rounded text-ink-3 hover:bg-line hover:text-ink pointer-coarse:mr-0.5 pointer-coarse:size-9", !active && "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100")}
                     >
                       <X className="size-3.5" />
                     </button>
@@ -254,23 +357,24 @@ export function Shell({ user, children }: { user: SessionUser; children: React.R
                 );
               })}
             <Tip label="Neues Ticket" shortcut="N">
-              <Link href="/tickets/new" aria-label="Neues Ticket" className={cn("flex w-10 shrink-0 items-center justify-center text-ink-3 hover:bg-surface-2 hover:text-ink", pathname === "/tickets/new" && "bg-canvas text-accent")}>
+              <Link href="/tickets/new" aria-label="Neues Ticket" className={cn("flex w-10 shrink-0 items-center justify-center text-ink-3 hover:bg-surface-2 hover:text-ink pointer-coarse:w-11", pathname === "/tickets/new" && "bg-canvas text-accent")}>
                 <Plus className="size-4" />
               </Link>
             </Tip>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1 border-l border-line px-2">
+          <div className="flex shrink-0 items-center gap-1 border-l border-line px-2 max-md:gap-0.5 max-md:px-1">
             <TimerIndicator />
             <button
               type="button"
               onClick={() => setPaletteOpen(true)}
-              className="flex h-7 items-center gap-2 rounded-md border border-line bg-canvas pr-1.5 pl-2 text-ink-3 hover:border-line-strong hover:text-ink-2"
+              className="flex h-7 items-center gap-2 rounded-md border border-line bg-canvas pr-1.5 pl-2 text-ink-3 hover:border-line-strong hover:text-ink-2 pointer-coarse:h-10 pointer-coarse:px-3 max-md:border-0 max-md:bg-transparent max-md:px-2.5"
               aria-label="Suche öffnen"
             >
-              <Search className="size-3.5" />
+              <Search className="size-3.5 pointer-coarse:size-[18px]" />
               <span className="hidden lg:inline">Suchen</span>
-              <Kbd className="hidden sm:inline">Strg K</Kbd>
+              {/* Tastaturkürzel nur mit Maus und Tastatur anzeigen. */}
+              <Kbd className="hidden sm:inline pointer-coarse:hidden">Strg K</Kbd>
             </button>
             <NotificationsBell />
           </div>
@@ -279,7 +383,18 @@ export function Shell({ user, children }: { user: SessionUser; children: React.R
         <main id="main" className="min-h-0 flex-1 overflow-hidden">
           {ready ? children : null}
         </main>
+
+        {/* Smartphone: Hauptnavigation unten – mit dem Daumen erreichbar; verschwindet während der Eingabe (globals.css). */}
+        <nav aria-label="Hauptnavigation" data-mobile-nav className="flex shrink-0 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] md:hidden">
+          <BottomNavLink href={lastListUrl} label="Tickets" icon={Inbox} active={pathname.startsWith("/tickets")} />
+          {mailVisible ? <BottomNavLink href="/mail" label="E-Mail" icon={Mail} active={pathname.startsWith("/mail")} badge={mailAttention} /> : null}
+          <BottomNavLink href="/customers" label="Kunden" icon={Building2} active={pathname.startsWith("/customers")} />
+          <BottomNavLink href="/knowledge" label="Wissen" icon={BookOpen} active={pathname.startsWith("/knowledge")} />
+          <BottomNavLink label="Mehr" icon={Menu} active={moreOpen || pathname.startsWith("/time") || pathname.startsWith("/admin")} onClick={() => setMoreOpen(true)} />
+        </nav>
       </div>
+
+      <MoreSheet open={moreOpen} onOpenChange={setMoreOpen} user={user} isAdmin={isAdmin} pathname={pathname} onLogout={logout} />
 
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} isAdmin={isAdmin} showMail={mailVisible} semanticAvailable={meta.data?.ai.semanticSearch ?? false} />
       <ShortcutHelp open={helpOpen} onOpenChange={setHelpOpen} mail={mailVisible} />

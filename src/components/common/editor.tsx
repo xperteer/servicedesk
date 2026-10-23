@@ -39,7 +39,7 @@ function ToolbarButton({ editor, name, label, run, children }: { editor: Editor;
       aria-pressed={active}
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => run(editor)}
-      className={cn("flex size-7 items-center justify-center rounded text-ink-3 hover:bg-black/5 hover:text-ink dark:hover:bg-white/10 [&_svg]:size-3.5", active && "bg-black/8 text-ink dark:bg-white/15")}
+      className={cn("flex size-7 shrink-0 items-center justify-center rounded text-ink-3 hover:bg-black/5 hover:text-ink dark:hover:bg-white/10 [&_svg]:size-3.5 pointer-coarse:size-10 pointer-coarse:[&_svg]:size-4", active && "bg-black/8 text-ink dark:bg-white/15")}
     >
       {children}
     </button>
@@ -120,13 +120,15 @@ export const RichTextEditor = React.forwardRef<RichTextEditorHandle, Props>(func
 
   return (
     <div className={cn("flex flex-col", className)}>
-      <div className="scroll-thin cursor-text overflow-y-auto" style={{ minHeight, maxHeight: "40vh" }} onClick={() => editor?.commands.focus()}>
+      {/* Höchstens 40 % der sichtbaren Höhe – auf Touch-Geräten der Bereich über der Bildschirmtastatur. */}
+      <div className="scroll-thin cursor-text overflow-y-auto" style={{ minHeight, maxHeight: "min(40vh, calc(var(--app-height, 100dvh) * 0.4))" }} onClick={() => editor?.commands.focus()}>
         <EditorContent editor={editor} style={{ minHeight }} />
       </div>
-      {/* Auf schmalen Bildschirmen umbrechen: erst die Formatierungen, darunter Anhängen und Senden. */}
+      {/* Auf schmalen Bildschirmen umbrechen: erst die Formatierungen, darunter Anhängen und Senden.
+          Mit Touch stehen die (größeren) Formatierungen in einer eigenen, waagerecht scrollenden Zeile. */}
       <div className="flex flex-wrap items-center gap-x-0.5 gap-y-1 px-1.5 pb-1.5">
         {editor ? (
-          <>
+          <div className="contents pointer-coarse:flex pointer-coarse:min-w-0 pointer-coarse:basis-full pointer-coarse:scroll-x-touch pointer-coarse:items-center pointer-coarse:gap-x-0.5">
             <ToolbarButton editor={editor} name="bold" label="Fett (Strg+B)" run={(e) => e.chain().focus().toggleBold().run()}><Bold /></ToolbarButton>
             <ToolbarButton editor={editor} name="italic" label="Kursiv (Strg+I)" run={(e) => e.chain().focus().toggleItalic().run()}><Italic /></ToolbarButton>
             <ToolbarButton editor={editor} name="bulletList" label="Aufzählung" run={(e) => e.chain().focus().toggleBulletList().run()}><List /></ToolbarButton>
@@ -135,7 +137,7 @@ export const RichTextEditor = React.forwardRef<RichTextEditorHandle, Props>(func
             <ToolbarButton editor={editor} name="code" label="Code im Text" run={(e) => e.chain().focus().toggleCode().run()}><Code /></ToolbarButton>
             <ToolbarButton editor={editor} name="codeBlock" label="Codeblock (SQL, Logs)" run={(e) => e.chain().focus().toggleCodeBlock().run()}><SquareCode /></ToolbarButton>
             {toolbarExtra}
-          </>
+          </div>
         ) : null}
         <div className="ml-auto flex items-center gap-2">{footer}</div>
       </div>

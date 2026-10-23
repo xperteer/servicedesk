@@ -5,7 +5,7 @@ const field =
   "w-full rounded-md border border-line-strong bg-surface px-2.5 text-[13px] text-ink placeholder:text-ink-3 transition-colors hover:border-ink-3 focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25 disabled:opacity-60";
 
 export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement>>(({ className, ...props }, ref) => (
-  <input ref={ref} className={cn(field, "h-8", className)} {...props} />
+  <input ref={ref} className={cn(field, "h-8 pointer-coarse:h-10", className)} {...props} />
 ));
 Input.displayName = "Input";
 
@@ -15,7 +15,7 @@ export const Textarea = React.forwardRef<HTMLTextAreaElement, React.TextareaHTML
 Textarea.displayName = "Textarea";
 
 export const NativeSelect = React.forwardRef<HTMLSelectElement, React.SelectHTMLAttributes<HTMLSelectElement>>(({ className, ...props }, ref) => (
-  <select ref={ref} className={cn(field, "h-8 pr-7", className)} {...props} />
+  <select ref={ref} className={cn(field, "h-8 pr-7 pointer-coarse:h-10", className)} {...props} />
 ));
 NativeSelect.displayName = "NativeSelect";
 
@@ -36,5 +36,5 @@ export function Field({ label, hint, error, children, className }: { label: stri
 }
 
 export function Checkbox({ className, ...props }: Omit<React.InputHTMLAttributes<HTMLInputElement>, "type">) {
-  return <input type="checkbox" className={cn("size-3.5 shrink-0 cursor-pointer rounded-[3px] border-line-strong accent-(--accent)", className)} {...props} />;
+  return <input type="checkbox" className={cn("size-3.5 shrink-0 cursor-pointer rounded-[3px] border-line-strong accent-(--accent) pointer-coarse:size-5", className)} {...props} />;
 }

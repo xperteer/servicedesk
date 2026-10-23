@@ -24,7 +24,7 @@ function useDebounced<T>(value: T, ms: number): T {
   return debounced;
 }
 
-const item = "flex min-h-9 items-center gap-2.5 rounded-md px-2.5 py-1.5 data-[selected=true]:bg-surface-2 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-ink-3";
+const item = "flex min-h-9 pointer-coarse:min-h-12 items-center gap-2.5 rounded-md px-2.5 py-1.5 data-[selected=true]:bg-surface-2 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-ink-3";
 const heading = "[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-ink-3";
 
 /**
@@ -74,27 +74,29 @@ export function CommandPalette({ open, onOpenChange, isAdmin, showMail, semantic
     <DialogPrimitive.Root open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/35" />
-        <DialogPrimitive.Content className="fixed top-[12vh] left-1/2 z-50 w-[calc(100vw-2rem)] max-w-xl -translate-x-1/2 overflow-hidden rounded-xl border border-line bg-surface shadow-pop data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95">
+        {/* Smartphone: oben angeschlagen über die volle Breite – die Tastatur braucht den unteren Teil. */}
+        <DialogPrimitive.Content className="fixed top-[12vh] left-1/2 z-50 w-[calc(100vw-2rem)] max-w-xl -translate-x-1/2 overflow-hidden rounded-xl border border-line bg-surface shadow-pop data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 max-sm:top-0 max-sm:w-full max-sm:max-w-none max-sm:rounded-t-none max-sm:border-x-0 max-sm:border-t-0 max-sm:pt-[env(safe-area-inset-top)]">
           <DialogPrimitive.Title className="sr-only">Suche und Befehle</DialogPrimitive.Title>
           <DialogPrimitive.Description className="sr-only">Tickets, Kunden und Ansprechpartner durchsuchen</DialogPrimitive.Description>
           <Command shouldFilter={false} loop>
             <div className="flex items-center gap-2.5 border-b border-line px-3.5">
               {search.isFetching ? <Spinner /> : <Search className="size-4 text-ink-3" />}
-              <Command.Input value={query} onValueChange={setQuery} placeholder="Ticketnummer, Betreff, Fehlertext, Kunde …" className="h-12 flex-1 bg-transparent text-[14px] outline-none placeholder:text-ink-3" />
+              <Command.Input value={query} onValueChange={setQuery} placeholder="Ticketnummer, Betreff, Fehlertext, Kunde …" className="h-12 min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-ink-3" />
               {semanticAvailable ? (
                 <button
                   type="button"
                   aria-pressed={semantic}
                   onClick={() => setSemanticChoice((v) => !v)}
                   title="Zusätzlich nach Bedeutung suchen (KI-Suchindex). Die Suchanfrage wird dafür an Azure OpenAI übermittelt."
-                  className={cn("flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[12px]", semantic ? "border-violet/40 bg-violet-soft text-violet" : "border-line text-ink-3 hover:text-ink-2")}
+                  className={cn("flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[12px] pointer-coarse:h-9", semantic ? "border-violet/40 bg-violet-soft text-violet" : "border-line text-ink-3 hover:text-ink-2")}
                 >
-                  <Sparkles className="size-3.5" /> Semantisch
+                  <Sparkles className="size-3.5" /> <span className="max-sm:sr-only">Semantisch</span>
                 </button>
               ) : null}
+              <DialogPrimitive.Close className="-mr-1.5 hidden h-10 shrink-0 items-center rounded-md px-2 text-[14px] font-medium text-accent pointer-coarse:flex">Abbrechen</DialogPrimitive.Close>
             </div>
             {result?.semantic.requested && !result.semantic.used && result.semantic.reason ? <p className="border-b border-line px-3.5 py-1.5 text-[12px] text-ink-3">Nur Volltextsuche: {result.semantic.reason}</p> : null}
-            <Command.List className="scroll-thin max-h-[56vh] overflow-y-auto p-1.5">
+            <Command.List className="scroll-thin max-h-[56vh] overflow-y-auto overscroll-contain p-1.5 max-sm:max-h-[calc(var(--app-height,100dvh)-4rem-env(safe-area-inset-top))]">
               {nothing ? <div className="px-3 py-8 text-center text-ink-2">Keine Treffer für „{debounced}“.</div> : null}
 
               {result?.tickets.length ? (

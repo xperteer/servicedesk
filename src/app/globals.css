@@ -132,6 +132,7 @@
     line-height: 1.5;
     font-feature-settings: "tnum" 0;
     -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
   }
   *,
   ::before,
@@ -164,6 +165,21 @@
 
 @utility tnum {
   font-variant-numeric: tabular-nums;
+}
+
+/* Höhe des Arbeitsbereichs: auf Touch-Geräten der sichtbare Bereich über der Bildschirmtastatur (useVisualViewportHeight). */
+@utility h-app {
+  height: var(--app-height, 100dvh);
+}
+
+/* Waagerecht scrollende Leisten (Filter, Reiter) ohne sichtbaren Scrollbalken – auf dem Smartphone wischt man. */
+@utility scroll-x-touch {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 /* Schlanke Scrollbalken in den Arbeitsbereichen */
@@ -318,4 +334,26 @@
 }
 .portal .rich-text {
   line-height: 1.65;
+}
+
+/* ───────── Touch-Geräte ───────── */
+/*
+ * Bewusst außerhalb der Tailwind-Ebenen, damit es auch Felder mit kleiner Schrift (text-[12px]) erfasst:
+ * iOS vergrößert die Seite beim Antippen eines Eingabefelds mit weniger als 16 px Schrift. Gilt nur mit
+ * Touch-Bedienung – am Arbeitsplatz bleibt alles unverändert.
+ */
+@media (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"]),
+  textarea,
+  select,
+  .ProseMirror {
+    font-size: 16px;
+  }
+}
+
+/* Smartphone: Während der Eingabe verschwindet die untere Navigation – der Platz gehört dem Editor und der Tastatur. */
+@media (max-width: 767.98px) {
+  body:has(:is(input:not([type="checkbox"], [type="radio"]), textarea, select, [contenteditable="true"]):focus) [data-mobile-nav] {
+    display: none;
+  }
 }

@@ -25,6 +25,7 @@ import {
   Dialog,
   DialogContent,
   DialogFooter,
+  SheetContent,
 } from "@/components/ui/overlays";
 import type { BillingStatus, TicketPriority, TicketStatus } from "@/generated/prisma/enums";
 import { apiFetch } from "@/lib/client/api";
@@ -32,6 +33,7 @@ import { useHotkeys } from "@/lib/client/hotkeys";
 import { useListDensity } from "@/lib/client/list-density";
 import { qk, showError, useBulkUpdate, useCan, useMeta, useTickets, useViews, type MetaDto, type TicketListItemDto, type ViewDto } from "@/lib/client/queries";
 import { useWorkspace } from "@/lib/client/store";
+import { BELOW_LG_MEDIA_QUERY, useMediaQuery } from "@/lib/client/viewport";
 import { useBulkTrash, useDeleteTicket, usePurgeTicket, useRestoreTicket, useTrashCount } from "@/lib/client/trash";
 import { formatDate, formatDateTime, formatDue, formatRelative } from "@/lib/format";
 import { BILLING_LABEL, PRIORITY_LABEL, PRIORITY_ORDER, STATUS_LABEL, STATUS_ORDER } from "@/lib/labels";
@@ -172,7 +174,7 @@ function ViewsSidebar({
                       type="button"
                       onClick={() => onSelect(view.id)}
                       aria-current={active ? "true" : undefined}
-                      className={cn("flex h-7 w-full items-center justify-between gap-2 rounded-md px-2 text-left", active ? "bg-accent-soft font-medium text-accent" : "text-ink-2 hover:bg-surface-2 hover:text-ink")}
+                      className={cn("flex h-7 w-full items-center justify-between gap-2 rounded-md px-2 text-left pointer-coarse:h-11 pointer-coarse:text-[14px]", active ? "bg-accent-soft font-medium text-accent" : "text-ink-2 hover:bg-surface-2 hover:text-ink")}
                     >
                       <span className="truncate">{view.name}</span>
                       <span className={cn("tnum text-[12px]", active ? "text-accent" : "text-ink-3", view.canEdit && "group-focus-within:opacity-0 group-hover:opacity-0")}>{view.count}</span>
@@ -208,7 +210,7 @@ function ViewsSidebar({
             type="button"
             onClick={onSelectTrash}
             aria-current={trashActive ? "true" : undefined}
-            className={cn("flex h-7 w-full items-center justify-between gap-2 rounded-md px-2 text-left", trashActive ? "bg-accent-soft font-medium text-accent" : "text-ink-2 hover:bg-surface-2 hover:text-ink")}
+            className={cn("flex h-7 w-full items-center justify-between gap-2 rounded-md px-2 text-left pointer-coarse:h-11 pointer-coarse:text-[14px]", trashActive ? "bg-accent-soft font-medium text-accent" : "text-ink-2 hover:bg-surface-2 hover:text-ink")}
           >
             <span className="flex items-center gap-1.5 truncate">
               <Trash2 className="size-3.5 shrink-0" aria-hidden /> Papierkorb
@@ -310,7 +312,7 @@ function FilterPicker({ label, options, value, onChange }: { label: string; opti
       options={options}
       value={value ?? []}
       onChange={onChange}
-      className={cn("border", count ? "border-accent/40 bg-accent-soft text-accent hover:bg-accent-soft" : "border-line text-ink-2")}
+      className={cn("border max-md:shrink-0 max-md:rounded-full max-md:px-3", count ? "border-accent/40 bg-accent-soft text-accent hover:bg-accent-soft" : "border-line text-ink-2")}
       renderValue={(selected) => (
         <span className={cn(count ? "text-accent" : "text-ink-2")}>
           {label}
@@ -551,14 +553,15 @@ function TicketTwoLineRow(props: RowProps) {
         data-selected={selected || undefined}
         data-ticket={ticket.number}
         className={cn(
-          "group flex cursor-pointer gap-3 border-b border-line py-2 pr-3 pl-3 hover:bg-surface-2/70",
+          "group flex cursor-pointer gap-3 border-b border-line py-2 pr-3 pl-3 hover:bg-surface-2/70 max-sm:gap-2.5 max-sm:py-2.5",
           selected && "bg-accent-soft/60 hover:bg-accent-soft/80",
           focused && "shadow-[inset_2px_0_0_var(--accent)]",
         )}
       >
-        <div className="flex items-center self-center" onClick={(e) => e.stopPropagation()}>
+        {/* Mit Touch: Trefferfläche um das Kästchen herum (44 px), ohne das Ticket zu öffnen. */}
+        <label className="flex items-center self-center pointer-coarse:-my-2 pointer-coarse:-ml-3 pointer-coarse:self-stretch pointer-coarse:px-3" onClick={(e) => e.stopPropagation()}>
           <Checkbox checked={selected} onChange={() => undefined} onClick={(e) => onToggle(e.shiftKey)} aria-label={`Ticket ${ticket.number} auswählen`} />
-        </div>
+        </label>
         {/* Kundenlogo groß über beide Zeilen (ohne Logo: Initialen in derselben Größe); auf schmalen Bildschirmen etwas kleiner. */}
         <div className="flex shrink-0 items-center self-center" title={ticket.organization.name} data-testid="row-logo">
           <OrgLogo name={ticket.organization.name} logoUrl={ticket.organization.logoUrl} size={38} className="max-sm:hidden" />
@@ -566,8 +569,9 @@ function TicketTwoLineRow(props: RowProps) {
         </div>
         <div className="min-w-0 flex-1">
           {/* Zeile 1: Nummer, Betreff, Status, Priorität, Frist */}
+          {/* Smartphone: Zeile 1 nur Betreff und Status – Nummer und Priorität stehen dort in Zeile 2. */}
           <div className="flex h-5 min-w-0 items-center gap-2">
-            <span className="tnum shrink-0 text-[12px] text-ink-3 sm:w-12">#{ticket.number}</span>
+            <span className="tnum shrink-0 text-[12px] text-ink-3 max-sm:hidden sm:w-12">#{ticket.number}</span>
             <Link
               href={`/tickets/${ticket.number}`}
               onClick={(e) => e.stopPropagation()}
@@ -584,7 +588,7 @@ function TicketTwoLineRow(props: RowProps) {
               <span className="hidden w-[5.5rem] text-[12px] md:inline-flex">
                 <PriorityMark priority={ticket.priority} />
               </span>
-              <span className="md:hidden">
+              <span className="max-sm:hidden md:hidden">
                 <PriorityMark priority={ticket.priority} withLabel={false} />
               </span>
               <span className="flex justify-end sm:w-[7.25rem]">
@@ -595,6 +599,10 @@ function TicketTwoLineRow(props: RowProps) {
           {/* Zeile 2: Kunde, Ansprechpartner, Bearbeiter, Kategorie, Tags, letzte Aktivität */}
           <div className="mt-1 flex h-[18px] min-w-0 items-center gap-x-2.5 text-[12px] text-ink-3 sm:gap-x-3.5">
             <span className="flex min-w-0 shrink items-center gap-2.5 overflow-hidden sm:gap-3.5">
+              <span className="flex shrink-0 items-center gap-1.5 sm:hidden">
+                <PriorityMark priority={ticket.priority} withLabel={false} />
+                <span className="tnum">#{ticket.number}</span>
+              </span>
               <span className="flex max-w-60 min-w-0 shrink items-center text-ink-2" title="Kunde">
                 <span className="truncate">{ticket.organization.name}</span>
               </span>
@@ -679,7 +687,7 @@ function DensitySwitch({ value, onChange }: { value: ListDensity; onChange: (den
     refs.current[target]?.focus();
   };
   return (
-    <div role="radiogroup" aria-label="Darstellung der Ticketliste" className="inline-flex h-7 shrink-0 items-center rounded-md border border-line bg-surface-2 p-0.5">
+    <div role="radiogroup" aria-label="Darstellung der Ticketliste" className="inline-flex h-7 shrink-0 items-center rounded-md border border-line bg-surface-2 p-0.5 pointer-coarse:h-10">
       {options.map((o, i) => {
         const checked = value === o.value;
         return (
@@ -696,7 +704,7 @@ function DensitySwitch({ value, onChange }: { value: ListDensity; onChange: (den
             onClick={() => onChange(o.value)}
             onKeyDown={(e) => onKeyDown(e, i)}
             className={cn(
-              "inline-flex h-full items-center gap-1.5 rounded-[5px] px-2 text-[12px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent",
+              "inline-flex h-full items-center gap-1.5 rounded-[5px] px-2 text-[12px] font-medium pointer-coarse:px-3 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent",
               checked ? "bg-surface text-ink shadow-[0_1px_2px_rgb(16_24_40/12%)] ring-1 ring-line" : "text-ink-3 hover:text-ink",
             )}
           >
@@ -969,6 +977,7 @@ export function TicketListScreen() {
 
   const [saveOpen, setSaveOpen] = React.useState(false);
   const [sidebarOpen, setSidebarOpen] = React.useState(false);
+  const narrowViews = useMediaQuery(BELOW_LG_MEDIA_QUERY);
   const hasAdHocFilter = Object.keys(state.filter).length > 0;
   const allSelected = items.length > 0 && items.every((t) => selected.has(t.id));
   const total = tickets.data?.total ?? 0;
@@ -1006,9 +1015,11 @@ export function TicketListScreen() {
 
   return (
     <div className="flex h-full">
-      {/* Ansichten */}
-      <aside className={cn("w-56 shrink-0 border-r border-line bg-surface max-lg:absolute max-lg:z-30 max-lg:h-[calc(100dvh-2.75rem)] max-lg:shadow-pop", sidebarOpen ? "max-lg:block" : "max-lg:hidden")}>
-        <ViewsSidebar
+      {/* Ansichten: ab 1024 px als Spalte, darunter als Blatt von links. */}
+      {narrowViews ? (
+        <Dialog open={sidebarOpen} onOpenChange={setSidebarOpen}>
+          <SheetContent title="Ansichten" side="left">
+            <ViewsSidebar
           views={views.data}
           activeId={viewId}
           trashActive={trash}
@@ -1030,12 +1041,39 @@ export function TicketListScreen() {
             }
           }}
         />
-      </aside>
+          </SheetContent>
+        </Dialog>
+      ) : (
+        <aside className="w-56 shrink-0 border-r border-line bg-surface">
+          <ViewsSidebar
+          views={views.data}
+          activeId={viewId}
+          trashActive={trash}
+          onSelect={(id) => {
+            setSidebarOpen(false);
+            clearSearch();
+            router.replace(`${pathname}?view=${id}`, { scroll: false });
+          }}
+          onSelectTrash={() => {
+            setSidebarOpen(false);
+            clearSearch();
+            router.replace(`${pathname}?trash=1`, { scroll: false });
+          }}
+          onDeleted={(id) => {
+            // Die gerade angezeigte Ansicht wurde gelöscht: zur Standardansicht wechseln.
+            if (id === viewId) {
+              clearSearch();
+              router.replace(pathname, { scroll: false });
+            }
+          }}
+        />
+        </aside>
+      )}
 
       <section className="flex min-w-0 flex-1 flex-col" aria-label="Ticketliste">
         {/* Kopf */}
         <div className="flex items-center gap-2 border-b border-line bg-surface px-3 py-2">
-          <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={() => setSidebarOpen((o) => !o)} aria-label="Ansichten ein- oder ausblenden">
+          <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={() => setSidebarOpen((o) => !o)} aria-label="Ansichten ein- oder ausblenden" aria-expanded={sidebarOpen}>
             <PanelLeft />
           </Button>
           <h1 className="truncate text-[15px] font-semibold">{trash ? "Papierkorb" : (activeView?.name ?? "Tickets")}</h1>
@@ -1049,12 +1087,13 @@ export function TicketListScreen() {
           </div>
         </div>
 
-        {/* Filter */}
-        <div className="flex flex-wrap items-center gap-1.5 border-b border-line bg-surface px-3 py-1.5">
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-ink-3" />
-            <Input value={searchText} onChange={(e) => onSearchChange(e.target.value)} placeholder="In dieser Ansicht suchen" aria-label="In dieser Ansicht suchen" className="h-7 w-56 pl-7 text-[12px]" />
+        {/* Filter – auf dem Smartphone: Suche in voller Breite, darunter die Filter als waagerecht scrollende Leiste. */}
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-line bg-surface px-3 py-1.5 max-md:py-2">
+          <div className="relative max-md:basis-full">
+            <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-ink-3 pointer-coarse:left-3 pointer-coarse:size-4" />
+            <Input value={searchText} onChange={(e) => onSearchChange(e.target.value)} placeholder="In dieser Ansicht suchen" aria-label="In dieser Ansicht suchen" className="h-7 w-56 pl-7 text-[12px] max-md:w-full pointer-coarse:pl-9" enterKeyHint="search" />
           </div>
+          <div className="contents max-md:-mx-3 max-md:flex max-md:min-w-0 max-md:flex-[1_0_calc(100%+1.5rem)] max-md:scroll-x-touch max-md:gap-1.5 max-md:px-3">
           <FilterPicker label="Status" options={options.status} value={state.filter.status} onChange={(v) => setFilter({ status: v.length ? (v as TicketStatus[]) : undefined })} />
           <FilterPicker label="Priorität" options={options.priority} value={state.filter.priority} onChange={(v) => setFilter({ priority: v.length ? (v as TicketPriority[]) : undefined })} />
           <FilterPicker label="Bearbeiter" options={options.assignee} value={state.filter.assignee} onChange={(v) => setFilter({ assignee: v.length ? v : undefined })} />
@@ -1075,6 +1114,7 @@ export function TicketListScreen() {
               )}
             </>
           ) : null}
+          </div>
         </div>
 
         {selected.size > 0 ? (
@@ -1217,7 +1257,7 @@ export function TicketListScreen() {
         </div>
 
         {/* Fuß */}
-        <div className="flex h-9 shrink-0 items-center justify-between border-t border-line bg-surface px-3 text-[12px] text-ink-3">
+        <div className="flex h-9 shrink-0 items-center justify-between border-t border-line bg-surface px-3 text-[12px] text-ink-3 pointer-coarse:h-11">
           <span className="tnum">{total > 0 ? `${from}–${to} von ${total}` : ""}</span>
           <div className="flex items-center gap-1">
             <Button variant="ghost" size="icon-sm" disabled={state.page <= 1} onClick={() => setState({ page: state.page - 1 }, false)} aria-label="Vorherige Seite">

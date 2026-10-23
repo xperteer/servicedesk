@@ -17,6 +17,7 @@ import { ApiError, apiFetch } from "@/lib/client/api";
 import { useReplyTemplates, useTicketMail } from "@/lib/client/mail";
 import { useAddComment, useCan, type TicketDto, type TimelineDto } from "@/lib/client/queries";
 import { useWorkspace, type MailDraft } from "@/lib/client/store";
+import { PHONE_MEDIA_QUERY, useMediaQuery } from "@/lib/client/viewport";
 import { formatBytes, formatDate, formatDateTime, formatMinutes, formatRelative } from "@/lib/format";
 import { AUDIT_FIELD_LABEL, LINK_LABEL, PRIORITY_LABEL, STATUS_LABEL, CHANNEL_LABEL } from "@/lib/labels";
 import { formatMegabytes, summarizeRecipients, validateRecipients } from "@/lib/mail-ui";
@@ -270,7 +271,7 @@ export function Timeline({ timeline, loading, ticketNumber, readOnly = false }: 
 
   return (
     <div
-      className="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 py-4"
+      className="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 py-4 max-sm:px-3 max-sm:py-3"
       aria-label="Verlauf"
       onScroll={(e) => {
         const el = e.currentTarget;
@@ -306,11 +307,12 @@ export function Timeline({ timeline, loading, ticketNumber, readOnly = false }: 
 /** Modus des Editors: die drei Nachrichtenarten und „Weiterleiten“ (an Dritte, eigener Editor). */
 type ComposerKind = CommentKind | "FORWARD";
 
-const MODES: { kind: ComposerKind; label: string; icon: React.ComponentType<{ className?: string }>; placeholder: string }[] = [
-  { kind: "PUBLIC_REPLY", label: "Öffentliche Antwort", icon: MessageSquareReply, placeholder: "Antwort an den Kunden schreiben …" },
-  { kind: "INTERNAL_NOTE", label: "Interne Notiz", icon: Lock, placeholder: "Interne Notiz – für den Kunden nie sichtbar …" },
-  { kind: "CUSTOMER_MESSAGE", label: "Kundennachricht", icon: PhoneIncoming, placeholder: "Rückmeldung des Kunden festhalten (Telefonat, weitergeleitete E-Mail) …" },
-  { kind: "FORWARD", label: "Weiterleiten", icon: Forward, placeholder: "" },
+/** `short`: sichtbare Beschriftung auf dem Smartphone (der zugängliche Name bleibt `label`). */
+const MODES: { kind: ComposerKind; label: string; short: string; icon: React.ComponentType<{ className?: string }>; placeholder: string }[] = [
+  { kind: "PUBLIC_REPLY", label: "Öffentliche Antwort", short: "Antwort", icon: MessageSquareReply, placeholder: "Antwort an den Kunden schreiben …" },
+  { kind: "INTERNAL_NOTE", label: "Interne Notiz", short: "Notiz", icon: Lock, placeholder: "Interne Notiz – für den Kunden nie sichtbar …" },
+  { kind: "CUSTOMER_MESSAGE", label: "Kundennachricht", short: "Kundennachricht", icon: PhoneIncoming, placeholder: "Rückmeldung des Kunden festhalten (Telefonat, weitergeleitete E-Mail) …" },
+  { kind: "FORWARD", label: "Weiterleiten", short: "Weiterleiten", icon: Forward, placeholder: "" },
 ];
 
 const SUBMIT_AS: TicketStatus[] = ["OPEN", "PENDING", "WAITING_THIRD_PARTY", "ON_HOLD", "SOLVED"];
@@ -381,6 +383,11 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto }>(
   const activeKind: ComposerKind = forwarding ? "FORWARD" : kind;
   const internal = kind === "INTERNAL_NOTE";
   const isPublic = kind === "PUBLIC_REPLY";
+  // Smartphone: Der Editor ist eingeklappt (eine Zeile über der Navigation), bis man zu schreiben beginnt –
+  // sonst bliebe vom Verlauf kaum etwas sichtbar. Mit Entwurf oder Anhängen bleibt er offen.
+  const phone = useMediaQuery(PHONE_MEDIA_QUERY);
+  const [expanded, setExpanded] = React.useState(false);
+  const collapsed = phone && !expanded && !html && files.length === 0 && !forwarding;
 
   // ── E-Mail-Versand (nur öffentliche Antworten) ──
   const mailInfo = useTicketMail(ticket.number, !closed);
@@ -424,14 +431,29 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto }>(
       // setKind (nicht nur der lokale Zustand): Der Modus wird mit dem Entwurf gespeichert, damit eine
       // als interne Notiz begonnene Nachricht nach einem Tabwechsel nicht als öffentliche Antwort zurückkehrt.
       if (!closed || next === "INTERNAL_NOTE") setKind(next);
+      setExpanded(true);
       requestAnimationFrame(() => editorRef.current?.focus());
     },
     insertDraft: (draftHtml) => {
       if (closed) return;
       setKind("PUBLIC_REPLY");
+      if (collapsed) {
+        // Eingeklappt ist der Editor nicht vorhanden: Der Entwurf wird sein Anfangsinhalt.
+        setHtml(draftHtml);
+        setDraft(ticket.number, { kind: "PUBLIC_REPLY", html: draftHtml });
+        setExpanded(true);
+        return;
+      }
       requestAnimationFrame(() => editorRef.current?.insertHtml(draftHtml));
     },
   }));
+
+  /** Smartphone: Editor aufklappen und gleich mit dem Schreiben beginnen. */
+  const openAs = (next: ComposerKind) => {
+    setKind(next);
+    setExpanded(true);
+    if (next !== "FORWARD") requestAnimationFrame(() => requestAnimationFrame(() => editorRef.current?.focus()));
+  };
 
   async function upload(added: File[]) {
     setError(null);
@@ -492,6 +514,7 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto }>(
           setDraft(ticket.number, null);
           setMailDraft(ticket.number, null);
           setCcOpen(false);
+          setExpanded(false);
           toast.success(internal ? "Notiz gespeichert" : kind === "CUSTOMER_MESSAGE" ? "Kundennachricht erfasst" : email ? `Antwort gespeichert – E-Mail an ${summarizeRecipients(email.to)} wird gesendet` : "Antwort im Ticket dokumentiert");
         },
         onError: (err) => {
@@ -507,31 +530,78 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto }>(
   const submitTitle = sendMail ? `Im Ticket speichern und per E-Mail an ${summarizeRecipients(to) || "die Empfänger"} senden (Strg+Enter)` : isPublic ? "Im Ticket dokumentieren, ohne E-Mail (Strg+Enter)" : "Strg+Enter";
   const hasSignature = Boolean(info?.signaturePreviewHtml);
 
-  return (
-    <div className="shrink-0 border-t border-line bg-surface px-4 pt-2.5 pb-3">
-      {closed ? <p className="mb-2 text-[12px] text-ink-2">Dieses Ticket ist geschlossen. Es können nur noch interne Notizen ergänzt werden.</p> : null}
-      <div role="tablist" aria-label="Art der Nachricht" className="mb-2 flex flex-wrap gap-1">
-        {MODES.map((m) => {
-          const active = m.kind === activeKind;
-          const disabled = closed && m.kind !== "INTERNAL_NOTE";
-          return (
-            <button
-              key={m.kind}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              disabled={disabled}
-              onClick={() => setKind(m.kind)}
-              title={m.kind === "FORWARD" ? (closed ? "Geschlossene Tickets können nicht weitergeleitet werden." : "An Dritte weiterleiten (z. B. Hersteller-Support) – nicht an den Kunden") : undefined}
-              className={cn(
-                "flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium transition-colors disabled:opacity-40",
-                active ? (m.kind === "INTERNAL_NOTE" ? "bg-note text-note-ink ring-1 ring-note-line" : "bg-accent-soft text-accent") : "text-ink-2 hover:bg-surface-2",
-              )}
-            >
-              <m.icon className="size-3.5" /> {m.label}
+  if (collapsed) {
+    return (
+      <div className="shrink-0 border-t border-line bg-surface px-3 py-2" data-testid="composer-collapsed">
+        {closed ? <p className="mb-1.5 text-[12px] text-ink-2">Geschlossen – nur noch interne Notizen.</p> : null}
+        <div className="flex items-center gap-2">
+          {closed ? null : (
+            <button type="button" onClick={() => openAs("PUBLIC_REPLY")} className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-full border border-line-strong bg-canvas px-4 text-left text-[15px] text-ink-3">
+              <MessageSquareReply className="size-4 shrink-0" />
+              <span className="truncate">Antworten …</span>
             </button>
-          );
-        })}
+          )}
+          <button type="button" onClick={() => openAs("INTERNAL_NOTE")} className={cn("flex h-11 shrink-0 items-center gap-1.5 rounded-full border border-note-line bg-note px-4 text-[14px] font-medium text-note-ink", closed && "flex-1 justify-center")}>
+            <Lock className="size-4" /> Notiz
+          </button>
+          {closed ? null : (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" className="rounded-full" aria-label="Weitere Nachrichtenarten">
+                  <ChevronDown />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" side="top">
+                <DropdownMenuItem onSelect={() => openAs("CUSTOMER_MESSAGE")}>
+                  <PhoneIncoming /> Kundennachricht erfassen
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => openAs("FORWARD")}>
+                  <Forward /> Weiterleiten
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    // Smartphone: höchstens drei Viertel der Höhe – der Rest gehört dem Verlauf; bei wenig Platz scrollt der Editorbereich.
+    <div className="shrink-0 border-t border-line bg-surface px-4 pt-2.5 pb-3 max-md:max-h-[75%] max-md:overflow-y-auto max-md:overscroll-contain max-sm:px-3 max-sm:pt-2 max-sm:pb-2">
+      {closed ? <p className="mb-2 text-[12px] text-ink-2">Dieses Ticket ist geschlossen. Es können nur noch interne Notizen ergänzt werden.</p> : null}
+      <div className="mb-2 flex items-center gap-1">
+        {/* Smartphone: eine Zeile, die waagerecht scrollt, mit kurzen Beschriftungen. */}
+        <div role="tablist" aria-label="Art der Nachricht" className="flex min-w-0 flex-1 flex-wrap gap-1 max-sm:scroll-x-touch max-sm:flex-nowrap">
+          {MODES.map((m) => {
+            const active = m.kind === activeKind;
+            const disabled = closed && m.kind !== "INTERNAL_NOTE";
+            return (
+              <button
+                key={m.kind}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                aria-label={m.label}
+                disabled={disabled}
+                onClick={() => setKind(m.kind)}
+                title={m.kind === "FORWARD" ? (closed ? "Geschlossene Tickets können nicht weitergeleitet werden." : "An Dritte weiterleiten (z. B. Hersteller-Support) – nicht an den Kunden") : undefined}
+                className={cn(
+                  "flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium transition-colors disabled:opacity-40 pointer-coarse:h-9 pointer-coarse:text-[13px]",
+                  active ? (m.kind === "INTERNAL_NOTE" ? "bg-note text-note-ink ring-1 ring-note-line" : "bg-accent-soft text-accent") : "text-ink-2 hover:bg-surface-2",
+                )}
+              >
+                <m.icon className="size-3.5" /> <span className="max-sm:hidden">{m.label}</span>
+                <span className="sm:hidden">{m.short}</span>
+              </button>
+            );
+          })}
+        </div>
+        {phone && !forwarding && !html && files.length === 0 ? (
+          <Button variant="ghost" size="icon-sm" onClick={() => setExpanded(false)} aria-label="Editor einklappen" className="shrink-0">
+            <ChevronDown />
+          </Button>
+        ) : null}
       </div>
       {forwarding ? <ForwardComposer ticketNumber={ticket.number} ticketStatus={ticket.status} onDone={() => setKind(draft?.kind ?? "PUBLIC_REPLY")} /> : null}
       <div className={cn("rounded-lg border transition-colors focus-within:ring-2", forwarding && "hidden", internal ? "border-note-line bg-note focus-within:ring-note-line" : "border-line-strong bg-surface focus-within:border-accent focus-within:ring-accent/25")}>
@@ -550,7 +620,7 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto }>(
                 Per E-Mail senden
               </label>
               {sendMail ? (
-                <span className="ml-auto min-w-0 truncate text-[12px] text-ink-3" title={`Absender der E-Mail: ${info.mailbox}`}>
+                <span className="ml-auto min-w-0 truncate text-[12px] text-ink-3 max-sm:hidden" title={`Absender der E-Mail: ${info.mailbox}`}>
                   Absender {info.mailbox}
                 </span>
               ) : (

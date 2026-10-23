@@ -86,5 +86,6 @@ export function proxy(req: NextRequest) {
 export const config = {
   // Alles außer API, Next-internen Pfaden und statischen Dateien – auch Prefetch-Anfragen, damit sie auf dem Host des
   // Portals dieselbe Umschreibung erfahren wie der eigentliche Seitenaufruf.
-  matcher: ["/((?!api/|_next/|favicon.ico|.*\\.(?:png|svg|ico|txt|woff2|webp)$).*)"],
+  // Das Web-App-Manifest lädt der Browser ohne Cookies – es darf nicht zur Anmeldung umgeleitet werden.
+  matcher: ["/((?!api/|_next/|favicon.ico|.*\\.(?:png|svg|ico|txt|woff2|webp|webmanifest)$).*)"],
 };

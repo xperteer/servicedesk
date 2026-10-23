@@ -6,7 +6,8 @@ import { getCurrentCtx } from "@/modules/auth/current";
 import { safeReturnTo } from "@/modules/auth/entra";
 import { DevLogin } from "./dev-login";
 
-export const metadata: Metadata = { title: "Anmelden" };
+// Manifest auch hier: Vom Startbildschirm aus beginnt die App ohne Sitzung auf dieser Seite.
+export const metadata: Metadata = { title: "Anmelden", manifest: "/manifest.webmanifest", appleWebApp: { capable: true, title: "ServiceDesk", statusBarStyle: "default" } };
 export const dynamic = "force-dynamic";
 
 // Fest hinterlegte Texte je Fehlercode – aus der URL wird nie freier Text angezeigt.

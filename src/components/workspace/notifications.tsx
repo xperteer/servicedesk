@@ -33,13 +33,14 @@ export function NotificationsBell() {
         if (!next && unread > 0) markRead.mutate();
       }}
     >
-      <PopoverTrigger className="relative flex size-8 items-center justify-center rounded-md text-ink-3 hover:bg-surface-2 hover:text-ink" aria-label={unread ? `Benachrichtigungen, ${unread} ungelesen` : "Benachrichtigungen"}>
+      <PopoverTrigger className="relative flex size-8 items-center justify-center rounded-md text-ink-3 hover:bg-surface-2 hover:text-ink pointer-coarse:size-10 [&_svg]:pointer-coarse:size-[18px]" aria-label={unread ? `Benachrichtigungen, ${unread} ungelesen` : "Benachrichtigungen"}>
         <Bell className="size-4" />
-        {unread > 0 ? <span className="absolute top-1 right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-danger px-1 text-[9px] font-semibold text-white">{unread > 9 ? "9+" : unread}</span> : null}
+        {unread > 0 ? <span className="absolute top-1 right-1 pointer-coarse:top-1.5 pointer-coarse:right-1.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-danger px-1 text-[9px] font-semibold text-white">{unread > 9 ? "9+" : unread}</span> : null}
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-80">
+      {/* Smartphone: fast volle Breite und Höhe bis knapp über die Navigation. */}
+      <PopoverContent align="end" collisionPadding={8} className="w-80 max-w-[calc(100vw-1rem)]">
         <div className="border-b border-line px-3 py-2 font-medium">Benachrichtigungen</div>
-        <div className="scroll-thin max-h-96 overflow-y-auto">
+        <div className="scroll-thin max-h-96 overflow-y-auto max-md:max-h-[calc(var(--app-height,100dvh)-9rem)]">
           {notifications.data?.items.length ? (
             notifications.data.items.map((n) => {
               // Ziel: das Ticket – oder, bei E-Mails ohne Kundenzuordnung, die E-Mail im E-Mail-Eingang.
@@ -56,7 +57,7 @@ export function NotificationsBell() {
                     if (target?.kind === "ticket") router.push(`/tickets/${target.ticketNumber}`);
                     else if (target?.kind === "mail") router.push(`/mail?message=${encodeURIComponent(target.mailMessageId)}`);
                   }}
-                  className="flex w-full gap-2.5 border-b border-line px-3 py-2.5 text-left last:border-b-0 hover:bg-surface-2 disabled:hover:bg-transparent"
+                  className="flex w-full gap-2.5 border-b border-line px-3 py-2.5 text-left last:border-b-0 hover:bg-surface-2 disabled:hover:bg-transparent pointer-coarse:py-3"
                 >
                   <span className={cn("mt-1.5 size-1.5 shrink-0 rounded-full", n.readAt ? "bg-transparent" : "bg-accent")} aria-hidden />
                   <span className="min-w-0 flex-1">

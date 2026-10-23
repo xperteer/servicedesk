@@ -11,7 +11,21 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export const viewport: Viewport = { width: "device-width", initialScale: 1 };
+/**
+ * Mobil: `viewport-fit=cover` nutzt die ganze Fläche bis in die Gerätekanten (Abstände über env(safe-area-inset-*)),
+ * `interactive-widget=resizes-content` verkleinert unter Android das Layout, wenn die Bildschirmtastatur erscheint –
+ * so bleibt der Editor über der Tastatur. Die Farbe der Browserleiste folgt der Fläche der Kopfzeile.
+ */
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  interactiveWidget: "resizes-content",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+    { media: "(prefers-color-scheme: dark)", color: "#181d25" },
+  ],
+};
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   // Nonce der Content-Security-Policy (siehe src/proxy.ts) für eingebettete Skripte.

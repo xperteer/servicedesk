@@ -1,6 +1,6 @@
 "use client";
 
-import { BookPlus, CopyPlus, GitMerge, Link2, MoreHorizontal, PanelRight, RotateCcw, Trash2 } from "lucide-react";
+import { BookPlus, CopyPlus, GitMerge, Link2, MoreHorizontal, PanelRight, RotateCcw, SlidersHorizontal, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import * as React from "react";
@@ -9,7 +9,7 @@ import { BillingBadge, SlaBadge } from "@/components/common/badges";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm";
 import { EmptyState, Skeleton } from "@/components/ui/misc";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/overlays";
+import { Dialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, SheetContent } from "@/components/ui/overlays";
 import { ApiError } from "@/lib/client/api";
 import { useHotkeys } from "@/lib/client/hotkeys";
 import { useKnowledgeDraft } from "@/lib/client/ai";
@@ -17,6 +17,7 @@ import { useTicketMail } from "@/lib/client/mail";
 import { useCan, useMeta, useTicket, useTimeline, useUpdateTicket, type TicketDto } from "@/lib/client/queries";
 import { useWorkspace } from "@/lib/client/store";
 import { useDeleteTicket, usePurgeTicket, useRestoreTicket } from "@/lib/client/trash";
+import { BELOW_LG_MEDIA_QUERY, PHONE_MEDIA_QUERY, useMediaQuery } from "@/lib/client/viewport";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { AnalysisPanel, SimilarPanel } from "./ai-panel";
@@ -124,6 +125,52 @@ function TrashBanner({ ticket }: { ticket: TicketDto }) {
   );
 }
 
+const DETAIL_SECTIONS = [
+  { id: "details-properties", label: "Eigenschaften" },
+  { id: "details-ai", label: "KI" },
+  { id: "details-time", label: "Zeit" },
+  { id: "details-customer", label: "Kunde" },
+  { id: "details-similar", label: "Ähnliche" },
+] as const;
+
+/**
+ * Smartphone und Tablet: Eigenschaften, KI-Analyse, Zeit, Kunde und ähnliche Tickets in einem Blatt („Details“) –
+ * der Verlauf behält die volle Breite. Oben Sprungmarken zu den Abschnitten (nur zu denen, die angezeigt werden).
+ */
+function DetailsSheet({ side, children }: { side: "bottom" | "right"; children: React.ReactNode }) {
+  // Der Inhalt existiert erst, wenn das Blatt offen ist (Portal) – daher ein Ref als Zustand.
+  const [body, setBody] = React.useState<HTMLDivElement | null>(null);
+  const [present, setPresent] = React.useState<string[]>([]);
+  React.useEffect(() => {
+    if (!body) return;
+    // Abschnitte erscheinen teils erst nach dem Laden (KI-Analyse, ähnliche Tickets).
+    const update = () => setPresent(DETAIL_SECTIONS.filter((x) => body.querySelector(`#${x.id} > *`)).map((x) => x.id));
+    update();
+    const observer = new MutationObserver(update);
+    observer.observe(body, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [body]);
+  const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ block: "start", behavior: "smooth" });
+  return (
+    <SheetContent
+      title="Details"
+      side={side}
+      className={side === "bottom" ? "h-[calc(var(--app-height,100dvh)-2.5rem)]" : undefined}
+      headerExtra={
+        <nav aria-label="Abschnitte" className="scroll-x-touch flex gap-1.5 px-4 pb-2">
+          {DETAIL_SECTIONS.filter((x) => present.includes(x.id)).map((x) => (
+            <button key={x.id} type="button" onClick={() => jump(x.id)} className="h-8 shrink-0 rounded-full border border-line px-3 text-[13px] text-ink-2 hover:bg-surface-2">
+              {x.label}
+            </button>
+          ))}
+        </nav>
+      }
+    >
+      <div ref={setBody}>{children}</div>
+    </SheetContent>
+  );
+}
+
 /** Dreispaltige Ticketansicht: Eigenschaften, Verlauf mit Editor, Kontext (Zeit und Kunde). */
 export function TicketScreen({ number }: { number: number }) {
   const router = useRouter();
@@ -147,6 +194,10 @@ export function TicketScreen({ number }: { number: number }) {
   const lastListUrl = useWorkspace((s) => s.lastListUrl);
   const canWriteKnowledge = useCan("knowledge.write");
   const knowledgeDraft = useKnowledgeDraft(number);
+  // Unter 1024 px: Eigenschaften und Kontext im Blatt „Details“ statt in Seitenspalten.
+  const compact = useMediaQuery(BELOW_LG_MEDIA_QUERY);
+  const phone = useMediaQuery(PHONE_MEDIA_QUERY);
+  const [detailsOpen, setDetailsOpen] = React.useState(false);
 
   const data = ticket.data;
   React.useEffect(() => {
@@ -229,9 +280,15 @@ export function TicketScreen({ number }: { number: number }) {
               Abrechnung <BillingBadge status={data.billingStatus} />
             </span>
           ) : null}
-          <Button variant="ghost" size="icon-sm" className="max-sm:ml-auto xl:hidden" onClick={() => setContextOpen((o) => !o)} aria-label="Zeit und Kunde ein- oder ausblenden" aria-pressed={contextOpen}>
-            <PanelRight />
-          </Button>
+          {compact ? (
+            <Button variant="secondary" size="sm" className="max-sm:ml-auto" onClick={() => setDetailsOpen(true)} aria-haspopup="dialog">
+              <SlidersHorizontal /> Details
+            </Button>
+          ) : (
+            <Button variant="ghost" size="icon-sm" className="max-sm:ml-auto xl:hidden" onClick={() => setContextOpen((o) => !o)} aria-label="Zeit und Kunde ein- oder ausblenden" aria-pressed={contextOpen}>
+              <PanelRight />
+            </Button>
+          )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="icon-sm" aria-label="Weitere Aktionen">
@@ -303,35 +360,67 @@ export function TicketScreen({ number }: { number: number }) {
         </div>
       ) : null}
 
-      {/* Der äußere Rahmen ist Bezug für die ausklappbare rechte Spalte – unabhängig von der Höhe der Kopfzeile. */}
-      <div className="relative flex min-h-0 flex-1">
-        <div className="flex min-h-0 min-w-0 flex-1 max-md:flex-col max-md:overflow-y-auto">
-          {/* Links: Eigenschaften. Auf schmalen Bildschirmen stehen sie unter der Unterhaltung – dort zählt zuerst Lesen und Antworten. */}
-          <aside className="scroll-thin w-[19rem] shrink-0 border-r border-line bg-surface md:overflow-y-auto max-md:order-2 max-md:w-full max-md:border-t max-md:border-r-0" aria-label="Ticketeigenschaften">
-            <TicketProperties ticket={data} onLink={() => setLinkOpen(true)} />
+      {compact ? (
+        // Smartphone und Tablet: nur Verlauf und Editor; alles Weitere im Blatt „Details“.
+        <section className="flex min-h-0 flex-1 flex-col" aria-label="Unterhaltung">
+          <Timeline timeline={timeline.data} loading={timeline.isLoading} ticketNumber={data.number} readOnly={deleted} />
+          {deleted ? null : <Composer ref={composerRef} ticket={data} />}
+        </section>
+      ) : (
+        /* Der äußere Rahmen ist Bezug für die ausklappbare rechte Spalte – unabhängig von der Höhe der Kopfzeile. */
+        <div className="relative flex min-h-0 flex-1">
+          <div className="flex min-h-0 min-w-0 flex-1">
+            {/* Links: Eigenschaften */}
+            <aside className="scroll-thin w-[19rem] shrink-0 overflow-y-auto border-r border-line bg-surface" aria-label="Ticketeigenschaften">
+              <TicketProperties ticket={data} onLink={() => setLinkOpen(true)} />
+            </aside>
+
+            {/* Mitte: Verlauf und Editor */}
+            <section className="flex min-w-0 flex-1 flex-col" aria-label="Unterhaltung">
+              <Timeline timeline={timeline.data} loading={timeline.isLoading} ticketNumber={data.number} readOnly={deleted} />
+              {deleted ? null : <Composer ref={composerRef} ticket={data} />}
+            </section>
+          </div>
+
+          {/* Rechts: KI-Analyse, Zeit, Kunde, ähnliche Tickets und Wissen */}
+          <aside
+            className={cn(
+              "scroll-thin w-[21rem] shrink-0 overflow-y-auto border-l border-line bg-surface max-xl:absolute max-xl:inset-y-0 max-xl:right-0 max-xl:z-20 max-xl:shadow-pop",
+              contextOpen ? "max-xl:block" : "max-xl:hidden",
+            )}
+            aria-label="Zeiterfassung und Kunde"
+          >
+            <AnalysisPanel ticket={data} onInsertQuestions={(html) => composerRef.current?.insertDraft(html)} />
+            {deleted ? null : <TimePanel ref={timeRef} ticket={data} />}
+            <CustomerPanel ticket={data} />
+            {deleted ? null : <SimilarPanel ticket={data} />}
           </aside>
-
-          {/* Mitte: Verlauf und Editor */}
-          <section className="flex min-w-0 flex-1 flex-col max-md:h-[76dvh] max-md:flex-none" aria-label="Unterhaltung">
-            <Timeline timeline={timeline.data} loading={timeline.isLoading} ticketNumber={data.number} readOnly={deleted} />
-            {deleted ? null : <Composer ref={composerRef} ticket={data} />}
-          </section>
         </div>
+      )}
 
-        {/* Rechts: KI-Analyse, Zeit, Kunde, ähnliche Tickets und Wissen */}
-        <aside
-          className={cn(
-            "scroll-thin w-[21rem] shrink-0 overflow-y-auto border-l border-line bg-surface max-xl:absolute max-xl:inset-y-0 max-xl:right-0 max-xl:z-20 max-xl:shadow-pop max-md:w-full",
-            contextOpen ? "max-xl:block" : "max-xl:hidden",
-          )}
-          aria-label="Zeiterfassung und Kunde"
-        >
-          <AnalysisPanel ticket={data} onInsertQuestions={(html) => composerRef.current?.insertDraft(html)} />
-          {deleted ? null : <TimePanel ref={timeRef} ticket={data} />}
-          <CustomerPanel ticket={data} />
-          {deleted ? null : <SimilarPanel ticket={data} />}
-        </aside>
-      </div>
+      {compact ? (
+        <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
+          <DetailsSheet side={phone ? "bottom" : "right"}>
+            <div id="details-properties" className="scroll-mt-2 border-b border-line">
+              <TicketProperties ticket={data} onLink={() => setLinkOpen(true)} />
+            </div>
+            <div id="details-ai" className="scroll-mt-2">
+              <AnalysisPanel
+                ticket={data}
+                onInsertQuestions={(html) => {
+                  setDetailsOpen(false);
+                  composerRef.current?.insertDraft(html);
+                }}
+              />
+            </div>
+            <div id="details-time" className="scroll-mt-2">{deleted ? null : <TimePanel ref={timeRef} ticket={data} />}</div>
+            <div id="details-customer" className="scroll-mt-2">
+              <CustomerPanel ticket={data} />
+            </div>
+            <div id="details-similar" className="scroll-mt-2">{deleted ? null : <SimilarPanel ticket={data} />}</div>
+          </DetailsSheet>
+        </Dialog>
+      ) : null}
 
       <LinkDialog ticket={data} open={linkOpen} onOpenChange={setLinkOpen} />
       <MergeDialog ticket={data} open={mergeOpen} onOpenChange={setMergeOpen} />

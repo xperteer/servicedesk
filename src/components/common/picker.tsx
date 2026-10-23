@@ -67,8 +67,8 @@ export function Picker(props: Single | Multi) {
           className={cn(
             "flex min-w-0 items-center justify-between gap-2 text-left text-[13px] transition-colors disabled:opacity-60",
             variant === "field"
-              ? "h-8 w-full rounded-md border border-line-strong bg-surface px-2.5 hover:border-ink-3 data-[state=open]:border-accent"
-              : "h-7 rounded-md px-1.5 hover:bg-surface-2 data-[state=open]:bg-surface-2",
+              ? "h-8 w-full rounded-md border border-line-strong bg-surface px-2.5 hover:border-ink-3 data-[state=open]:border-accent pointer-coarse:h-10"
+              : "h-7 rounded-md px-1.5 hover:bg-surface-2 data-[state=open]:bg-surface-2 pointer-coarse:h-10",
             props.className,
           )}
         >
@@ -93,13 +93,13 @@ export function Picker(props: Single | Multi) {
         <Command shouldFilter loop>
           {(props.options.length > 7 || props.onCreate) && (
             <div className="border-b border-line px-2.5">
-              <Command.Input value={search} onValueChange={setSearch} placeholder={props.searchPlaceholder ?? "Suchen …"} className="h-9 w-full bg-transparent text-[13px] outline-none placeholder:text-ink-3" />
+              <Command.Input value={search} onValueChange={setSearch} placeholder={props.searchPlaceholder ?? "Suchen …"} className="h-9 w-full bg-transparent text-[13px] outline-none placeholder:text-ink-3 pointer-coarse:h-11" />
             </div>
           )}
-          <Command.List id={listId} className="scroll-thin max-h-64 overflow-y-auto p-1">
+          <Command.List id={listId} className="scroll-thin max-h-64 overflow-y-auto p-1 pointer-coarse:max-h-[min(22rem,50dvh)]">
             <Command.Empty className="px-2 py-3 text-center text-ink-3">{canCreate ? "Eingabe mit Enter übernehmen" : "Keine Treffer"}</Command.Empty>
             {!props.multiple && props.clearable && props.value ? (
-              <Command.Item value="__clear__" onSelect={() => { props.onChange(null); setOpen(false); }} className="flex h-8 items-center rounded-md px-2 text-ink-2 data-[selected=true]:bg-surface-2">
+              <Command.Item value="__clear__" onSelect={() => { props.onChange(null); setOpen(false); }} className="flex h-8 items-center rounded-md px-2 text-ink-2 data-[selected=true]:bg-surface-2 pointer-coarse:h-11">
                 Auswahl entfernen
               </Command.Item>
             ) : null}
@@ -110,7 +110,7 @@ export function Picker(props: Single | Multi) {
                   key={option.value}
                   value={`${option.label} ${option.hint ?? ""} ${option.keywords?.join(" ") ?? ""} ${option.value}`}
                   onSelect={() => toggle(option.value)}
-                  className="flex min-h-8 items-center gap-2 rounded-md px-2 py-1 data-[selected=true]:bg-surface-2"
+                  className="flex min-h-8 items-center gap-2 rounded-md px-2 py-1 data-[selected=true]:bg-surface-2 pointer-coarse:min-h-11"
                 >
                   {option.icon}
                   <span className="min-w-0 flex-1">
@@ -122,7 +122,7 @@ export function Picker(props: Single | Multi) {
               );
             })}
             {canCreate ? (
-              <Command.Item value={`__create__ ${createText}`} forceMount onSelect={() => { props.onCreate?.(createText); setSearch(""); }} className="flex h-8 items-center gap-2 rounded-md px-2 data-[selected=true]:bg-surface-2">
+              <Command.Item value={`__create__ ${createText}`} forceMount onSelect={() => { props.onCreate?.(createText); setSearch(""); }} className="flex h-8 items-center gap-2 rounded-md px-2 data-[selected=true]:bg-surface-2 pointer-coarse:h-11">
                 <Plus className="size-3.5 shrink-0 text-ink-3" /> <span className="truncate">{props.createLabel ? props.createLabel(createText) : `„${createText}“ anlegen`}</span>
               </Command.Item>
             ) : null}
