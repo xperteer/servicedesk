@@ -45,6 +45,10 @@
   --band-line: rgb(255 255 255 / 16%);
   --progress: #3d47a0;
   --progress-soft: #e9eaf8;
+  /* Diagramme der Auswertung: zwei geprüfte Reihenfarben (Farbfehlsicht, Kontrast ≥ 3:1) in fester Reihenfolge. */
+  --chart-1: #2a78d6;
+  --chart-2: #eb6834;
+  --chart-grid: #e6e9ee;
 }
 
 .dark {
@@ -78,6 +82,9 @@
   --band-line: rgb(255 255 255 / 12%);
   --progress: #a7aef0;
   --progress-soft: #23284f;
+  --chart-1: #3987e5;
+  --chart-2: #d95926;
+  --chart-grid: #262d38;
 }
 
 @theme inline {
@@ -110,6 +117,8 @@
   --color-band-line: var(--band-line);
   --color-progress: var(--progress);
   --color-progress-soft: var(--progress-soft);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
   --color-brand-navy: var(--brand-navy);
   --color-brand-blue: var(--brand-blue);
   --font-sans: "Roboto Variable", "Roboto", system-ui, -apple-system, "Segoe UI", sans-serif;

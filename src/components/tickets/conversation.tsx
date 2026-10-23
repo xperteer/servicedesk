@@ -14,14 +14,14 @@ import { useConfirm } from "@/components/ui/confirm";
 import { Checkbox } from "@/components/ui/input";
 import { Avatar, ErrorNote, Skeleton } from "@/components/ui/misc";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/overlays";
-import type { TicketStatus } from "@/generated/prisma/enums";
+import type { SatisfactionRating, TicketStatus } from "@/generated/prisma/enums";
 import { ApiError, apiFetch } from "@/lib/client/api";
 import { useReplyTemplates, useTicketMail } from "@/lib/client/mail";
 import { invalidateTicket, qk, useAddComment, useCan, useMentionable, type TicketDto, type TimelineDto } from "@/lib/client/queries";
 import { useWorkspace, type MailDraft } from "@/lib/client/store";
 import { PHONE_MEDIA_QUERY, useMediaQuery } from "@/lib/client/viewport";
 import { formatBytes, formatDate, formatDateTime, formatMinutes, formatRelative } from "@/lib/format";
-import { AUDIT_FIELD_LABEL, LINK_LABEL, PRIORITY_LABEL, STATUS_LABEL, CHANNEL_LABEL } from "@/lib/labels";
+import { AUDIT_FIELD_LABEL, LINK_LABEL, PRIORITY_LABEL, SATISFACTION_EMOJI, SATISFACTION_LABEL, STATUS_LABEL, CHANNEL_LABEL } from "@/lib/labels";
 import { formatMegabytes, summarizeRecipients, validateRecipients } from "@/lib/mail-ui";
 import { formatSendAt, schedulePresets } from "@/lib/schedule-presets";
 import { cn } from "@/lib/utils";
@@ -56,15 +56,18 @@ function SystemMailLink({ messageId }: { messageId: string }) {
 function AcknowledgementMessage({ comment, ticketNumber, canWrite }: { comment: CommentDto; ticketNumber: number; canWrite: boolean }) {
   const mail = comment.mail;
   const [open, setOpen] = React.useState(false);
+  // Zufriedenheitsumfrage nach dem Lösen: gleiche Darstellung, eigene Überschrift (die Links im Text enthalten kein Token).
+  const survey = mail?.direction === "OUTBOUND" && mail.survey;
+  const title = survey ? "Zufriedenheitsumfrage gesendet" : "Eingangsbestätigung";
   return (
-    <li className="flex gap-3" data-visibility="PUBLIC" data-delivery="acknowledgement">
+    <li className="flex gap-3" data-visibility="PUBLIC" data-delivery={survey ? "survey" : "acknowledgement"}>
       <span className="mt-0.5 flex size-[30px] shrink-0 items-center justify-center rounded-full bg-surface-2 text-ink-3" aria-hidden>
         <MailCheck className="size-4" />
       </span>
-      <article className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-3.5 py-2" aria-label="Eingangsbestätigung">
+      <article className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-3.5 py-2" aria-label={title}>
         <header className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          <span className="font-semibold">Eingangsbestätigung</span>
-          <span className="text-[12px] text-ink-3" title="Automatisch gesendet, weil aus der E-Mail des Kunden ein neues Ticket entstanden ist. Zählt nicht als Antwort.">
+          <span className="font-semibold">{title}</span>
+          <span className="text-[12px] text-ink-3" title={survey ? "Automatisch nach dem Lösen an den Ansprechpartner gesendet. Zählt nicht als Antwort; die Bewertung steht rechts unter „Zufriedenheit“." : "Automatisch gesendet, weil aus der E-Mail des Kunden ein neues Ticket entstanden ist. Zählt nicht als Antwort."}>
             automatisch per E-Mail
           </span>
           <time className="ml-auto text-[12px] text-ink-3" dateTime={comment.createdAt} title={formatDateTime(comment.createdAt)}>
@@ -73,7 +76,7 @@ function AcknowledgementMessage({ comment, ticketNumber, canWrite }: { comment: 
         </header>
         {mail?.direction === "OUTBOUND" ? <OutboundMailLine mail={mail} ticketNumber={ticketNumber} canRetry={canWrite} /> : null}
         <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="inline-flex items-center gap-0.5 rounded text-[12px] text-ink-2 hover:text-ink">
-          {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />} Text der Bestätigung
+          {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />} {survey ? "Text der Umfrage" : "Text der Bestätigung"}
         </button>
         {/* Das HTML wurde beim Speichern serverseitig bereinigt (sanitizeRichText). */}
         {open ? <RichHtml html={comment.bodyHtml} className="mt-1.5 text-ink-2" /> : null}
@@ -244,6 +247,8 @@ function describeEvent(e: EventDto): string[] {
     }
     case "macro.apply":
       return [`hat das Makro „${String(m.macroName)}“ angewendet (nur Text)`];
+    case "survey.respond":
+      return [`Bewertung des Kunden: ${SATISFACTION_EMOJI[m.rating as SatisfactionRating] ?? ""} ${SATISFACTION_LABEL[m.rating as SatisfactionRating] ?? String(m.rating)}${m.previousRating ? " (geändert)" : ""}${m.via === "portal" ? " – im Kundenportal" : ""}`];
     case "rule.notify":
       return [`hat ${Number(m.recipients) === 1 ? "einen Mitarbeiter" : `${String(m.recipients)} Mitarbeiter`} benachrichtigt`];
     case "ticket.merge":

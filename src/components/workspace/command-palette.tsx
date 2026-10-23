@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { Command } from "cmdk";
-import { BookOpen, Building2, Clock, Inbox, Mail, Plus, Search, Settings2, Sparkles, UserRound, Zap } from "lucide-react";
+import { BookOpen, Building2, ChartColumnBig, Clock, Inbox, Mail, Plus, Search, Settings2, Sparkles, UserRound, Zap } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import * as React from "react";
@@ -69,6 +69,7 @@ export function CommandPalette({ open, onOpenChange, isAdmin, showMail, semantic
     { label: "Kunden", href: "/customers", icon: Building2 },
     { label: "Wissen", href: "/knowledge", icon: BookOpen },
     { label: "Zeiterfassung", href: "/time", icon: Clock },
+    { label: "Auswertung", href: "/reports", icon: ChartColumnBig },
     ...(isAdmin ? [{ label: "Verwaltung", href: "/admin", icon: Settings2 }] : []),
   ].filter((a) => !query.trim() || a.label.toLowerCase().includes(query.trim().toLowerCase()));
 

@@ -2,7 +2,7 @@
 
 /* eslint-disable @next/next/no-img-element -- Marke und Anhänge aus dem eigenen Speicher */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, CheckCircle2, Download, FileText } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Clock, Download, FileText } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import * as React from "react";
@@ -19,6 +19,7 @@ import { usePortal } from "./context";
 import { FilePicker } from "./files";
 import { PortalBand, PortalFooter, PortalMain } from "./shell";
 import { PortalStatusPill } from "./status";
+import { SurveyForm } from "./survey";
 
 type Message = PortalTicketDto["messages"][number];
 
@@ -164,6 +165,20 @@ function Facts({ ticket }: { ticket: PortalTicketDto }) {
             </div>
           ))}
         </dl>
+        {ticket.expectedResponse ? (
+          <div className="mt-4 flex gap-2.5 rounded-lg bg-accent-soft px-3 py-2.5 text-[14px]" data-expected-response>
+            <Clock className="mt-0.5 size-4 shrink-0 text-accent" aria-hidden />
+            <p>
+              Wir melden uns voraussichtlich bis <span className="font-medium">{formatDateTime(ticket.expectedResponse.dueAt)} Uhr</span>.
+              {ticket.expectedResponse.firstResponse ? (
+                <span className="mt-0.5 block text-[13px] text-ink-2">
+                  In der Regel antworten wir innerhalb von {ticket.expectedResponse.firstResponse}
+                  {ticket.expectedResponse.businessHours ? ` (${ticket.expectedResponse.businessHours})` : ""}.
+                </span>
+              ) : null}
+            </p>
+          </div>
+        ) : null}
         {ticket.canMarkSolved ? (
           <div className="mt-5 border-t border-line pt-4">
             <p className="mb-3 text-[14px] text-ink-2">Hat sich Ihr Anliegen erledigt? Dann sagen Sie uns Bescheid.</p>
@@ -229,6 +244,12 @@ export function PortalTicketDetail({ number }: { number: number }) {
         {detail ? (
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_17rem]">
             <div className="min-w-0 space-y-5">
+              {detail.survey ? (
+                <section aria-label="Ihre Bewertung" className="rounded-xl border border-accent/30 bg-surface p-4 sm:p-5" data-portal-survey>
+                  <p className="mb-3 text-[13px] text-ink-3">Kurze Umfrage zu diesem Ticket – freiwillig</p>
+                  <SurveyForm key={`${detail.survey.state}-${detail.survey.rating ?? ""}`} initial={detail.survey} action={`/api/portal/tickets/${detail.number}/survey`} compact />
+                </section>
+              ) : null}
               <ol className="space-y-4" aria-label="Verlauf">
                 {detail.messages.map((m) => (
                   <MessageItem key={m.id} m={m} />

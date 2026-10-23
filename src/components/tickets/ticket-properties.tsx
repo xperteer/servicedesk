@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link2, X } from "lucide-react";
 import Link from "next/link";
 import * as React from "react";
-import { PriorityMark, StatusBadge, TagChip } from "@/components/common/badges";
+import { PriorityMark, SatisfactionBadge, StatusBadge, TagChip } from "@/components/common/badges";
 import { Picker } from "@/components/common/picker";
 import { Button } from "@/components/ui/button";
 import { CLOSE_TICKET_CONFIRM, useConfirm } from "@/components/ui/confirm";
@@ -291,6 +291,32 @@ export function TicketProperties({ ticket, onLink }: { ticket: TicketDto; onLink
           <DateTimeField label="Fällig am" value={ticket.dueAt} disabled={closed} onCommit={(iso) => patch({ dueAt: iso })} />
         </Row>
       </section>
+
+      {ticket.survey ? (
+        <section aria-labelledby="survey-title" data-ticket-survey>
+          <h2 id="survey-title" className="mb-1.5 font-semibold">
+            Zufriedenheit
+          </h2>
+          {ticket.survey.rating ? (
+            <div className="space-y-1.5">
+              <p className="flex flex-wrap items-center gap-2">
+                <SatisfactionBadge rating={ticket.survey.rating} />
+                <span className="text-[12px] text-ink-3">
+                  {formatDateTime(ticket.survey.respondedAt)}
+                  {ticket.survey.changed ? " · geändert" : ""}
+                </span>
+              </p>
+              {ticket.survey.feedback ? <blockquote className="border-l-2 border-line-strong pl-2.5 text-ink-2 whitespace-pre-line wrap-anywhere">„{ticket.survey.feedback}“</blockquote> : null}
+              <p className="text-[11px] text-ink-3">Nur intern sichtbar · {ticket.survey.channel === "PORTAL" ? "im Kundenportal" : "per E-Mail-Umfrage"}</p>
+            </div>
+          ) : (
+            <p className="text-[12px] text-ink-3">
+              Umfrage {ticket.survey.channel === "PORTAL" ? "im Kundenportal angezeigt" : "gesendet"} am {formatDateTime(ticket.survey.sentAt)} – noch keine Bewertung
+              {new Date(ticket.survey.expiresAt) < new Date() ? " (abgelaufen)" : ""}.
+            </p>
+          )}
+        </section>
+      ) : null}
 
       <section aria-labelledby="followup-title">
         <h2 id="followup-title" className="mb-1.5 font-semibold">

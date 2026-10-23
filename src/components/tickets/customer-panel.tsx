@@ -11,26 +11,35 @@ import { formatDate, formatMinutes, formatMoney, formatRelative } from "@/lib/fo
 import { ACTIVE_STATUSES, QUOTA_PERIOD_LABEL } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
+/**
+ * Verbrauch des Supportkontingents in der laufenden Periode: verbraucht/verbleibend, Markierung bei 80 %, Zustand
+ * zusätzlich als Text („fast verbraucht“, „aufgebraucht“). Gezählt werden alle abrechenbaren Buchungen des Vertrags
+ * (auch Entwürfe) – wie im Abrechnungsexport.
+ */
 export function QuotaBar({ usage }: { usage: { includedMinutes: number | null; usedMinutes: number; remainingMinutes: number | null; periodStart: string | null; periodEnd: string | null } }) {
   if (usage.includedMinutes == null) return null;
   const ratio = usage.includedMinutes > 0 ? usage.usedMinutes / usage.includedMinutes : 1;
-  const over = ratio > 1;
+  const state = ratio >= 1 ? "exhausted" : ratio >= 0.8 ? "warning" : "ok";
+  const remaining = usage.remainingMinutes ?? usage.includedMinutes - usage.usedMinutes;
   return (
-    <div>
-      <div className="mb-1 flex justify-between text-[12px]">
-        <span className="text-ink-2">Kontingent</span>
-        <span className={cn("tnum", over ? "font-medium text-danger" : "text-ink-2")}>
-          {formatMinutes(usage.usedMinutes)} von {formatMinutes(usage.includedMinutes)}
+    <div data-quota-bar={state}>
+      <div className="mb-1 flex items-baseline justify-between gap-2 text-[12px]">
+        <span className="text-ink-2">
+          Kontingent
+          {state !== "ok" ? <span className={cn("ml-1.5 font-medium", state === "exhausted" ? "text-danger" : "text-warn")}>{state === "exhausted" ? "aufgebraucht" : "fast verbraucht"}</span> : null}
+        </span>
+        <span className="tnum text-ink-2">
+          <span className={cn("font-medium", state === "exhausted" ? "text-danger" : "text-ink")}>{formatMinutes(usage.usedMinutes)}</span> von {formatMinutes(usage.includedMinutes)}
         </span>
       </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.round(ratio * 100))} aria-label="Verbrauch des Supportkontingents">
-        <div className={cn("h-full rounded-full", over ? "bg-danger" : ratio > 0.8 ? "bg-warn" : "bg-accent")} style={{ width: `${Math.min(100, ratio * 100)}%` }} />
+      <div className="relative h-2 overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.round(ratio * 100))} aria-valuetext={`${Math.round(ratio * 100)} % verbraucht`} aria-label="Verbrauch des Supportkontingents">
+        <div className={cn("h-full rounded-full", state === "exhausted" ? "bg-danger" : state === "warning" ? "bg-warn" : "bg-accent")} style={{ width: `${Math.min(100, ratio * 100)}%` }} />
+        <span className="absolute inset-y-0 left-[80%] w-px bg-surface" aria-hidden title="80 %" />
       </div>
-      {usage.periodStart && usage.periodEnd && new Date(usage.periodEnd).getUTCFullYear() < 9000 ? (
-        <p className="mt-1 text-[11px] text-ink-3">
-          Periode {formatDate(usage.periodStart)} bis {formatDate(new Date(new Date(usage.periodEnd).getTime() - 86_400_000))}
-        </p>
-      ) : null}
+      <p className="mt-1 flex flex-wrap justify-between gap-x-2 text-[11px] text-ink-3 tnum">
+        <span>{remaining >= 0 ? `verbleibend ${formatMinutes(remaining)}` : `${formatMinutes(-remaining)} über dem Kontingent`}</span>
+        {usage.periodStart && usage.periodEnd && new Date(usage.periodEnd).getUTCFullYear() < 9000 ? <span>Periode {formatDate(usage.periodStart)} bis {formatDate(new Date(new Date(usage.periodEnd).getTime() - 86_400_000))}</span> : null}
+      </p>
     </div>
   );
 }

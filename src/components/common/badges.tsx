@@ -1,7 +1,7 @@
 import { AlarmClock, CirclePause, Star, TriangleAlert } from "lucide-react";
-import type { BillingStatus, TicketPriority, TicketStatus, TimeEntryStatus } from "@/generated/prisma/enums";
+import type { BillingStatus, SatisfactionRating, TicketPriority, TicketStatus, TimeEntryStatus } from "@/generated/prisma/enums";
 import { formatDue } from "@/lib/format";
-import { BILLING_LABEL, PRIORITY_LABEL, STATUS_LABEL, TIME_STATUS_LABEL } from "@/lib/labels";
+import { BILLING_LABEL, PRIORITY_LABEL, SATISFACTION_EMOJI, SATISFACTION_LABEL, STATUS_LABEL, TIME_STATUS_LABEL } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 import type { SlaState } from "@/modules/tickets/sla";
 
@@ -114,6 +114,17 @@ export function VipBadge({ className }: { className?: string }) {
   return (
     <span className={cn("inline-flex items-center gap-0.5 rounded bg-warn-soft px-1.5 py-0.5 align-middle text-[11px] font-semibold text-warn", className)} title="VIP-Kunde">
       <Star className="size-3 fill-current" aria-hidden /> VIP
+    </span>
+  );
+}
+
+const SATISFACTION_STYLE: Record<SatisfactionRating, string> = { SATISFIED: "bg-ok-soft text-ok", NEUTRAL: "bg-surface-2 text-ink-2", UNSATISFIED: "bg-danger-soft text-danger" };
+
+/** Bewertung der Zufriedenheitsumfrage (nur intern sichtbar) – Symbol und Text, nie Farbe allein. */
+export function SatisfactionBadge({ rating, className }: { rating: SatisfactionRating; className?: string }) {
+  return (
+    <span className={cn(pill, SATISFACTION_STYLE[rating], className)} data-satisfaction={rating} title={`Bewertung des Kunden: ${SATISFACTION_LABEL[rating]}`}>
+      <span aria-hidden>{SATISFACTION_EMOJI[rating]}</span> {SATISFACTION_LABEL[rating]}
     </span>
   );
 }

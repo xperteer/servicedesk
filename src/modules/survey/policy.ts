@@ -124,7 +124,6 @@ export function throttleSince(now: Date, intervalDays: number): Date {
 /** Kommentar des Kunden: reiner Text, Steuerzeichen entfernt, gekürzt; leer → null. */
 export function cleanFeedback(text: string | null | undefined): string | null {
   if (!text) return null;
-  // eslint-disable-next-line no-control-regex -- Steuerzeichen (außer Zeilenumbruch und Tabulator) gezielt entfernen
   const clean = text.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").trim();
   return clean ? clean.slice(0, SURVEY_FEEDBACK_MAX) : null;
 }

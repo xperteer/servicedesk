@@ -11,8 +11,10 @@ import {
   QUOTA_PERIOD_LABEL,
   ROLE_LABEL,
   ROUNDING_LABEL,
+  SATISFACTION_LABEL,
   STATUS_LABEL,
 } from "@/lib/labels";
+import type { SatisfactionRating } from "@/generated/prisma/enums";
 
 /**
  * Lesbare Darstellung von Audit-Einträgen für das Audit-Log der Verwaltung.
@@ -123,6 +125,11 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   "scheduled_reply.send_now": "Geplante Antwort sofort gesendet",
   "scheduled_reply.paused": "Geplante Antwort pausiert",
   "scheduled_reply.failed": "Geplante Antwort nicht gesendet",
+  "survey.send": "Zufriedenheitsumfrage vorgemerkt",
+  "survey.respond": "Zufriedenheitsumfrage beantwortet",
+  "survey.settings_update": "Einstellungen der Zufriedenheitsumfrage geändert",
+  "report.export": "Auswertung exportiert",
+  "contract.quota_alert": "Kontingent-Warnung",
 };
 
 export function auditActionLabel(action: string): string {
@@ -508,6 +515,24 @@ export function describeAuditEntry(entry: AuditEntryLike): string {
       break;
     case "macro.apply":
       parts.push(`„${text("macroName")}“ (nur Text)`);
+      break;
+    case "survey.send":
+      parts.push(shorten(`an ${text("to")}`));
+      break;
+    case "survey.respond":
+      parts.push(`${SATISFACTION_LABEL[m.rating as SatisfactionRating] ?? text("rating")}${m.previousRating ? ` (vorher ${SATISFACTION_LABEL[m.previousRating as SatisfactionRating] ?? text("previousRating")})` : ""}`, m.via === "portal" ? "im Kundenportal" : "über den Link der E-Mail");
+      if (m.feedback) parts.push("mit Kommentar");
+      break;
+    case "survey.settings_update":
+      if (m.enabled !== undefined) parts.push(m.enabled ? "eingeschaltet" : "ausgeschaltet");
+      if (m.intervalDays !== undefined) parts.push(`Abstand ${text("intervalDays")} Tage`);
+      if (m.textChanged) parts.push("Text geändert");
+      break;
+    case "report.export":
+      parts.push(`Tabelle „${text("table")}“`, `${formatDate(text("from"))} – ${formatDate(text("to"))}`, plural(Number(m.rows ?? 0), "Zeile", "Zeilen"));
+      break;
+    case "contract.quota_alert":
+      parts.push(`${(Array.isArray(m.thresholds) ? m.thresholds : []).map((t) => `${String(t)} %`).join(", ")} erreicht`, `${minutes(m.usedMinutes)} von ${minutes(m.includedMinutes)}`);
       break;
     case "view.create":
       parts.push(`${text("name")}${m.shared ? " (für alle sichtbar)" : ""}`);

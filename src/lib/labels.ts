@@ -208,6 +208,7 @@ export const AUDIT_FIELD_LABEL: Record<string, string> = {
   defaultHourlyRateCents: "Standard-Stundensatz",
   isActive: "Aktiv",
   isVip: "VIP-Kunde",
+  surveyOptOut: "Keine Zufriedenheitsumfragen",
   firstName: "Vorname",
   lastName: "Nachname",
   email: "E-Mail",

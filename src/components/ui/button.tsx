@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
  */
 export const touchTarget = "pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:-inset-1";
 
-const buttonVariants = cva(
+export const buttonVariants = cva(
   "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium transition-colors select-none disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0 " + touchTarget,
   {
     variants: {

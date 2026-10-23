@@ -24,10 +24,11 @@ import {
   type ReplyTemplateDto,
   type ReplyTemplatePatch,
 } from "@/lib/client/mail";
-import { showError, useMeta } from "@/lib/client/queries";
+import { showError, useCan, useMeta } from "@/lib/client/queries";
 import { formatDateTime, formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ForwardTargetsPanel } from "./forward-targets-admin";
+import { SurveyPanel } from "./survey-admin";
 import { bodyRow, headRow, Panel, th } from "./shared";
 
 const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -288,7 +289,13 @@ function SignaturePanel({ settings }: { settings: MailSettingsDto }) {
 
 // ───────────────────────────── Eingangsbestätigung ─────────────────────────────
 
-const ACK_PLACEHOLDER_LABEL: Record<string, string> = { "{{ticket.number}}": "+ Ticketnummer", "{{ticket.subject}}": "+ Betreff", "{{contact.name}}": "+ Ansprechpartner" };
+const ACK_PLACEHOLDER_LABEL: Record<string, string> = {
+  "{{ticket.number}}": "+ Ticketnummer",
+  "{{ticket.subject}}": "+ Betreff",
+  "{{contact.name}}": "+ Ansprechpartner",
+  "{{sla.firstResponse}}": "+ Antwortzeit (SLA)",
+  "{{sla.businessHours}}": "+ Geschäftszeiten",
+};
 
 function AcknowledgementPanel({ settings }: { settings: MailSettingsDto }) {
   const ack = settings.acknowledgement;
@@ -302,7 +309,8 @@ function AcknowledgementPanel({ settings }: { settings: MailSettingsDto }) {
   const empty = html.replace(/<[^>]*>/g, "").trim() === "";
   const preview = React.useMemo(() => {
     const values: Record<string, string> = Object.fromEntries(Object.entries(ack.example.values).map(([key, value]) => [key, escapeHtml(value)]));
-    return html.replace(/\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/g, (match, key: string) => values[key] ?? match);
+    // Vorschau mit SLA: Der Abschnitt {{#sla}} … {{/sla}} erscheint (ohne Marken).
+    return html.replace(/\{\{\s*[#/]sla\s*\}\}/g, "").replace(/\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/g, (match, key: string) => values[key] ?? match);
   }, [html, ack.example.values]);
 
   const save = () =>
@@ -389,7 +397,9 @@ function AcknowledgementPanel({ settings }: { settings: MailSettingsDto }) {
           <p className="mt-1.5 text-[12px] text-ink-3">
             Platzhalter: <code className="rounded bg-surface-2 px-1 font-mono">{"{{ticket.number}}"}</code> für die Ticketnummer (wie im Betreff),{" "}
             <code className="rounded bg-surface-2 px-1 font-mono">{"{{ticket.subject}}"}</code> für den Betreff des Tickets,{" "}
-            <code className="rounded bg-surface-2 px-1 font-mono">{"{{contact.name}}"}</code> für den Namen des Ansprechpartners. Die Signatur wird nicht angehängt – Gruß und Absender gehören in den Text.
+            <code className="rounded bg-surface-2 px-1 font-mono">{"{{contact.name}}"}</code> für den Namen des Ansprechpartners,{" "}
+            <code className="rounded bg-surface-2 px-1 font-mono">{"{{sla.firstResponse}}"}</code> und <code className="rounded bg-surface-2 px-1 font-mono">{"{{sla.businessHours}}"}</code> für Reaktionszeit und Geschäftszeiten aus der SLA-Richtlinie des Tickets (z. B. „4 Stunden“, „Mo–Fr 8:00–17:00 Uhr“). Was zwischen{" "}
+            <code className="rounded bg-surface-2 px-1 font-mono">{"{{#sla}}"}</code> und <code className="rounded bg-surface-2 px-1 font-mono">{"{{/sla}}"}</code> steht, entfällt bei Tickets ohne SLA. Die Signatur wird nicht angehängt – Gruß und Absender gehören in den Text.
           </p>
           {!ack.bodyHtml ? <p className="mt-1 text-[12px] text-ink-3">Im Editor steht ein Vorschlag. Er wird erst mit „Text speichern“ oder beim Einschalten übernommen.</p> : null}
           <ErrorNote error={update.error} className="mt-2" />
@@ -587,6 +597,7 @@ function TemplatesPanel() {
 /** Verwaltung → E-Mail: Zustand des Postfachs, Verbindungstest, Pause, Signatur, Eingangsbestätigung, Weiterleitungsziele und Antwortvorlagen. */
 export function MailTab() {
   const settings = useMailSettings();
+  const canManageSurvey = useCan("survey.manage");
   const status = useMailStatus();
   return (
     <div className="space-y-5">
@@ -603,6 +614,7 @@ export function MailTab() {
           <NotConfigured />
         )
       ) : null}
+      {canManageSurvey ? <SurveyPanel /> : null}
       <ForwardTargetsPanel />
       <TemplatesPanel />
     </div>

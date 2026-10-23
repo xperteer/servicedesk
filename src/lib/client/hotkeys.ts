@@ -121,6 +121,7 @@ export const SHORTCUT_HELP: { group: string; mail?: boolean; items: { keys: stri
       { keys: ["G", "K"], label: "Zu den Kunden" },
       { keys: ["G", "W"], label: "Zum Wissen" },
       { keys: ["G", "Z"], label: "Zur Zeiterfassung" },
+      { keys: ["G", "A"], label: "Zur Auswertung" },
       { keys: ["["], label: "Vorheriger Ticket-Tab" },
       { keys: ["]"], label: "Nächster Ticket-Tab" },
       { keys: ["Alt", "W"], label: "Aktuellen Ticket-Tab schließen" },

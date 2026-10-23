@@ -1,6 +1,6 @@
 "use client";
 
-import { BellRing, BookOpen, Building2, Clock, Inbox, Keyboard, LogOut, Mail, Menu, Monitor, Moon, Plus, Search, Settings2, Sun, X } from "lucide-react";
+import { BellRing, BookOpen, Building2, ChartColumnBig, Clock, Inbox, Keyboard, LogOut, Mail, Menu, Monitor, Moon, Plus, Search, Settings2, Sun, X } from "lucide-react";
 import { BrandMark } from "@/components/common/brand";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -28,6 +28,7 @@ const NAV = [
   { href: "/customers", label: "Kunden", icon: Building2, shortcut: "G K" },
   { href: "/knowledge", label: "Wissen", icon: BookOpen, shortcut: "G W" },
   { href: "/time", label: "Zeiterfassung", icon: Clock, shortcut: "G Z" },
+  { href: "/reports", label: "Auswertung", icon: ChartColumnBig, shortcut: "G A" },
 ] as const;
 
 const subscribeNever = () => () => undefined;
@@ -131,6 +132,7 @@ function MoreSheet({ open, onOpenChange, user, isAdmin, pathname, onLogout }: { 
   const row = "flex h-12 w-full items-center gap-3 rounded-lg px-3 text-left text-[15px] hover:bg-surface-2 [&_svg]:size-5 [&_svg]:text-ink-3";
   const links = [
     { href: "/time", label: "Zeiterfassung", icon: Clock },
+    { href: "/reports", label: "Auswertung", icon: ChartColumnBig },
     ...(isAdmin ? [{ href: "/admin", label: "Verwaltung", icon: Settings2 }] : []),
     { href: "/profile", label: "Mein Profil · Benachrichtigungen", icon: BellRing },
   ];
@@ -254,6 +256,7 @@ export function Shell({ user, children }: { user: SessionUser; children: React.R
     "g k": () => router.push("/customers"),
     "g w": () => router.push("/knowledge"),
     "g z": () => router.push("/time"),
+    "g a": () => router.push("/reports"),
     "?": () => setHelpOpen(true),
     "[": () => stepTab(-1),
     "]": () => stepTab(1),
@@ -398,7 +401,7 @@ export function Shell({ user, children }: { user: SessionUser; children: React.R
           {mailVisible ? <BottomNavLink href="/mail" label="E-Mail" icon={Mail} active={pathname.startsWith("/mail")} badge={mailAttention} /> : null}
           <BottomNavLink href="/customers" label="Kunden" icon={Building2} active={pathname.startsWith("/customers")} />
           <BottomNavLink href="/knowledge" label="Wissen" icon={BookOpen} active={pathname.startsWith("/knowledge")} />
-          <BottomNavLink label="Mehr" icon={Menu} active={moreOpen || pathname.startsWith("/time") || pathname.startsWith("/admin") || pathname.startsWith("/profile")} onClick={() => setMoreOpen(true)} />
+          <BottomNavLink label="Mehr" icon={Menu} active={moreOpen || pathname.startsWith("/time") || pathname.startsWith("/reports") || pathname.startsWith("/admin") || pathname.startsWith("/profile")} onClick={() => setMoreOpen(true)} />
         </nav>
       </div>
 

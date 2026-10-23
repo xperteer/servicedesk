@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 import { toast } from "sonner";
-import { BillingBadge, SlaBadge } from "@/components/common/badges";
+import { BillingBadge, SatisfactionBadge, SlaBadge } from "@/components/common/badges";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm";
 import { EmptyState, Skeleton } from "@/components/ui/misc";
@@ -317,6 +317,7 @@ export function TicketScreen({ number }: { number: number }) {
         <SubjectField key={data.subject} ticket={data} />
         <div className="flex shrink-0 items-center gap-1.5 max-sm:w-full max-sm:pl-1">
           {deleted ? null : <SlaBadge sla={data.sla} />}
+          {data.survey?.rating ? <SatisfactionBadge rating={data.survey.rating} /> : null}
           {data.billingStatus !== "NO_TIME" ? (
             <span className="hidden items-center gap-1 text-[12px] text-ink-3 sm:flex">
               Abrechnung <BillingBadge status={data.billingStatus} />

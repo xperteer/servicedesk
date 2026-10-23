@@ -27,7 +27,7 @@ import {
   DialogFooter,
   SheetContent,
 } from "@/components/ui/overlays";
-import type { BillingStatus, TicketPriority, TicketStatus } from "@/generated/prisma/enums";
+import type { BillingStatus, TicketChannel, TicketPriority, TicketStatus } from "@/generated/prisma/enums";
 import { apiFetch } from "@/lib/client/api";
 import { useHotkeys } from "@/lib/client/hotkeys";
 import { useListDensity } from "@/lib/client/list-density";
@@ -37,7 +37,7 @@ import { BELOW_LG_MEDIA_QUERY, useMediaQuery } from "@/lib/client/viewport";
 import { useBulkTrash, useDeleteTicket, usePurgeTicket, useRestoreTicket, useTrashCount } from "@/lib/client/trash";
 import { useBulkMacro, useMacros } from "@/lib/client/automation";
 import { formatDate, formatDateTime, formatDue, formatRelative } from "@/lib/format";
-import { BILLING_LABEL, PRIORITY_LABEL, PRIORITY_ORDER, STATUS_LABEL, STATUS_ORDER } from "@/lib/labels";
+import { BILLING_LABEL, CHANNEL_LABEL, PRIORITY_LABEL, PRIORITY_ORDER, STATUS_LABEL, STATUS_ORDER } from "@/lib/labels";
 import type { ListDensity } from "@/lib/ticket-list-density";
 import { cn } from "@/lib/utils";
 import type { TicketFilter, TicketSortField } from "@/modules/tickets/schemas";
@@ -47,7 +47,9 @@ import type { TicketFilter, TicketSortField } from "@/modules/tickets/schemas";
 /** `trash`: Ansicht „Papierkorb“ (gelöschte Tickets) statt einer gespeicherten Ansicht. */
 type ListState = { viewId: string | null; trash: boolean; filter: TicketFilter; sort?: TicketSortField; dir?: "asc" | "desc"; page: number };
 
-const LIST_KEYS = ["status", "priority", "assignee", "organizationId", "categoryId", "tags", "billingStatus"] as const;
+const LIST_KEYS = ["status", "priority", "assignee", "organizationId", "categoryId", "tags", "billingStatus", "channel"] as const;
+/** Einzelwerte aus der Auswertung (Drill-down): Zeitraum der Anlage bzw. Lösung, nur wieder geöffnete Tickets. */
+const RANGE_KEYS = ["createdFrom", "createdTo", "solvedFrom", "solvedTo"] as const;
 
 function parseState(sp: URLSearchParams): ListState {
   const filter: TicketFilter = {};
@@ -57,6 +59,11 @@ function parseState(sp: URLSearchParams): ListState {
   }
   const q = sp.get("q")?.trim();
   if (q) filter.q = q;
+  for (const key of RANGE_KEYS) {
+    const value = sp.get(key);
+    if (value && !Number.isNaN(Date.parse(value))) filter[key] = value;
+  }
+  if (sp.get("reopened") === "1") filter.reopened = true;
   return {
     viewId: sp.get("view"),
     trash: sp.get("trash") === "1",
@@ -76,6 +83,8 @@ function toSearch(state: ListState): string {
     if (values?.length) sp.set(key, values.join(","));
   }
   if (state.filter.q) sp.set("q", state.filter.q);
+  for (const key of RANGE_KEYS) if (state.filter[key]) sp.set(key, state.filter[key]!);
+  if (state.filter.reopened) sp.set("reopened", "1");
   if (state.sort) sp.set("sort", state.sort);
   if (state.dir) sp.set("dir", state.dir);
   if (state.page > 1) sp.set("page", String(state.page));
@@ -299,8 +308,30 @@ function useFilterOptions(meta: MetaDto | undefined) {
     const category: PickerOption[] = [{ value: "none", label: "Ohne Kategorie" }, ...(meta?.categories.map((c) => ({ value: c.id, label: c.name })) ?? [])];
     const tags: PickerOption[] = meta?.tags.map((t) => ({ value: t, label: t })) ?? [];
     const billing: PickerOption[] = (Object.keys(BILLING_LABEL) as BillingStatus[]).map((b) => ({ value: b, label: BILLING_LABEL[b] }));
-    return { status, priority, assignee, organization, category, tags, billing };
+    const channel: PickerOption[] = (Object.keys(CHANNEL_LABEL) as TicketChannel[]).map((c) => ({ value: c, label: CHANNEL_LABEL[c] }));
+    return { status, priority, assignee, organization, category, tags, billing, channel };
   }, [meta]);
+}
+
+/** Zeitraum und „wieder geöffnet“ aus der Auswertung: als entfernbare Chips (nur, wenn gesetzt). */
+function RangeChips({ filter, onClear }: { filter: TicketFilter; onClear: (patch: Partial<TicketFilter>) => void }) {
+  const range = (from?: string, to?: string) => `${from ? formatDate(from) : "…"} – ${to ? formatDate(to) : "…"}`;
+  const chips: { key: string; label: string; clear: Partial<TicketFilter> }[] = [];
+  if (filter.createdFrom || filter.createdTo) chips.push({ key: "created", label: `Angelegt ${range(filter.createdFrom, filter.createdTo)}`, clear: { createdFrom: undefined, createdTo: undefined } });
+  if (filter.solvedFrom || filter.solvedTo) chips.push({ key: "solved", label: `Gelöst ${range(filter.solvedFrom, filter.solvedTo)}`, clear: { solvedFrom: undefined, solvedTo: undefined } });
+  if (filter.reopened) chips.push({ key: "reopened", label: "Wieder geöffnet", clear: { reopened: undefined } });
+  return (
+    <>
+      {chips.map((c) => (
+        <span key={c.key} data-filter-chip={c.key} className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-accent/40 bg-accent-soft pr-1 pl-2 text-[12px] text-accent max-md:rounded-full pointer-coarse:h-10">
+          {c.label}
+          <button type="button" onClick={() => onClear(c.clear)} aria-label={`Filter „${c.label}“ entfernen`} className="flex size-5 items-center justify-center rounded hover:bg-accent/10">
+            <X className="size-3" />
+          </button>
+        </span>
+      ))}
+    </>
+  );
 }
 
 function FilterPicker({ label, options, value, onChange }: { label: string; options: PickerOption[]; value: string[] | undefined; onChange: (v: string[]) => void }) {
@@ -1120,6 +1151,8 @@ export function TicketListScreen() {
           {/* Immer rendern (auch ohne Tags): gleiche Struktur bei Server- und Client-Rendering. */}
           <FilterPicker label="Tags" options={options.tags} value={state.filter.tags} onChange={(v) => setFilter({ tags: v.length ? v : undefined })} />
           <FilterPicker label="Abrechnung" options={options.billing} value={state.filter.billingStatus} onChange={(v) => setFilter({ billingStatus: v.length ? (v as BillingStatus[]) : undefined })} />
+          {state.filter.channel?.length ? <FilterPicker label="Kanal" options={options.channel} value={state.filter.channel} onChange={(v) => setFilter({ channel: v.length ? (v as TicketChannel[]) : undefined })} /> : null}
+          <RangeChips filter={state.filter} onClear={(patch) => setFilter(patch)} />
           {hasAdHocFilter || state.sort ? (
             <>
               <Button variant="ghost" size="sm" onClick={resetFilters}>
