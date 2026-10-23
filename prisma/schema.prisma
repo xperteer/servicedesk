@@ -71,6 +71,9 @@ model User {
   aiFeedback         AiFeedback[]
   authoredArticles   KnowledgeArticle[]       @relation("KnowledgeAuthor")
   editedArticles     KnowledgeArticle[]       @relation("KnowledgeEditor")
+  notificationSettings UserNotificationSettings?
+  pushSubscriptions    PushSubscription[]
+  scheduledReplies     ScheduledReply[]
 }
 
 model Session {
@@ -266,6 +269,8 @@ model SlaPolicy {
   /// Beginn/Ende der Geschäftszeit in Minuten ab Mitternacht.
   dayStartMinutes Int      @default(480)
   dayEndMinutes   Int      @default(1020)
+  /// Feiertage (Verwaltung → SLA → Feiertage) unterbrechen die SLA-Uhr. Aus für durchgehende Richtlinien (24/7).
+  observeHolidays Boolean  @default(true)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
@@ -516,6 +521,7 @@ model Ticket {
   analyses      TicketAnalysis[]
   knowledgeArticles KnowledgeArticle[]
   ruleExecutions AutomationRuleExecution[]
+  scheduledReplies ScheduledReply[]
 
   @@unique([id, organizationId])
   @@index([status, updatedAt])
@@ -577,6 +583,8 @@ model Comment {
   attachments   Attachment[]
   /// Höchstens eine E-Mail je Nachricht (`MailMessage.commentId` ist eindeutig).
   mailMessages  MailMessage[]
+  /// Die geplante Antwort, aus der diese Nachricht beim Senden entstand („Später senden“).
+  scheduledReply ScheduledReply?
 
   @@unique([id, ticketId])
   @@index([ticketId, createdAt])
@@ -822,6 +830,26 @@ enum NotificationType {
   TICKET_SOLVED_BY_CUSTOMER
   /// Benachrichtigung durch eine Regel („Mitarbeiter benachrichtigen“).
   RULE_NOTIFICATION
+  /// Erwähnung („@Name“) in einer internen Notiz.
+  MENTION
+  /// Geplante Antwort pausiert, weil der Kunde inzwischen geantwortet hat.
+  SCHEDULED_REPLY_PAUSED
+  /// Geplante Antwort konnte nicht gesendet werden (Ticket geschlossen, Versand abgelehnt …).
+  SCHEDULED_REPLY_FAILED
+  /// Testbenachrichtigung aus „Mein Profil“ → „Benachrichtigungen“.
+  TEST
+}
+
+/// Stand der Zustellung einer Benachrichtigung über einen Kanal außerhalb der Anwendung (Web Push, E-Mail).
+enum NotificationDelivery {
+  /// Wartet auf den Worker (Job `notifications.deliver`).
+  PENDING
+  /// An mindestens ein Gerät bzw. an das Postfach übergeben.
+  SENT
+  /// Bewusst nicht zugestellt: Ruhezeit, kein Zugriff mehr, kein Gerät, Kanal nicht eingerichtet.
+  SKIPPED
+  /// Zustellung fehlgeschlagen.
+  FAILED
 }
 
 model Notification {
@@ -837,12 +865,99 @@ model Notification {
   dedupeKey     String?          @unique
   readAt        DateTime?
   createdAt     DateTime         @default(now())
+  /// In der Glocke anzeigen – nach der Einstellung des Benutzers zum Zeitpunkt der Benachrichtigung.
+  inApp         Boolean          @default(true)
+  /// Zustellung außerhalb der Anwendung; null = Kanal für diese Art nicht gewählt (docs/BENACHRICHTIGUNGEN.md).
+  pushStatus    NotificationDelivery?
+  emailStatus   NotificationDelivery?
+  /// Gesetzt, solange eine Zustellung aussteht: ab wann der Worker sie übernimmt.
+  deliverAfter  DateTime?
+  deliveredAt   DateTime?
+  /// Warum (teilweise) nicht zugestellt wurde, z. B. „Ruhezeit“ oder „kein Zugriff mehr auf das Ticket“.
+  deliveryNote  String?
 
   user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   ticket      Ticket?      @relation(fields: [ticketId], references: [id], onDelete: Cascade)
   mailMessage MailMessage? @relation(fields: [mailMessageId], references: [id], onDelete: Cascade)
 
   @@index([userId, readAt, createdAt])
+  @@index([deliverAfter])
+}
+
+/// Persönliche Einstellungen für Benachrichtigungen („Mein Profil“ → „Benachrichtigungen“); ohne Zeile gelten die Vorgaben.
+model UserNotificationSettings {
+  userId              String   @id
+  /// Kanäle je Benachrichtigungsart: { "MENTION": { "inApp": true, "push": true, "email": false }, … }.
+  /// Fehlende Arten folgen den Vorgaben (modules/notifications/preferences.ts); geprüft mit Zod.
+  channels            Json     @default("{}")
+  /// Ruhezeit für Web Push und E-Mail (die Glocke in der Anwendung ist nie betroffen).
+  quietHoursEnabled   Boolean  @default(false)
+  /// Beginn und Ende der Ruhezeit in Minuten ab Mitternacht (z. B. 1200 = 20:00, 420 = 07:00; über Mitternacht erlaubt).
+  quietStartMinutes   Int      @default(1200)
+  quietEndMinutes     Int      @default(420)
+  /// Samstag und Sonntag ganztägig Ruhezeit.
+  quietWeekends       Boolean  @default(false)
+  /// Dringendes (Priorität „Dringend“, SLA verletzt) trotz Ruhezeit zustellen.
+  urgentBypassesQuiet Boolean  @default(true)
+  timezone            String   @default("Europe/Berlin")
+  updatedAt           DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// Web-Push-Abonnement eines Geräts bzw. Browsers (PWA auf Smartphone oder Browser am Arbeitsplatz).
+model PushSubscription {
+  id            String    @id @default(cuid())
+  userId        String
+  /// Adresse des Push-Dienstes des Browsers (FCM, Mozilla, Apple, Microsoft) – nur https und bekannte Dienste.
+  endpoint      String    @unique
+  /// Öffentlicher Schlüssel (P-256) und Geheimnis des Browsers für die Verschlüsselung der Nachricht (RFC 8291).
+  p256dh        String
+  auth          String
+  /// Lesbare Bezeichnung des Geräts, z. B. „Chrome auf Windows“.
+  label         String
+  userAgent     String?
+  createdAt     DateTime  @default(now())
+  lastSuccessAt DateTime?
+  lastFailureAt DateTime?
+  /// Fehlversuche in Folge; der Push-Dienst meldet 404/410 → das Abonnement wird sofort entfernt.
+  failures      Int       @default(0)
+  lastError     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ───────────────────────────── Feiertage (SLA) ─────────────────────────────
+
+/// Feiertagskalender für die SLA-Berechnung (genau eine Zeile, id = "default").
+model HolidaySettings {
+  id                   String    @id @default("default")
+  /// Gesetzliche Feiertage berücksichtigen (bundesweit und – mit `state` – die des Bundeslands).
+  statutoryEnabled     Boolean   @default(true)
+  /// Bundesland als Kürzel nach ISO 3166-2 ohne „DE-“ (z. B. „NW“); null = nur bundesweite Feiertage.
+  state                String?
+  /// Gesetzt, wenn sich der Kalender geändert hat: Der Worker berechnet dann die Fristen offener Tickets neu.
+  recomputeRequestedAt DateTime?
+  lastRecomputeAt      DateTime?
+  lastRecomputeCount   Int?
+  updatedById          String?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+}
+
+/// Eigener freier Tag (z. B. Betriebsurlaub, 24.12., 31.12.) – immer ganztägig.
+model CustomHoliday {
+  id        String   @id @default(cuid())
+  /// Kalendertag; gilt in der Zeitzone der jeweiligen SLA-Richtlinie.
+  date      DateTime @db.Date
+  name      String
+  /// Jedes Jahr am selben Tag und Monat.
+  recurring Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([date])
 }
 
 enum SearchSourceType {
@@ -1374,4 +1489,59 @@ model Macro {
   owner User? @relation("MacroOwner", fields: [ownerId], references: [id], onDelete: Cascade)
 
   @@index([ownerId])
+}
+
+// ───────────────────────────── Später senden ─────────────────────────────
+
+enum ScheduledReplyStatus {
+  /// Wartet auf den Sendezeitpunkt.
+  SCHEDULED
+  /// Wird gerade vom Worker gesendet.
+  SENDING
+  /// Angehalten (der Kunde hat inzwischen geantwortet, Ticket im Papierkorb) – sendet nur noch auf Wunsch des Verfassers.
+  PAUSED
+  /// Gesendet: Die öffentliche Antwort steht als Nachricht im Ticket (`commentId`).
+  SENT
+  /// Vom Verfasser abgebrochen oder zum Bearbeiten in den Editor zurückgeholt.
+  CANCELED
+  /// Senden fehlgeschlagen (Ticket geschlossen, Versand abgelehnt …); Grund in `statusReason`.
+  FAILED
+}
+
+/**
+ * Geplante öffentliche Antwort („Senden um …“). Bis zum Senden ist sie keine Nachricht des Tickets: Der Kunde sieht sie
+ * nicht (weder per E-Mail noch im Kundenportal), sie zählt nicht als Reaktion und steht nicht im Suchindex. Zum
+ * Sendezeitpunkt legt der Worker sie über denselben Kern wie jede Antwort an (Status, SLA, E-Mail-Versand, Audit).
+ */
+model ScheduledReply {
+  id             String               @id @default(cuid())
+  ticketId       String
+  organizationId String
+  authorUserId   String
+  /// Bereinigtes HTML (sanitizeRichText) – wie eine öffentliche Antwort, ohne Erwähnungen.
+  bodyHtml       String
+  /// Vorab hochgeladene Anhänge des Verfassers; bis zum Senden vor dem Aufräumen geschützt.
+  attachmentIds  String[]             @default([])
+  /// Per E-Mail senden (Empfänger wie vom Verfasser bestätigt).
+  sendEmail      Boolean              @default(false)
+  emailTo        String[]             @default([])
+  emailCc        String[]             @default([])
+  /// Status, den das Ticket beim Senden erhält („Senden und Status setzen“).
+  setStatus      TicketStatus?
+  sendAt         DateTime
+  status         ScheduledReplyStatus @default(SCHEDULED)
+  statusReason   String?
+  /// Bezugspunkt für „Kunde hat geantwortet“: Kundennachrichten danach pausieren die Antwort (Planung bzw. Neuplanung).
+  plannedAt      DateTime             @default(now())
+  commentId      String?              @unique
+  sentAt         DateTime?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  ticket  Ticket   @relation(fields: [ticketId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  author  User     @relation(fields: [authorUserId], references: [id], onDelete: Cascade)
+  comment Comment? @relation(fields: [commentId], references: [id], onDelete: SetNull)
+
+  @@index([status, sendAt])
+  @@index([ticketId, status])
 }
