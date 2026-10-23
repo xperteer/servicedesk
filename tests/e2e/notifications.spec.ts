@@ -51,7 +51,7 @@ test.describe("Benachrichtigungen", () => {
     const panel = page.getByRole("heading", { name: "Feiertage", exact: true }).locator("xpath=ancestor::section[1]");
     await expect(panel.getByText("Tag der Deutschen Einheit")).toBeVisible();
     await panel.getByLabel("Bundesland").selectOption("NW");
-    await expect(panel.getByText("Fronleichnam")).toBeVisible();
+    await expect(panel.getByText("Fronleichnam", { exact: true })).toBeVisible();
     await panel.getByLabel("Datum").fill(`${new Date().getFullYear()}-12-24`);
     await panel.getByLabel("Bezeichnung").fill("Heiligabend");
     await panel.getByText("Jedes Jahr").click();
@@ -175,7 +175,7 @@ test.describe("Smartphone", () => {
     await page.getByRole("navigation", { name: "Hauptnavigation" }).getByRole("button", { name: "Mehr" }).click();
     await page.getByRole("link", { name: "Mein Profil · Benachrichtigungen" }).click();
     await expect(page).toHaveURL(/\/profile$/);
-    await expect(page.getByRole("region", { name: "Benachrichtigungen" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Benachrichtigungen", exact: true })).toBeVisible();
     await expect(page.getByLabel("Kunde hat auf mein Ticket geantwortet: Push")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   });
