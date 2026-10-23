@@ -100,6 +100,7 @@ export async function seedDemoHistory(input: {
 
   let tickets = 0;
   let surveys = 0;
+  const ticketIds: string[] = [];
   for (let daysAgo = input.days ?? 90; daysAgo >= 1; daysAgo--) {
     const day = now.minus({ days: daysAgo });
     const weekend = day.weekday >= 6;
@@ -130,6 +131,7 @@ export async function seedDemoHistory(input: {
         createdAt.toJSDate(),
       );
       tickets++;
+      ticketIds.push(ticket.id);
       // Erste Antwort: meist nach 0,3–5 Stunden, selten am nächsten Tag
       const firstReply = businessLater(createdAt, random() < 0.85 ? 0.3 + random() * 4.7 : 8 + random() * 16);
       if (firstReply > limit) continue;
@@ -194,6 +196,10 @@ export async function seedDemoHistory(input: {
       if (closeAt < limit) await updateTicket(ctx, ticket.id, { status: "CLOSED" }, closeAt.toJSDate());
     }
   }
+
+  // Die Ereignisse des Verlaufs liegen in der Vergangenheit: nicht mehr verarbeiten (sonst arbeitete der Worker nach dem
+  // Start erst Hunderte alter Ereignisse ab – Regeln, KI-Analysen, Benachrichtigungen zu längst erledigten Tickets).
+  await prisma.outboxEvent.updateMany({ where: { aggregateId: { in: ticketIds }, processedAt: null }, data: { processedAt: new Date() } });
 
   // Geschäftsminuten für die Auswertung (sonst erst beim nächsten Lauf des Workers).
   for (let i = 0; i < 20 && (await processTicketMetrics(1000)) > 0; i++);
