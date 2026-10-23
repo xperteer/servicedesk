@@ -18,6 +18,7 @@ import { syncMailbox } from "@/modules/mail/inbound";
 import { sendMailForComment, sendQueuedMail } from "@/modules/mail/outbound";
 import { notify } from "@/modules/notifications/service";
 import { systemUpdateTicket } from "@/modules/tickets/service";
+import { processSlaRecompute } from "@/modules/tickets/holiday-service";
 import { purgeExpiredTickets } from "@/modules/tickets/trash";
 import { slaState } from "@/modules/tickets/sla";
 
@@ -248,6 +249,8 @@ export const JOBS = {
   "followups.process": { everyMs: 60_000, run: () => processFollowUps() },
   "due-dates.process": { everyMs: 60_000, run: () => processDueDates() },
   "sla.scan": { everyMs: 5 * 60_000, run: () => scanSla() },
+  // Feiertage geändert (Verwaltung → SLA → Feiertage): Fristen offener Tickets einmal neu berechnen.
+  "sla.recompute": { everyMs: 60_000, run: () => processSlaRecompute() },
   // Regeln mit Auslöser „Zeit seit … überschritten“: je Regel, Ticket und Zeitraum höchstens einmal (Datenbanksperre).
   "rules.time": { everyMs: 5 * 60_000, run: () => processTimeRules() },
   "tickets.auto-close": { everyMs: 60 * 60_000, run: () => autoCloseSolved() },

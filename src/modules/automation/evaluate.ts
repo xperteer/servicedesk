@@ -1,6 +1,6 @@
 import { DateTime } from "luxon";
 import type { TicketChannel, TicketPriority, TicketStatus } from "@/generated/prisma/enums";
-import type { BusinessHours } from "@/modules/tickets/sla";
+import { isBusinessDay, type BusinessHours } from "@/modules/tickets/sla";
 import type { Condition, Conditions, DurationUnit, TimeTrigger } from "./schemas";
 
 /**
@@ -82,7 +82,7 @@ export function domainMatches(address: string, domains: readonly string[]): bool
 /** Liegt `now` innerhalb der Geschäftszeit (Wochentag und Uhrzeit in der Zeitzone der Richtlinie)? */
 export function isWithinBusinessHours(now: Date, bh: BusinessHours): boolean {
   const local = DateTime.fromJSDate(now, { zone: bh.timezone });
-  if (!bh.workdays.includes(local.weekday)) return false;
+  if (!isBusinessDay(local, bh)) return false;
   const minutes = local.hour * 60 + local.minute;
   return minutes >= bh.dayStartMinutes && minutes < bh.dayEndMinutes;
 }
@@ -150,16 +150,16 @@ export function evaluateConditions(conditions: Conditions, input: EvaluationInpu
 // ───────────────────────────── Zeit ─────────────────────────────
 
 /**
- * Addiert Werktage (Arbeitstage der Richtlinie, in ihrer Zeitzone) – das Ergebnis hat dieselbe Uhrzeit wie der
+ * Addiert Werktage (Arbeitstage der Richtlinie ohne Feiertage, in ihrer Zeitzone) – das Ergebnis hat dieselbe Uhrzeit wie der
  * Ausgangspunkt. Beispiel: Freitag 15:00 + 3 Werktage (Mo–Fr) = Mittwoch 15:00.
  */
 export function addWorkdays(start: Date, days: number, bh: BusinessHours): Date {
   if (bh.workdays.length === 0) throw new Error("Ungültige Geschäftszeiten: kein Arbeitstag.");
   let t = DateTime.fromJSDate(start, { zone: bh.timezone });
   let counted = 0;
-  for (let guard = 0; counted < days && guard < days * 7 + 14; guard++) {
+  for (let guard = 0; counted < days && guard < days * 7 + 60; guard++) {
     t = t.plus({ days: 1 });
-    if (bh.workdays.includes(t.weekday)) counted++;
+    if (isBusinessDay(t, bh)) counted++;
   }
   return t.toJSDate();
 }

@@ -22,6 +22,7 @@ import { CATEGORY_COLORS } from "@/modules/catalog/schemas";
 import type { CategoryItem, ServiceTypeItem, SlaPolicyItem } from "@/modules/catalog/service";
 import type { AuditLogList, UserItem } from "@/modules/users/service";
 import { AiTab } from "./ai-admin";
+import { HolidaysPanel } from "./holidays-admin";
 import { LexwareTab } from "./lexware-admin";
 import { MailTab } from "./mail-admin";
 import { RulesTab } from "./rules-admin";
@@ -306,6 +307,7 @@ function initialSlaForm(item?: SlaDto) {
     workdays: item?.workdays ?? [1, 2, 3, 4, 5],
     start: toTime(item?.dayStartMinutes ?? 480),
     end: endToInput(item?.dayEndMinutes ?? 1020),
+    observeHolidays: item?.observeHolidays ?? true,
     targets,
   };
 }
@@ -325,7 +327,7 @@ function SlaForm({ item, onClose }: { item?: SlaDto; onClose: () => void }) {
       if (form.workdays.length === 0) throw new Error("Bitte mindestens einen Wochentag als Arbeitstag wählen.");
       if (dayEndMinutes <= dayStartMinutes) throw new Error("Das Ende der Geschäftszeit muss nach dem Beginn liegen. Für durchgehende Geschäftszeit: Beginn 00:00 und Ende 00:00.");
       if (targets.length === 0) throw new Error("Bitte für mindestens eine Priorität Fristen angeben.");
-      const body = { name: form.name, description: form.description || null, isDefault: form.isDefault, timezone: form.timezone, workdays: [...form.workdays].sort(), dayStartMinutes, dayEndMinutes, targets };
+      const body = { name: form.name, description: form.description || null, isDefault: form.isDefault, timezone: form.timezone, workdays: [...form.workdays].sort(), dayStartMinutes, dayEndMinutes, observeHolidays: form.observeHolidays, targets };
       return item ? apiFetch(`/api/v1/admin/sla-policies/${item.id}`, { method: "PUT", body }) : apiFetch("/api/v1/admin/sla-policies", { method: "POST", body });
     },
     ...useSave("sla", onClose, "SLA-Richtlinie gespeichert"),
@@ -350,6 +352,9 @@ function SlaForm({ item, onClose }: { item?: SlaDto; onClose: () => void }) {
             ))}
           </div>
         </div>
+        <label className="mt-2.5 flex items-center gap-2">
+          <Checkbox checked={form.observeHolidays} onChange={(e) => setForm({ ...form, observeHolidays: e.target.checked })} /> Feiertage berücksichtigen (an Feiertagen ruht die Uhr – siehe „Feiertage“ unten)
+        </label>
       </fieldset>
       <fieldset>
         <legend className="mb-2 font-semibold">Fristen je Priorität (in Geschäftsstunden)</legend>
@@ -407,6 +412,7 @@ function SlaTab() {
     onError: showError,
   });
   return (
+    <div className="space-y-5">
     <Panel title="SLA-Richtlinien" description="Reaktions- und Lösungsfristen je Priorität. Die Zuordnung erfolgt über den Supportvertrag." action={<Button variant="primary" size="sm" onClick={() => setDialog({ open: true })}><Plus /> Richtlinie anlegen</Button>}>
       <ErrorNote error={policies.error} className="m-3" />
       <ul>
@@ -419,7 +425,7 @@ function SlaTab() {
                   {p.isDefault ? <span className="ml-2 rounded bg-accent-soft px-1.5 py-0.5 text-[11px] font-medium text-accent">Standard</span> : null}
                 </p>
                 <p className="text-[12px] text-ink-3">
-                  {p.workdays.map((d) => WEEKDAYS[d - 1]).join(", ")} {p.dayStartMinutes === 0 && p.dayEndMinutes === 1440 ? "ganztägig" : `${toTime(p.dayStartMinutes)}–${toTime(p.dayEndMinutes)} Uhr`} ({p.timezone}), {p._count.contracts} Vertrag/Verträge
+                  {p.workdays.map((d) => WEEKDAYS[d - 1]).join(", ")} {p.dayStartMinutes === 0 && p.dayEndMinutes === 1440 ? "ganztägig" : `${toTime(p.dayStartMinutes)}–${toTime(p.dayEndMinutes)} Uhr`} ({p.timezone}), {p.observeHolidays ? "ohne Feiertage" : "auch an Feiertagen"}, {p._count.contracts} Vertrag/Verträge
                 </p>
               </div>
               <div className="flex shrink-0 gap-0.5">
@@ -445,6 +451,8 @@ function SlaTab() {
       </ul>
       <SlaDialog state={dialog} onClose={() => setDialog((d) => ({ ...d, open: false }))} />
     </Panel>
+    <HolidaysPanel />
+    </div>
   );
 }
 
@@ -537,7 +545,7 @@ const TABS = [
   { key: "users", label: "Benutzer", component: UsersTab },
   { key: "categories", label: "Kategorien", component: CategoriesTab },
   { key: "service-types", label: "Leistungsarten", component: ServiceTypesTab },
-  { key: "sla", label: "SLA-Richtlinien", component: SlaTab },
+  { key: "sla", label: "SLA", component: SlaTab },
   { key: "rules", label: "Regeln", component: RulesTab },
   { key: "macros", label: "Makros", component: MacrosTab },
   { key: "mail", label: "E-Mail", component: MailTab },

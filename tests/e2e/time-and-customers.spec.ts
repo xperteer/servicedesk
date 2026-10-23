@@ -223,7 +223,7 @@ test.describe("Verwaltung", () => {
     await dialog.getByRole("button", { name: "Benutzer anlegen" }).click();
     await expect(page.getByRole("row").filter({ hasText: email })).toContainText("Agent");
 
-    await page.getByRole("tab", { name: "SLA-Richtlinien" }).click();
+    await page.getByRole("tab", { name: "SLA", exact: true }).click();
     await expect(page.getByText("Premium")).toBeVisible();
     await expect(page.getByText(/Mo, Di, Mi, Do, Fr 08:00–17:00 Uhr/).first()).toBeVisible();
 

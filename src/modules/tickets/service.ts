@@ -18,6 +18,7 @@ import { forwardTargetNames, queueForwardMail, type ForwardQuote } from "@/modul
 import { indexDocument, markTicketForEmbedding, parseTicketNumber, searchTicketHits } from "@/modules/search/service";
 import { recomputeBillingStatus } from "@/modules/time/billing-status";
 import { buildTicketOrderBy, buildTicketWhere } from "./filters";
+import { loadHolidayCalendar, withHolidays } from "./holiday-service";
 import { assertNotInTrash, purgeDate } from "./trash";
 import type { bulkUpdateSchema, CommentKind, createCommentSchema, createTicketSchema, forwardTicketSchema, TicketFilter, TicketSortField, updateTicketSchema } from "./schemas";
 import { addBusinessMinutes, businessMinutesBetween, slaState, type SlaPolicyLike } from "./sla";
@@ -105,15 +106,18 @@ async function loadTicket(db: Db, ctx: Ctx, ref: string, options: { includeDelet
   return ticket;
 }
 
+/** SLA-Richtlinie des Vertrags, sonst die Standard-Richtlinie – mit dem Feiertagskalender (Verwaltung → SLA → Feiertage). */
 async function loadSlaPolicy(db: Db, contractId: string | null): Promise<SlaPolicyLike | null> {
+  let policy: (SlaPolicyLike & { observeHolidays: boolean }) | null = null;
   if (contractId) {
     const contract = await db.supportContract.findUnique({
       where: { id: contractId },
       select: { slaPolicy: { include: { targets: true } } },
     });
-    if (contract?.slaPolicy) return contract.slaPolicy;
+    policy = contract?.slaPolicy ?? null;
   }
-  return db.slaPolicy.findFirst({ where: { isDefault: true }, include: { targets: true } });
+  policy ??= await db.slaPolicy.findFirst({ where: { isDefault: true }, include: { targets: true } });
+  return policy ? withHolidays(policy, await loadHolidayCalendar(db)) : null;
 }
 
 const timelineMailSelect = {
@@ -718,7 +722,7 @@ async function applyTicketPatch(tx: Tx, ctx: Ctx, ticket: CoreTicket, patch: Tic
     if (wasPaused && !willPause && ticket.slaPausedAt) {
       // SLA-Pause beenden: pausierte Geschäftszeit verlängert die Lösungsfrist.
       const current = ticket.slaPolicyId ? await tx.slaPolicy.findUnique({ where: { id: ticket.slaPolicyId }, include: { targets: true } }) : null;
-      if (current) pausedMinutes += businessMinutesBetween(ticket.slaPausedAt, now, current);
+      if (current) pausedMinutes += businessMinutesBetween(ticket.slaPausedAt, now, withHolidays(current, await loadHolidayCalendar(tx)));
       data.slaPausedAt = null;
       data.slaPausedMinutes = pausedMinutes;
       recomputeSla = true;

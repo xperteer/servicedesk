@@ -38,6 +38,8 @@ export const slaPolicySchema = z
     workdays: z.array(z.number().int().min(1).max(7)).min(1).max(7),
     dayStartMinutes: z.number().int().min(0).max(1439),
     dayEndMinutes: z.number().int().min(1).max(1440),
+    /** Feiertage (Verwaltung → SLA → Feiertage) unterbrechen die Uhr; aus für durchgehende Richtlinien. */
+    observeHolidays: z.boolean().default(true),
     targets: z
       .array(
         z.object({

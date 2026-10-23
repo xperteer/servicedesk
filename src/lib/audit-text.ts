@@ -110,6 +110,19 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   "macro.update": "Makro geändert",
   "macro.delete": "Makro gelöscht",
   "macro.apply": "Makro angewendet",
+  "holiday.settings": "Feiertage geändert",
+  "holiday.create": "Freier Tag eingetragen",
+  "holiday.delete": "Freier Tag entfernt",
+  "sla.recompute": "SLA-Fristen neu berechnet",
+  "notification.settings_update": "Benachrichtigungseinstellungen geändert",
+  "notification.test": "Testbenachrichtigung angefordert",
+  "push.subscribe": "Gerät für Push-Benachrichtigungen registriert",
+  "push.unsubscribe": "Gerät für Push-Benachrichtigungen entfernt",
+  "scheduled_reply.create": "Antwort geplant",
+  "scheduled_reply.cancel": "Geplante Antwort abgebrochen",
+  "scheduled_reply.send_now": "Geplante Antwort sofort gesendet",
+  "scheduled_reply.paused": "Geplante Antwort pausiert",
+  "scheduled_reply.failed": "Geplante Antwort nicht gesendet",
 };
 
 export function auditActionLabel(action: string): string {
@@ -498,6 +511,30 @@ export function describeAuditEntry(entry: AuditEntryLike): string {
       break;
     case "view.create":
       parts.push(`${text("name")}${m.shared ? " (für alle sichtbar)" : ""}`);
+      break;
+    case "holiday.settings":
+      parts.push(...describeChanges(entry));
+      break;
+    case "holiday.create":
+    case "holiday.delete":
+      parts.push(`${m.recurring ? `jährlich am ${text("date").slice(8, 10)}.${text("date").slice(5, 7)}.` : formatDate(text("date"))}: ${shorten(text("name"))}`);
+      break;
+    case "sla.recompute":
+      parts.push(`${plural(Number(m.tickets ?? 0), "Ticket", "Tickets")} mit neuen Fristen`);
+      break;
+    case "push.subscribe":
+    case "push.unsubscribe":
+      parts.push(shorten(text("label")));
+      if (m.reason === "gone") parts.push("vom Push-Dienst abgemeldet");
+      break;
+    case "scheduled_reply.create":
+    case "scheduled_reply.send_now":
+    case "scheduled_reply.cancel":
+    case "scheduled_reply.paused":
+    case "scheduled_reply.failed":
+      if (m.sendAt) parts.push(`geplant für ${formatDateTime(text("sendAt"))}`);
+      if (Array.isArray(m.mailTo) && m.mailTo.length) parts.push(`E-Mail an ${shorten(m.mailTo.join(", "))}`);
+      if (m.reason) parts.push(shorten(text("reason")));
       break;
     default:
       // Änderungen an Tickets, Kunden, Verträgen, Zeitbuchungen …; sonst beschriftete Metadaten.

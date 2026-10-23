@@ -1,5 +1,6 @@
 import { DateTime } from "luxon";
 import type { TicketPriority } from "@/generated/prisma/enums";
+import type { HolidayCalendar } from "./holidays";
 
 /** Geschäftszeiten, in denen die SLA-Uhr läuft. */
 export type BusinessHours = {
@@ -8,7 +9,17 @@ export type BusinessHours = {
   workdays: number[];
   dayStartMinutes: number;
   dayEndMinutes: number;
+  /**
+   * Feiertage (Verwaltung → SLA → Feiertage): An diesen Kalendertagen – in der Zeitzone der Richtlinie – ruht die Uhr
+   * ganztägig. Ohne Angabe gibt es keine Feiertage.
+   */
+  holidays?: HolidayCalendar | null;
 };
+
+/** Läuft die Uhr an diesem Kalendertag (Arbeitstag der Richtlinie und kein Feiertag)? */
+export function isBusinessDay(day: DateTime, bh: BusinessHours): boolean {
+  return bh.workdays.includes(day.weekday) && !(bh.holidays?.isHoliday(day.toISODate() ?? "") ?? false);
+}
 
 export type SlaPolicyLike = BusinessHours & {
   id: string;
@@ -40,7 +51,7 @@ export function addBusinessMinutes(start: Date, minutes: number, bh: BusinessHou
   for (let guard = 0; guard < 4000; guard++) {
     const dayStart = at(t, bh.dayStartMinutes);
     const dayEnd = at(t, bh.dayEndMinutes);
-    if (!bh.workdays.includes(t.weekday) || t >= dayEnd) {
+    if (!isBusinessDay(t, bh) || t >= dayEnd) {
       t = nextDayStart(t, bh);
       continue;
     }
@@ -63,7 +74,7 @@ export function businessMinutesBetween(from: Date, to: Date, bh: BusinessHours):
   for (let guard = 0; guard < 4000 && t < end; guard++) {
     const dayStart = at(t, bh.dayStartMinutes);
     const dayEnd = at(t, bh.dayEndMinutes);
-    if (bh.workdays.includes(t.weekday) && t < dayEnd) {
+    if (isBusinessDay(t, bh) && t < dayEnd) {
       const lo = t < dayStart ? dayStart : t;
       const hi = end < dayEnd ? end : dayEnd;
       if (hi > lo) total += hi.diff(lo, "minutes").minutes;

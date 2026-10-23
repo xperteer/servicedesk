@@ -7,6 +7,7 @@ import { ConflictError, NotFoundError, ValidationError } from "@/lib/errors";
 import { audit } from "@/modules/audit/audit";
 import { assertCan, can, orgIdWhere, orgScopeWhere, requireUser } from "@/modules/auth/permissions";
 import { ROLE_PERMISSIONS } from "@/modules/auth/permissions";
+import { requestSlaRecompute } from "@/modules/tickets/holiday-service";
 import type { categorySchema, serviceTypeSchema, slaPolicySchema, updateCategorySchema, updateServiceTypeSchema } from "./schemas";
 
 /** Stammdaten für Formulare und Filter – einmal geladen, clientseitig gecacht. */
@@ -104,9 +105,10 @@ export async function listSlaPolicies(ctx: Ctx) {
 }
 export type SlaPolicyItem = Awaited<ReturnType<typeof listSlaPolicies>>[number];
 
-export async function saveSlaPolicy(ctx: Ctx, id: string | null, input: z.output<typeof slaPolicySchema>) {
+export async function saveSlaPolicy(ctx: Ctx, id: string | null, input: z.input<typeof slaPolicySchema>) {
   assertCan(ctx, "catalog.manage");
-  const { targets, ...fields } = input;
+  const { targets, ...rest } = input;
+  const fields = { ...rest, observeHolidays: rest.observeHolidays ?? true };
   try {
     new Intl.DateTimeFormat("de-DE", { timeZone: fields.timezone });
   } catch {
@@ -120,6 +122,8 @@ export async function saveSlaPolicy(ctx: Ctx, id: string | null, input: z.output
       throw new ConflictError("Dies ist die Standard-Richtlinie. Markieren Sie stattdessen eine andere Richtlinie als Standard.");
     }
     if (fields.isDefault) await tx.slaPolicy.updateMany({ where: { isDefault: true, ...(id ? { id: { not: id } } : {}) }, data: { isDefault: false } });
+    // Feiertage ein- oder ausgeschaltet: Fristen offener Tickets dieser Richtlinie neu berechnen (Job `sla.recompute`).
+    if (existing && existing.observeHolidays !== fields.observeHolidays) await requestSlaRecompute(tx);
     const policy = id
       ? await tx.slaPolicy.update({ where: { id }, data: { ...fields, targets: { deleteMany: {}, create: targets } } })
       : await tx.slaPolicy.create({ data: { ...fields, targets: { create: targets } } });

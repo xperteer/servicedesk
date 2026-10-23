@@ -101,13 +101,17 @@ export const NOTIFICATION_TYPE_LABEL: Record<NotificationType, string> = {
   SLA_AT_RISK: "SLA gefährdet",
   SLA_BREACHED: "SLA verletzt",
   TICKET_CREATED_BY_EMAIL: "Neues Ticket per E-Mail",
-  CUSTOMER_REPLY: "Kundenantwort per E-Mail",
+  CUSTOMER_REPLY: "Kundenantwort",
   MAIL_UNASSIGNED: "E-Mail ohne Kundenzuordnung",
   MAIL_DELIVERY_FAILED: "E-Mail nicht zugestellt",
   FORWARD_REPLY: "Antwort auf Weiterleitung",
   TICKET_CREATED_BY_PORTAL: "Neues Ticket im Kundenportal",
   TICKET_SOLVED_BY_CUSTOMER: "Vom Kunden als gelöst markiert",
   RULE_NOTIFICATION: "Benachrichtigung durch Regel",
+  MENTION: "Erwähnung in einer Notiz",
+  SCHEDULED_REPLY_PAUSED: "Geplante Antwort pausiert",
+  SCHEDULED_REPLY_FAILED: "Geplante Antwort nicht gesendet",
+  TEST: "Testbenachrichtigung",
 };
 
 /**
@@ -222,6 +226,9 @@ export const AUDIT_FIELD_LABEL: Record<string, string> = {
   code: "Code",
   billableByDefault: "Standardmäßig abrechenbar",
   sortOrder: "Reihenfolge",
+  // Feiertage (SLA)
+  statutoryEnabled: "Gesetzliche Feiertage",
+  state: "Bundesland",
   // E-Mail
   from: "Absender",
   recipients: "Empfänger",

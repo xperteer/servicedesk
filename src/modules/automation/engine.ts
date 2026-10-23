@@ -11,6 +11,8 @@ import { findConfiguredMailbox, mailConfig } from "@/modules/mail/mailbox";
 import { queueRuleMail, ruleMailRecipient } from "@/modules/mail/rule-mail";
 import { notify } from "@/modules/notifications/service";
 import { addRuleComment, systemUpdateTicket } from "@/modules/tickets/service";
+import { loadHolidayCalendar, withHolidays } from "@/modules/tickets/holiday-service";
+import type { BusinessHours } from "@/modules/tickets/sla";
 import { evaluateConditions, FALLBACK_BUSINESS_HOURS, minimumDurationMs, timeTriggerState, type RuleTicket, type TimeState } from "./evaluate";
 import { planFieldChanges, pickLeastOpen, pickRoundRobin, renderPlaceholdersHtml, renderPlaceholdersText, type AssigneeChoice, type FieldPatch, type PlaceholderValues, type PlannedStep } from "./plan";
 import { conditionsSchema, ruleActionSchema, ruleIssues, triggerConfigSchema, type Conditions, type RuleAction, type TimeTrigger, type TriggerConfig } from "./schemas";
@@ -73,15 +75,17 @@ const snapshotInclude = {
   assignee: { select: { id: true, name: true } },
   tags: { select: { tag: { select: { name: true } } } },
   contract: { select: { id: true, slaPolicyId: true } },
-  slaPolicy: { select: { timezone: true, workdays: true, dayStartMinutes: true, dayEndMinutes: true } },
+  slaPolicy: { select: { timezone: true, workdays: true, dayStartMinutes: true, dayEndMinutes: true, observeHolidays: true } },
 } satisfies Prisma.TicketInclude;
 
 /** Lädt den Schnappschuss eines Tickets für die Auswertung (ohne Prüfung des Kundenumfangs – der Aufrufer prüft). */
 export async function loadRuleTicket(db: Db, ticketId: string): Promise<RuleTicket | null> {
   const t = await db.ticket.findUnique({ where: { id: ticketId }, include: snapshotInclude });
   if (!t) return null;
-  const policy = t.slaPolicy ?? (await db.slaPolicy.findFirst({ where: { isDefault: true }, select: { timezone: true, workdays: true, dayStartMinutes: true, dayEndMinutes: true } }));
-  const businessHours = policy && policy.workdays.length > 0 && policy.dayEndMinutes > policy.dayStartMinutes ? policy : FALLBACK_BUSINESS_HOURS;
+  const policy = t.slaPolicy ?? (await db.slaPolicy.findFirst({ where: { isDefault: true }, select: { timezone: true, workdays: true, dayStartMinutes: true, dayEndMinutes: true, observeHolidays: true } }));
+  // Werktage und Geschäftszeit ohne Feiertage (Verwaltung → SLA → Feiertage), wie bei den SLA-Fristen.
+  const base: BusinessHours & { observeHolidays?: boolean } = policy && policy.workdays.length > 0 && policy.dayEndMinutes > policy.dayStartMinutes ? policy : FALLBACK_BUSINESS_HOURS;
+  const businessHours = withHolidays(base, await loadHolidayCalendar(db));
   return {
     id: t.id,
     number: t.number,
