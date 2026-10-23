@@ -30,6 +30,8 @@ RUN groupadd --system app && useradd --system --gid app --home-dir /app app \
   && mkdir -p /data/storage && chown -R app:app /data /app
 COPY --from=build --chown=app:app /app/node_modules ./node_modules
 COPY --from=build --chown=app:app /app/.next ./.next
+# Statische Dateien: Web-App-Manifest, Symbole und der Service Worker für Web Push (public/sw.js).
+COPY --from=build --chown=app:app /app/public ./public
 COPY --from=build --chown=app:app /app/src ./src
 COPY --from=build --chown=app:app /app/prisma ./prisma
 COPY --from=build --chown=app:app /app/package.json /app/prisma.config.ts /app/tsconfig.json /app/next.config.ts ./
