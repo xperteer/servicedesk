@@ -19,6 +19,7 @@ import { indexDocument, markTicketForEmbedding, parseTicketNumber, searchTicketH
 import { recomputeBillingStatus } from "@/modules/time/billing-status";
 import { buildTicketOrderBy, buildTicketWhere } from "./filters";
 import { loadHolidayCalendar, withHolidays } from "./holiday-service";
+import { notifyMentions } from "./mentions";
 import { assertNotInTrash, purgeDate } from "./trash";
 import type { bulkUpdateSchema, CommentKind, createCommentSchema, createTicketSchema, forwardTicketSchema, TicketFilter, TicketSortField, updateTicketSchema } from "./schemas";
 import { addBusinessMinutes, businessMinutesBetween, slaState, type SlaPolicyLike } from "./sla";
@@ -455,9 +456,10 @@ async function indexTicket(tx: Tx, t: { id: string; number: number; subject: str
 async function insertComment(
   tx: Tx,
   ticket: { id: string; subject: string; organizationId: string },
-  data: { visibility: CommentVisibility; authorType: AuthorType; authorUserId?: string | null; authorContactId?: string | null; bodyHtml: string; createdAt?: Date; forward?: CommentForward | null },
+  data: { visibility: CommentVisibility; authorType: AuthorType; authorUserId?: string | null; authorContactId?: string | null; bodyHtml: string; createdAt?: Date; forward?: CommentForward | null; mentions?: boolean },
 ) {
-  const bodyHtml = sanitizeRichText(data.bodyHtml);
+  // Erwähnungen nur in internen Notizen von Mitarbeitern – sonst bleibt nur der Text „@Name“.
+  const bodyHtml = sanitizeRichText(data.bodyHtml, { mentions: data.mentions === true && data.visibility === "INTERNAL" && data.authorType === "AGENT" && !data.forward });
   const bodyText = htmlToText(bodyHtml);
   if (!bodyText) throw new ValidationError("Die Nachricht ist leer.");
   const comment = await tx.comment.create({
@@ -900,7 +902,10 @@ async function addCommentCore(tx: Tx, ctx: Ctx, ticket: CoreTicket, input: Comme
     bodyHtml: input.bodyHtml,
     createdAt: now,
     forward: input.kind === "FORWARD" ? "FORWARD" : input.kind === "FORWARD_REPLY" ? "FORWARD_REPLY" : null,
+    mentions: input.kind === "INTERNAL_NOTE",
   });
+  // @Erwähnungen: Benachrichtigung in derselben Transaktion (nur erwähnte Mitarbeiter mit Zugriff auf das Ticket).
+  const mentioned = input.kind === "INTERNAL_NOTE" && ctx.user ? await notifyMentions(tx, { ticket, commentId: comment.id, bodyHtml: comment.bodyHtml, author: ctx.user }) : [];
 
   const attachmentIds = input.attachmentIds ?? [];
   if (attachmentIds.length) {
@@ -970,6 +975,7 @@ async function addCommentCore(tx: Tx, ctx: Ctx, ticket: CoreTicket, input: Comme
         visibility: comment.visibility,
         attachments: input.attachmentCount ?? attachmentIds.length,
         ...(mail ? { mailTo: mail.recipients.to, mailCc: mail.recipients.cc } : {}),
+        ...(mentioned.length ? { mentioned: mentioned.length } : {}),
       },
     });
   }

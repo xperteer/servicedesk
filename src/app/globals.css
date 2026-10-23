@@ -249,6 +249,17 @@
 .rich-text p:empty::before {
   content: "\00a0";
 }
+/* @Erwähnungen in internen Notizen (Editor und Verlauf): als Chip hervorgehoben. */
+.rich-text span[data-type="mention"] {
+  display: inline-block;
+  padding: 0 0.35em;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 500;
+  line-height: 1.45;
+  white-space: nowrap;
+}
 .rich-text ul {
   list-style: disc;
   padding-left: 1.4em;

@@ -1,11 +1,14 @@
 "use client";
 
+import Mention from "@tiptap/extension-mention";
 import { Placeholder } from "@tiptap/extensions";
-import { EditorContent, useEditor, type Editor } from "@tiptap/react";
+import { EditorContent, ReactRenderer, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
-import { Bold, Code, Italic, List, ListOrdered, Quote, SquareCode } from "lucide-react";
+import { AtSign, Bold, Code, Italic, List, ListOrdered, Quote, SquareCode } from "lucide-react";
 import * as React from "react";
 import { cn } from "@/lib/utils";
+import { filterMentionCandidates } from "@/lib/mention-filter";
+import { MentionList, type MentionCandidate, type MentionListHandle } from "./mention-list";
 
 export type RichTextEditorHandle = {
   focus: () => void;
@@ -27,7 +30,14 @@ type Props = {
   footer?: React.ReactNode;
   /** Weitere Bedienelemente der Werkzeugleiste, hinter den Formatierungen (z. B. das Menü „Vorlage“). */
   toolbarExtra?: React.ReactNode;
+  /**
+   * @Erwähnungen (nur interne Notizen): mögliche Mitarbeiter. `null` schaltet die Auswahl nach „@“ ab – die Erweiterung
+   * bleibt geladen, damit vorhandene Erwähnungen im Entwurf nicht verloren gehen (der Server entfernt sie außerhalb
+   * interner Notizen ohnehin).
+   */
+  mentionCandidates?: MentionCandidate[] | null;
 };
+
 
 function ToolbarButton({ editor, name, label, run, children }: { editor: Editor; name: string; label: string; run: (e: Editor) => void; children: React.ReactNode }) {
   const active = editor.isActive(name);
@@ -68,21 +78,78 @@ export function RichTextPreview({ html, ariaLabel, className }: { html: string; 
   return <EditorContent editor={editor} className={className} />;
 }
 
+/** Aktuelle Kandidaten für Erwähnungen (`null`: keine Erwähnungen möglich). */
+class MentionSource {
+  private candidates: MentionCandidate[] | null = null;
+  update(next: MentionCandidate[] | null): void {
+    this.candidates = next;
+  }
+  get(): MentionCandidate[] | null {
+    return this.candidates;
+  }
+}
+
+/** @Erwähnungen: Auswahl nach „@“ – nur, solange die Quelle eine Liste liefert (interne Notiz). */
+function mentionExtension(source: MentionSource) {
+  const getCandidates = () => source.get();
+  return Mention.configure({
+    HTMLAttributes: { class: "mention" },
+    suggestion: {
+      char: "@",
+      // Nur, wenn Erwähnungen möglich sind (interne Notiz) – sonst ist „@“ ein gewöhnliches Zeichen.
+      allow: () => getCandidates() !== null,
+      items: ({ query }) => filterMentionCandidates(getCandidates() ?? [], query),
+      render: () => {
+        let component: ReactRenderer<MentionListHandle> | null = null;
+        let unmount: (() => void) | null = null;
+        return {
+          onStart: (props) => {
+            component = new ReactRenderer(MentionList, { props, editor: props.editor });
+            unmount = props.mount(component.element as HTMLElement);
+          },
+          onUpdate: (props) => component?.updateProps(props),
+          onKeyDown: (props) => {
+            if (props.event.key === "Escape") {
+              unmount?.();
+              unmount = null;
+              return true;
+            }
+            return component?.ref?.onKeyDown(props) ?? false;
+          },
+          onExit: () => {
+            unmount?.();
+            component?.destroy();
+            component = null;
+            unmount = null;
+          },
+        };
+      },
+    },
+  });
+}
+
 /** Editor für Antworten, Notizen und Ticketbeschreibungen (Tiptap). Liefert bereinigbares HTML. */
 export const RichTextEditor = React.forwardRef<RichTextEditorHandle, Props>(function RichTextEditor(
-  { initialHtml = "", onChange, onSubmit, placeholder, ariaLabel, minHeight = 96, className, footer, toolbarExtra },
+  { initialHtml = "", onChange, onSubmit, placeholder, ariaLabel, minHeight = 96, className, footer, toolbarExtra, mentionCandidates = null },
   ref,
 ) {
   const submitRef = React.useRef(onSubmit);
   const changeRef = React.useRef(onChange);
+  // Kandidaten für Erwähnungen: außerhalb von React gehalten, gelesen erst bei der Eingabe nach „@“.
+  const [mentionSource] = React.useState(() => new MentionSource());
   React.useEffect(() => {
     submitRef.current = onSubmit;
     changeRef.current = onChange;
+    mentionSource.update(mentionCandidates);
   });
 
   const editor = useEditor({
     immediatelyRender: false,
-    extensions: [baseExtensions(), Placeholder.configure({ placeholder: placeholder ?? "" })],
+    extensions: [
+      baseExtensions(),
+      Placeholder.configure({ placeholder: placeholder ?? "" }),
+      mentionExtension(mentionSource),
+    ],
     content: initialHtml,
     editorProps: {
       attributes: { class: "rich-text px-3 py-2.5", role: "textbox", "aria-multiline": "true", "aria-label": ariaLabel },
@@ -136,6 +203,9 @@ export const RichTextEditor = React.forwardRef<RichTextEditorHandle, Props>(func
             <ToolbarButton editor={editor} name="blockquote" label="Zitat" run={(e) => e.chain().focus().toggleBlockquote().run()}><Quote /></ToolbarButton>
             <ToolbarButton editor={editor} name="code" label="Code im Text" run={(e) => e.chain().focus().toggleCode().run()}><Code /></ToolbarButton>
             <ToolbarButton editor={editor} name="codeBlock" label="Codeblock (SQL, Logs)" run={(e) => e.chain().focus().toggleCodeBlock().run()}><SquareCode /></ToolbarButton>
+            {mentionCandidates ? (
+              <ToolbarButton editor={editor} name="mention" label="Mitarbeiter erwähnen (@)" run={(e) => e.chain().focus().insertContent(" @").run()}><AtSign /></ToolbarButton>
+            ) : null}
             {toolbarExtra}
           </div>
         ) : null}

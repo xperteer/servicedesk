@@ -113,9 +113,28 @@ function cellSpans(tagName: string, attribs: sanitizeHtml.Attributes): sanitizeH
   return { tagName, attribs: clean };
 }
 
+/** Kennung eines Benutzers in einer Erwähnung (cuid). */
+const MENTION_ID = /^[a-z0-9]{8,40}$/;
+
+/**
+ * Erwähnung („@Name“) aus dem Editor: `<span data-type="mention" data-id="…" data-label="…">@Name</span>`. Nur mit
+ * `mentions: true` bleibt sie als Erwähnung erhalten (interne Notizen) – mit gültiger Kennung und ohne weitere Attribute.
+ * Sonst bleibt nur der Text („@Name“): Öffentliche Antworten, Weiterleitungen und E-Mails kennen keine Erwähnungen.
+ */
+function mentionSpan(allow: boolean) {
+  return (tagName: string, attribs: sanitizeHtml.Attributes): sanitizeHtml.Tag => {
+    const id = attribs["data-id"] ?? "";
+    if (allow && attribs["data-type"] === "mention" && MENTION_ID.test(id)) {
+      const label = (attribs["data-label"] ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+      return { tagName, attribs: { "data-type": "mention", "data-id": id, ...(label ? { "data-label": label } : {}) } };
+    }
+    return { tagName, attribs: {} };
+  };
+}
+
 const richTextOptions: sanitizeHtml.IOptions = {
   allowedTags: [...RICH_TEXT_TAGS, "img"],
-  allowedAttributes: { a: ["href", "title", "rel", "target"], th: ["colspan", "rowspan"], td: ["colspan", "rowspan"], img: ["src", "alt"] },
+  allowedAttributes: { a: ["href", "title", "rel", "target"], th: ["colspan", "rowspan"], td: ["colspan", "rowspan"], img: ["src", "alt"], span: ["data-type", "data-id", "data-label"] },
   allowedSchemes: ["http", "https", "mailto", "tel"],
   allowedSchemesAppliedToAttributes: ["href"],
   allowProtocolRelative: false,
@@ -125,6 +144,7 @@ const richTextOptions: sanitizeHtml.IOptions = {
     a: (tagName, attribs) => ({ tagName, attribs: { ...attribs, rel: "noopener noreferrer nofollow", target: "_blank" } }),
     td: cellSpans,
     th: cellSpans,
+    span: mentionSpan(false),
   },
   // Bilder nur als eingebettete Anhänge des Systems (siehe INLINE_ATTACHMENT_SRC); alles andere entfällt.
   exclusiveFilter: (frame) => frame.tag === "img" && !INLINE_ATTACHMENT_SRC.test(frame.attribs.src ?? ""),
@@ -133,9 +153,27 @@ const richTextOptions: sanitizeHtml.IOptions = {
 /**
  * Bereinigt vom Editor stammendes HTML. Erlaubt ist nur einfache Textformatierung;
  * Skripte, Styles, Event-Handler, fremde Protokolle und entfernte Bilder entfallen.
+ * `mentions`: Erwähnungen behalten (nur interne Notizen von Mitarbeitern) – sonst bleibt von ihnen nur der Text.
  */
-export function sanitizeRichText(html: string): string {
-  return sanitize(html, richTextOptions);
+export function sanitizeRichText(html: string, options: { mentions?: boolean } = {}): string {
+  if (!options.mentions) return sanitize(html, richTextOptions);
+  return sanitize(html, { ...richTextOptions, transformTags: { ...richTextOptions.transformTags, span: mentionSpan(true) } });
+}
+
+/** Kennungen der in bereinigtem HTML erwähnten Benutzer (in Reihenfolge, ohne Doppelte). */
+export function mentionedUserIds(html: string): string[] {
+  const ids: string[] = [];
+  const parser = new Parser(
+    {
+      onopentag(name, attribs) {
+        if (name === "span" && attribs["data-type"] === "mention" && MENTION_ID.test(attribs["data-id"] ?? "") && !ids.includes(attribs["data-id"]!)) ids.push(attribs["data-id"]!);
+      },
+    },
+    { decodeEntities: true },
+  );
+  parser.write(html);
+  parser.end();
+  return ids;
 }
 
 /** Elemente, deren Inhalt in E-Mails nie als Text übernommen wird (Kopfbereich, Skripte, eingebettete Dokumente). */

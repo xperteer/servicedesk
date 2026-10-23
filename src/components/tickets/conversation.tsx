@@ -15,7 +15,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import type { TicketStatus } from "@/generated/prisma/enums";
 import { ApiError, apiFetch } from "@/lib/client/api";
 import { useReplyTemplates, useTicketMail } from "@/lib/client/mail";
-import { useAddComment, useCan, type TicketDto, type TimelineDto } from "@/lib/client/queries";
+import { useAddComment, useCan, useMentionable, type TicketDto, type TimelineDto } from "@/lib/client/queries";
 import { useWorkspace, type MailDraft } from "@/lib/client/store";
 import { PHONE_MEDIA_QUERY, useMediaQuery } from "@/lib/client/viewport";
 import { formatBytes, formatDate, formatDateTime, formatMinutes, formatRelative } from "@/lib/format";
@@ -356,7 +356,7 @@ type ComposerKind = CommentKind | "FORWARD";
 /** `short`: sichtbare Beschriftung auf dem Smartphone (der zugängliche Name bleibt `label`). */
 const MODES: { kind: ComposerKind; label: string; short: string; icon: React.ComponentType<{ className?: string }>; placeholder: string }[] = [
   { kind: "PUBLIC_REPLY", label: "Öffentliche Antwort", short: "Antwort", icon: MessageSquareReply, placeholder: "Antwort an den Kunden schreiben …" },
-  { kind: "INTERNAL_NOTE", label: "Interne Notiz", short: "Notiz", icon: Lock, placeholder: "Interne Notiz – für den Kunden nie sichtbar …" },
+  { kind: "INTERNAL_NOTE", label: "Interne Notiz", short: "Notiz", icon: Lock, placeholder: "Interne Notiz – für den Kunden nie sichtbar … (@ erwähnt Kollegen)" },
   { kind: "CUSTOMER_MESSAGE", label: "Kundennachricht", short: "Kundennachricht", icon: PhoneIncoming, placeholder: "Rückmeldung des Kunden festhalten (Telefonat, weitergeleitete E-Mail) …" },
   { kind: "FORWARD", label: "Weiterleiten", short: "Weiterleiten", icon: Forward, placeholder: "" },
 ];
@@ -440,6 +440,8 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto; on
 
   // ── E-Mail-Versand (nur öffentliche Antworten) ──
   const mailInfo = useTicketMail(ticket.number, !closed);
+  // @Erwähnungen nur in internen Notizen: Mitarbeiter mit Zugriff auf den Kunden.
+  const mentionable = useMentionable(ticket.number, internal);
   const templates = useReplyTemplates(!closed);
   const info = mailInfo.data;
   const mailEnabled = info?.enabled ?? false;
@@ -743,6 +745,7 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto; on
           onChange={onChange}
           onSubmit={() => send()}
           minHeight={84}
+          mentionCandidates={internal ? (mentionable.data ?? []) : null}
           toolbarExtra={
             <>
               {isPublic && templates.data?.length ? <TemplateMenu templates={templates.data} onInsert={(templateHtml) => editorRef.current?.insertHtml(templateHtml)} /> : null}

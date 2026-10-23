@@ -2,6 +2,7 @@
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import type { MentionCandidate } from "@/components/common/mention-list";
 import { pendingMailPollInterval } from "@/lib/mail-ui";
 import type { Serialized } from "@/lib/utils";
 import type { Meta } from "@/modules/catalog/service";
@@ -112,6 +113,11 @@ export function useUpdateTicket(ref: string | number) {
 }
 
 /** Nachricht anlegen. Fehler zeigt der Editor selbst an (unmittelbar an der Eingabe statt als flüchtige Meldung). */
+/** Mitarbeiter, die in einer internen Notiz zu diesem Ticket erwähnt werden können (nur bei Bedarf geladen). */
+export function useMentionable(ref: string | number, enabled: boolean) {
+  return useQuery({ queryKey: ["tickets", String(ref), "mentionable"], queryFn: () => apiFetch<MentionCandidate[]>(`/api/v1/tickets/${ref}/mentionable`), enabled, staleTime: 5 * 60_000 });
+}
+
 export function useAddComment(ref: string | number) {
   const qc = useQueryClient();
   return useMutation({
