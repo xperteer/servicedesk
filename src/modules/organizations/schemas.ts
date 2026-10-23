@@ -23,6 +23,8 @@ const organizationFields = {
   isActive: z.boolean(),
   /** VIP-Kunde – Bedingung „VIP-Kunde“ in Regeln (docs/AUTOMATIONEN.md). */
   isVip: z.boolean(),
+  /** Keine Zufriedenheitsumfragen an Ansprechpartner dieses Kunden (docs/AUSWERTUNG.md). */
+  surveyOptOut: z.boolean(),
 };
 export const organizationSchema = z.object(organizationFields).partial().required({ name: true });
 export const updateOrganizationSchema = z.object(organizationFields).partial();

@@ -171,6 +171,8 @@ export async function insertOutboundMessage(
     hasAttachments: boolean;
     now: Date;
     isAcknowledgement?: boolean;
+    /** Zufriedenheitsumfrage (modules/survey): Die Links erhalten ihr Token erst beim Versand. */
+    isSurvey?: boolean;
     /** Weiterleitung an Dritte mit den mitgesendeten Anhängen des Tickets (siehe `forward.ts`). */
     forward?: { attachmentIds: string[] };
   },
@@ -193,6 +195,7 @@ export async function insertOutboundMessage(
       commentId: input.commentId,
       nextAttemptAt: input.now,
       ...(input.isAcknowledgement ? { isAcknowledgement: true, createdAt: input.now } : {}),
+      ...(input.isSurvey ? { isSurvey: true, createdAt: input.now } : {}),
       ...(input.forward ? { isForward: true, forwardAttachmentIds: input.forward.attachmentIds } : {}),
     },
     select: { id: true },

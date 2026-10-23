@@ -19,6 +19,8 @@ export const NOTIFICATION_PREFERENCES: { type: NotificationType; label: string; 
   { type: "TICKET_CREATED_BY_PORTAL", label: "Neues Ticket im Kundenportal", hint: "Noch keinem Bearbeiter zugewiesen", group: "Kunden" },
   { type: "TICKET_SOLVED_BY_CUSTOMER", label: "Kunde hat ein Ticket als gelöst markiert", hint: "Im Kundenportal", group: "Kunden" },
   { type: "FORWARD_REPLY", label: "Antwort auf eine Weiterleitung", hint: "Z. B. vom Hersteller-Support", group: "Kunden" },
+  { type: "SURVEY_UNSATISFIED", label: "Kunde ist unzufrieden", hint: "Bewertung „Unzufrieden“ in der Zufriedenheitsumfrage", group: "Kunden" },
+  { type: "QUOTA_WARNING", label: "Supportkontingent fast verbraucht", hint: "Bei 80 % und 100 %, einmal je Periode", group: "Kunden" },
   { type: "SLA_AT_RISK", label: "SLA-Frist läuft bald ab", hint: "Reaktion < 1 h bzw. Lösung < 4 h", group: "Fristen" },
   { type: "SLA_BREACHED", label: "SLA-Frist überschritten", hint: "Gilt als dringend", group: "Fristen" },
   { type: "FOLLOW_UP_DUE", label: "Wiedervorlage fällig", hint: "", group: "Fristen" },
@@ -31,7 +33,7 @@ export const NOTIFICATION_PREFERENCES: { type: NotificationType; label: string; 
 ];
 
 /** Vorgaben: In der Anwendung alles; Push für das Persönliche und Fristen; E-Mail nur, wenn man es selbst einschaltet. */
-const PUSH_BY_DEFAULT: ReadonlySet<NotificationType> = new Set(["TICKET_ASSIGNED", "CUSTOMER_REPLY", "MENTION", "SLA_AT_RISK", "SLA_BREACHED", "SCHEDULED_REPLY_PAUSED", "SCHEDULED_REPLY_FAILED"]);
+const PUSH_BY_DEFAULT: ReadonlySet<NotificationType> = new Set(["TICKET_ASSIGNED", "CUSTOMER_REPLY", "MENTION", "SLA_AT_RISK", "SLA_BREACHED", "SCHEDULED_REPLY_PAUSED", "SCHEDULED_REPLY_FAILED", "SURVEY_UNSATISFIED"]);
 
 export function defaultChannels(type: NotificationType): Channels {
   return { inApp: true, push: PUSH_BY_DEFAULT.has(type), email: false };

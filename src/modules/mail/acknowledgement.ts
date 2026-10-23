@@ -6,6 +6,7 @@ import { escapeHtml, isEmptyHtml, replaceInlineImages, sanitizeRichText } from "
 import { audit } from "@/modules/audit/audit";
 import { emit } from "@/modules/events/outbox";
 import { addAcknowledgementComment, addSystemNote } from "@/modules/tickets/service";
+import { applySlaSection, slaPromise, type SlaPromise } from "@/modules/tickets/sla-promise";
 import { parseStoredRecipients } from "./addresses";
 import { insertOutboundMessage, outboundSubject } from "./compose";
 import { buildOutboundSubject } from "./subject";
@@ -27,17 +28,22 @@ type Tx = Prisma.TransactionClient;
 
 export const ACKNOWLEDGEMENT_INTERVAL_MINUTES = 60;
 
-/** Platzhalter des Bestätigungstextes; die Werte werden HTML-maskiert eingesetzt. */
-export const ACKNOWLEDGEMENT_PLACEHOLDERS = ["{{ticket.number}}", "{{ticket.subject}}", "{{contact.name}}"] as const;
+/**
+ * Platzhalter des Bestätigungstextes; die Werte werden HTML-maskiert eingesetzt. `{{sla.firstResponse}}` und
+ * `{{sla.businessHours}}` nennen die Reaktionsfrist der SLA-Richtlinie des Tickets (Antwortzeit-Versprechen); der
+ * Abschnitt `{{#sla}} … {{/sla}}` entfällt bei Tickets ohne SLA.
+ */
+export const ACKNOWLEDGEMENT_PLACEHOLDERS = ["{{ticket.number}}", "{{ticket.subject}}", "{{contact.name}}", "{{sla.firstResponse}}", "{{sla.businessHours}}"] as const;
 
 export const DEFAULT_ACKNOWLEDGEMENT_HTML =
   "<p>Guten Tag,</p>" +
   "<p>vielen Dank für Ihre Nachricht. Wir haben Ihr Anliegen unter der Ticketnummer <strong>{{ticket.number}}</strong> aufgenommen und melden uns so bald wie möglich bei Ihnen.</p>" +
+  "<p>{{#sla}}Wir antworten in der Regel innerhalb von {{sla.firstResponse}} (Geschäftszeiten: {{sla.businessHours}}).{{/sla}}</p>" +
   "<p>Wenn Sie etwas ergänzen möchten, antworten Sie einfach auf diese E-Mail. Ihre Nachricht wird dem Ticket automatisch zugeordnet.</p>" +
   "<p>Mit freundlichen Grüßen<br />Ihr xperteer Support</p>";
 
 const PLACEHOLDER = /\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/g;
-const KNOWN = new Set(["ticket.number", "ticket.subject", "contact.name"]);
+const KNOWN = new Set(["ticket.number", "ticket.subject", "contact.name", "sla.firstResponse", "sla.businessHours"]);
 
 /** Platzhalter im Text, die es nicht gibt (z. B. ein Tippfehler) – sie stünden sonst wörtlich in der E-Mail. */
 export function unknownAcknowledgementPlaceholders(html: string): string[] {
@@ -62,7 +68,7 @@ export function cleanAcknowledgementHtml(html: string | null): string | null {
 export function acknowledgementExample(): { values: Record<string, string>; subject: string } {
   const subject = "Lieferschein wird nicht gedruckt";
   return {
-    values: { "ticket.number": ticketReference(1042), "ticket.subject": subject, "contact.name": "Anna Albrecht" },
+    values: { "ticket.number": ticketReference(1042), "ticket.subject": subject, "contact.name": "Anna Albrecht", "sla.firstResponse": "4 Stunden", "sla.businessHours": "Mo–Fr 8:00–17:00 Uhr" },
     subject: buildOutboundSubject({ ticketSubject: subject, ticketNumber: 1042, threadSubject: subject, tag: env().MAIL_TICKET_TAG }),
   };
 }
@@ -73,13 +79,15 @@ export function ticketReference(ticketNumber: number): string {
 }
 
 /** Setzt die Platzhalter ein. Werte werden maskiert, das Ergebnis zusätzlich bereinigt – ein Betreff kann kein Markup einschleusen. */
-export function renderAcknowledgement(html: string, values: { ticketReference: string; ticketSubject: string; contactName: string | null }): string {
+export function renderAcknowledgement(html: string, values: { ticketReference: string; ticketSubject: string; contactName: string | null; sla?: SlaPromise | null }): string {
   const map: Record<string, string> = {
     "ticket.number": escapeHtml(values.ticketReference),
     "ticket.subject": escapeHtml(values.ticketSubject),
     "contact.name": escapeHtml(values.contactName ?? ""),
+    "sla.firstResponse": escapeHtml(values.sla?.firstResponse ?? ""),
+    "sla.businessHours": escapeHtml(values.sla?.businessHours ?? ""),
   };
-  const rendered = html.replace(PLACEHOLDER, (match, key: string) => map[key] ?? match);
+  const rendered = applySlaSection(html, Boolean(values.sla)).replace(PLACEHOLDER, (match, key: string) => map[key] ?? match);
   return sanitizeRichText(replaceInlineImages(rendered));
 }
 
@@ -123,7 +131,10 @@ export async function queueAcknowledgement(
 
   const contact = input.contactId ? await tx.contact.findUnique({ where: { id: input.contactId }, select: { firstName: true, lastName: true } }) : null;
   const contactName = contact ? [contact.firstName, contact.lastName].filter(Boolean).join(" ") : null;
-  const bodyHtml = renderAcknowledgement(mailbox.acknowledgementHtml, { ticketReference: ticketReference(input.ticket.number), ticketSubject: input.ticket.subject, contactName });
+  // Antwortzeit-Versprechen aus der SLA-Richtlinie des Tickets (Reaktionsfrist der Priorität, Geschäftszeiten).
+  const slaTicket = await tx.ticket.findUnique({ where: { id: input.ticket.id }, select: { priority: true, slaPolicy: { include: { targets: true } } } });
+  const sla = slaPromise(slaTicket?.slaPolicy, slaTicket?.priority ?? "NORMAL");
+  const bodyHtml = renderAcknowledgement(mailbox.acknowledgementHtml, { ticketReference: ticketReference(input.ticket.number), ticketSubject: input.ticket.subject, contactName, sla });
   const comment = await addAcknowledgementComment(tx, input.ticket, bodyHtml, at);
   const message = await insertOutboundMessage(tx, {
     mailbox,

@@ -17,10 +17,13 @@ import type { DomainEvent, DomainEventType } from "@/modules/events/outbox";
 import { syncMailbox } from "@/modules/mail/inbound";
 import { sendMailForComment, sendQueuedMail } from "@/modules/mail/outbound";
 import { processNotificationDeliveries } from "@/modules/notifications/deliver";
-import { notify } from "@/modules/notifications/service";
+import { assigneeOrAdmins, notify } from "@/modules/notifications/service";
 import { systemUpdateTicket } from "@/modules/tickets/service";
 import { processSlaRecompute } from "@/modules/tickets/holiday-service";
 import { processScheduledReplies } from "@/modules/tickets/scheduled";
+import { processTicketMetrics } from "@/modules/reports/metrics";
+import { logSurveySkip, queueSurveyForSolvedTicket } from "@/modules/survey/service";
+import { processQuotaAlerts } from "@/modules/time/quota-alerts";
 import { purgeExpiredTickets } from "@/modules/tickets/trash";
 import { slaState } from "@/modules/tickets/sla";
 
@@ -73,6 +76,12 @@ const handlers: { [T in DomainEventType]?: Handler<T> } = {
   "mail.queued": async (event) => {
     await sendQueuedMail({ onlyMessageId: event.mailMessageId });
   },
+  // Zufriedenheitsumfrage (docs/AUSWERTUNG.md): Gelöst – gleich durch wen (Mitarbeiter, Regel, Kundenportal) – merkt die
+  // Umfrage-E-Mail vor, sofern eingeschaltet und zulässig. Der Versand folgt über `mail.queued`.
+  "ticket.status_changed": async (event) => {
+    if (event.to !== "SOLVED") return;
+    logSurveySkip(event.ticketId, await queueSurveyForSolvedTicket(event.ticketId));
+  },
 };
 
 /** Verarbeitet offene Outbox-Ereignisse in Reihenfolge ihrer Entstehung. */
@@ -104,13 +113,7 @@ export async function dispatchOutbox(limit = 100): Promise<{ processed: number; 
  * zugreifen darf –, sonst alle aktiven Administratoren.
  */
 async function recipientsFor(assigneeId: string | null, organizationId: string): Promise<string[]> {
-  if (assigneeId) {
-    const assignee = await prisma.user.findUnique({ where: { id: assigneeId }, include: { organizationAccess: { select: { organizationId: true } } } });
-    const hasAccess = assignee && (assignee.role === "ADMIN" || !assignee.restrictedToOrganizations || assignee.organizationAccess.some((a) => a.organizationId === organizationId));
-    if (assignee?.isActive && hasAccess) return [assigneeId];
-  }
-  const admins = await prisma.user.findMany({ where: { role: "ADMIN", isActive: true }, select: { id: true } });
-  return admins.map((a) => a.id);
+  return assigneeOrAdmins(prisma, assigneeId, organizationId);
 }
 
 /** Fällige Wiedervorlagen: benachrichtigen und wartende Tickets wieder öffnen. */
@@ -270,6 +273,10 @@ export const JOBS = {
   // KI-Suchindex: vorgemerkte Tickets und Wissensartikel einbetten (Azure OpenAI); aus, nicht eingerichtet oder Budget erreicht: ohne Wirkung.
   "ai.embeddings": { everyMs: 60_000, run: () => scheduledEmbeddings() },
   housekeeping: { everyMs: 60 * 60_000, run: () => housekeeping() },
+  // Auswertung: Erstreaktions- und Lösungszeit in Geschäftsminuten nachtragen (docs/AUSWERTUNG.md).
+  "reports.metrics": { everyMs: 5 * 60_000, run: () => processTicketMetrics() },
+  // Kontingent-Warnung bei 80 % und 100 % – je Vertrag, Periode und Schwelle einmal.
+  "quota.alerts": { everyMs: 15 * 60_000, run: () => processQuotaAlerts() },
 } satisfies Record<string, { everyMs: number; run: () => Promise<unknown> }>;
 
 export type JobName = keyof typeof JOBS;

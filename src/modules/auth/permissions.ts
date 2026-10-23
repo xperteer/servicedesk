@@ -31,11 +31,15 @@ export const PERMISSIONS = [
   "knowledge.write",
   /** Regeln (Automationen) und geteilte Makros verwalten (nur Administratoren); persönliche Makros: ticket.write. */
   "automation.manage",
+  /** Auswertung (Kennzahlen, Diagramme, CSV-Export) – immer beschränkt auf den eigenen Kundenumfang. */
+  "report.read",
+  /** Zufriedenheitsumfrage ein-/ausschalten, Text und Abstand festlegen (nur Administratoren). */
+  "survey.manage",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
 
-const AGENT: Permission[] = ["ticket.read", "ticket.write", "ticket.delete", "customer.read", "customer.write", "time.read", "time.write", "knowledge.write"];
+const AGENT: Permission[] = ["ticket.read", "ticket.write", "ticket.delete", "customer.read", "customer.write", "time.read", "time.write", "knowledge.write", "report.read"];
 
 export const ROLE_PERMISSIONS: Record<UserRole, ReadonlySet<Permission>> = {
   ADMIN: new Set(PERMISSIONS),

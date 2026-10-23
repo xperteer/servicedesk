@@ -56,6 +56,7 @@ export function NotificationsBell() {
                     if (unread > 0) markRead.mutate();
                     if (target?.kind === "ticket") router.push(`/tickets/${target.ticketNumber}`);
                     else if (target?.kind === "mail") router.push(`/mail?message=${encodeURIComponent(target.mailMessageId)}`);
+                    else if (target?.kind === "customer") router.push(`/customers/${encodeURIComponent(target.organizationId)}`);
                   }}
                   className="flex w-full gap-2.5 border-b border-line px-3 py-2.5 text-left last:border-b-0 hover:bg-surface-2 disabled:hover:bg-transparent pointer-coarse:py-3"
                 >

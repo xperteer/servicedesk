@@ -44,6 +44,7 @@ function OrganizationForm({ onOpenChange, organization, onCreated }: { open: boo
       technicalNotes: organization?.technicalNotes ?? "",
       isActive: organization?.isActive ?? true,
       isVip: organization?.isVip ?? false,
+      surveyOptOut: organization?.surveyOptOut ?? false,
     }),
     [organization],
   );
@@ -66,6 +67,7 @@ function OrganizationForm({ onOpenChange, organization, onCreated }: { open: boo
         technicalNotes: form.technicalNotes || null,
         isActive: form.isActive,
         isVip: form.isVip,
+        surveyOptOut: form.surveyOptOut,
       };
       if (organization) {
         // Gesperrte Felder gar nicht erst mitsenden.
@@ -120,6 +122,9 @@ function OrganizationForm({ onOpenChange, organization, onCreated }: { open: boo
       </div>
       <label className="flex items-center gap-2">
         <Checkbox checked={form.isVip} onChange={(e) => set("isVip", e.target.checked)} /> VIP-Kunde <span className="text-[12px] text-ink-3">(z. B. für Regeln: bevorzugte Zuweisung oder Priorität)</span>
+      </label>
+      <label className="flex items-center gap-2">
+        <Checkbox checked={form.surveyOptOut} onChange={(e) => set("surveyOptOut", e.target.checked)} /> Keine Zufriedenheitsumfragen <span className="text-[12px] text-ink-3">(nach dem Lösen erhalten Ansprechpartner keine Umfrage)</span>
       </label>
       {organization ? (
         <label className="flex items-center gap-2">

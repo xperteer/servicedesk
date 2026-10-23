@@ -7,6 +7,7 @@ import type {
   NotificationType,
   QuotaPeriod,
   RoundingMode,
+  SatisfactionRating,
   TicketChannel,
   TicketPriority,
   TicketStatus,
@@ -112,7 +113,14 @@ export const NOTIFICATION_TYPE_LABEL: Record<NotificationType, string> = {
   SCHEDULED_REPLY_PAUSED: "Geplante Antwort pausiert",
   SCHEDULED_REPLY_FAILED: "Geplante Antwort nicht gesendet",
   TEST: "Testbenachrichtigung",
+  SURVEY_UNSATISFIED: "Kunde unzufrieden",
+  QUOTA_WARNING: "Kontingent fast verbraucht",
 };
+
+/** Bewertungen der Zufriedenheitsumfrage (Arbeitsbereich, Umfrageseite, Kundenportal). */
+export const SATISFACTION_LABEL: Record<SatisfactionRating, string> = { SATISFIED: "Zufrieden", NEUTRAL: "Neutral", UNSATISFIED: "Unzufrieden" };
+export const SATISFACTION_EMOJI: Record<SatisfactionRating, string> = { SATISFIED: "😊", NEUTRAL: "😐", UNSATISFIED: "☹️" };
+export const SATISFACTION_ORDER: SatisfactionRating[] = ["SATISFIED", "NEUTRAL", "UNSATISFIED"];
 
 /**
  * Status aus Sicht des Kunden (Kundenportal). Interne Unterschiede – etwa „Wartet auf Dritte“ nach einer Weiterleitung
@@ -152,9 +160,12 @@ export const PORTAL_PRIORITY_LABEL: Record<TicketPriority, string> = {
  * Ziel einer Benachrichtigung in der Oberfläche: das Ticket – oder, bei E-Mails ohne Kundenzuordnung,
  * die E-Mail in der Zuordnungsliste. `null`: kein Ziel.
  */
-export function notificationTarget(n: { ticketNumber: number | null; mailMessageId?: string | null }): { kind: "ticket"; ticketNumber: number } | { kind: "mail"; mailMessageId: string } | null {
+export function notificationTarget(
+  n: { ticketNumber: number | null; mailMessageId?: string | null; organizationId?: string | null },
+): { kind: "ticket"; ticketNumber: number } | { kind: "mail"; mailMessageId: string } | { kind: "customer"; organizationId: string } | null {
   if (n.ticketNumber !== null) return { kind: "ticket", ticketNumber: n.ticketNumber };
   if (n.mailMessageId) return { kind: "mail", mailMessageId: n.mailMessageId };
+  if (n.organizationId) return { kind: "customer", organizationId: n.organizationId };
   return null;
 }
 

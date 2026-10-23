@@ -182,6 +182,13 @@ export const ticketFilterSchema = z
     due: z.enum(["overdue", "upcoming"]),
     createdFrom: isoDate,
     createdTo: isoDate,
+    /** Kanal (Auswertung → Tickets je Kanal). */
+    channel: z.array(z.enum(TicketChannel)),
+    /** Gelöst im Zeitraum (Auswertung → „Gelöst“). */
+    solvedFrom: isoDate,
+    solvedTo: isoDate,
+    /** Nur Tickets, die mindestens einmal wieder geöffnet wurden (Auswertung → Wiederöffnungsquote). */
+    reopened: z.boolean(),
     /** Seit mindestens N Tagen ohne Änderung */
     inactiveDays: z.number().int().min(1).max(3650),
     /** Zusammengeführte Tickets einschließen (Standard: ausgeblendet) */

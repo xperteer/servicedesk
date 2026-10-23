@@ -3,7 +3,7 @@ import type { Ctx } from "@/lib/context";
 import { prisma, type Db } from "@/lib/db";
 import { ValidationError, NotFoundError, AppError } from "@/lib/errors";
 import { audit } from "@/modules/audit/audit";
-import { canTriageMail, orgScopeWhere, requireUser } from "@/modules/auth/permissions";
+import { canTriageMail, orgIdWhere, orgScopeWhere, requireUser } from "@/modules/auth/permissions";
 import { deviceLabel, effectiveSettings, NOTIFICATION_PREFERENCES, resolveChannels, type NotificationSettingsInput } from "./preferences";
 import { assertPushEndpoint, webPushConfig } from "./push";
 import { staffMailAvailable } from "./staff-mail";
@@ -18,7 +18,7 @@ import { staffMailAvailable } from "./staff-mail";
  */
 export async function notify(
   db: Db,
-  input: { userId: string; type: NotificationType; title: string; body?: string | null; ticketId?: string | null; mailMessageId?: string | null; dedupeKey?: string | null },
+  input: { userId: string; type: NotificationType; title: string; body?: string | null; ticketId?: string | null; mailMessageId?: string | null; organizationId?: string | null; dedupeKey?: string | null },
   now = new Date(),
 ): Promise<boolean> {
   // Nacheinander: `db` ist oft eine Transaktion (eine Verbindung).
@@ -35,6 +35,7 @@ export async function notify(
         body: input.body?.slice(0, 500) ?? null,
         ticketId: input.ticketId ?? null,
         mailMessageId: input.mailMessageId ?? null,
+        organizationId: input.organizationId ?? null,
         dedupeKey: input.dedupeKey ?? null,
         inApp: channels.inApp,
         pushStatus: push ? "PENDING" : null,
@@ -57,6 +58,20 @@ export async function usersWithOrganizationAccess(db: Db, organizationId: string
   return users.map((u) => u.id);
 }
 
+/**
+ * Empfänger einer Benachrichtigung zu einem Ticket bzw. Kunden: der Bearbeiter – sofern er aktiv ist und auf den Kunden
+ * zugreifen darf –, sonst alle aktiven Administratoren.
+ */
+export async function assigneeOrAdmins(db: Db, assigneeId: string | null, organizationId: string): Promise<string[]> {
+  if (assigneeId) {
+    const assignee = await db.user.findUnique({ where: { id: assigneeId }, include: { organizationAccess: { select: { organizationId: true } } } });
+    const hasAccess = assignee && (assignee.role === "ADMIN" || !assignee.restrictedToOrganizations || assignee.organizationAccess.some((a) => a.organizationId === organizationId));
+    if (assignee?.isActive && hasAccess) return [assigneeId];
+  }
+  const admins = await db.user.findMany({ where: { role: "ADMIN", isActive: true }, select: { id: true } });
+  return admins.map((a) => a.id);
+}
+
 /** Aktive Benutzer mit vollem Kundenumfang – sie bearbeiten E-Mails, die (noch) keinem Kunden zugeordnet sind. */
 export async function usersWithFullAccess(db: Db): Promise<string[]> {
   const users = await db.user.findMany({ where: { isActive: true, OR: [{ role: "ADMIN" }, { restrictedToOrganizations: false }] }, select: { id: true } });
@@ -75,7 +90,13 @@ export async function listNotifications(ctx: Ctx) {
     userId: user.id,
     inApp: true,
     // Tickets im Papierkorb: ihre Benachrichtigungen ruhen (nach dem Wiederherstellen sind sie wieder da).
-    OR: [{ ticketId: null, mailMessageId: null }, { ticket: { is: { ...orgScopeWhere(ctx), deletedAt: null } } }, ...(canTriageMail(ctx) ? [{ ticketId: null, mailMessageId: { not: null } }] : [])],
+    // Benachrichtigungen zu einem Kunden ohne Ticket (Kontingent-Warnung): nur im Kundenumfang.
+    OR: [
+      { ticketId: null, mailMessageId: null, organizationId: null },
+      { ticket: { is: { ...orgScopeWhere(ctx), deletedAt: null } } },
+      { ticketId: null, mailMessageId: null, organization: { is: orgIdWhere(ctx) } },
+      ...(canTriageMail(ctx) ? [{ ticketId: null, mailMessageId: { not: null } }] : []),
+    ],
   };
   const [items, unread] = await Promise.all([
     prisma.notification.findMany({
@@ -97,6 +118,8 @@ export async function listNotifications(ctx: Ctx) {
       ticketSubject: n.ticket?.subject ?? null,
       /** Nur bei MAIL_UNASSIGNED: Kennung der E-Mail in der Zuordnungsliste (`GET /mail/messages/:id`). */
       mailMessageId: n.ticketId ? null : n.mailMessageId,
+      /** Nur bei Benachrichtigungen zu einem Kunden ohne Ticket (QUOTA_WARNING): Ziel ist die Kundenseite. */
+      organizationId: n.ticketId || n.mailMessageId ? null : n.organizationId,
       readAt: n.readAt,
       createdAt: n.createdAt,
     })),

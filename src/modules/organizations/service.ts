@@ -16,7 +16,7 @@ type OrgPatch = z.output<typeof updateOrganizationSchema>;
 type ContactData = z.output<typeof contactSchema>;
 type ContactPatch = z.output<typeof updateContactSchema>;
 
-const ORG_FIELDS = ["name", "customerNumber", "domains", "website", "phone", "address", "notes", "technicalNotes", "defaultHourlyRateCents", "isActive", "isVip"] as const;
+const ORG_FIELDS = ["name", "customerNumber", "domains", "website", "phone", "address", "notes", "technicalNotes", "defaultHourlyRateCents", "isActive", "isVip", "surveyOptOut"] as const;
 const CONTACT_FIELDS = ["firstName", "lastName", "email", "phone", "mobile", "position", "notes", "isPrimary", "isActive", "portalAccess", "portalSeesAllCompanyTickets"] as const;
 
 export async function listOrganizations(ctx: Ctx, query: { q?: string; includeInactive?: boolean } = {}) {
@@ -82,6 +82,8 @@ export async function getOrganization(ctx: Ctx, id: string) {
     isActive: org.isActive,
     /** VIP-Kunde (Bedingung in Regeln, Kennzeichen in der Oberfläche). */
     isVip: org.isVip,
+    /** Keine Zufriedenheitsumfragen an Ansprechpartner dieses Kunden. */
+    surveyOptOut: org.surveyOptOut,
     createdAt: org.createdAt,
     logo: organizationLogoInfo(org),
     /** Verknüpfung mit Lexware Office: Name, Anschrift und Telefon werden dort gepflegt (docs/LEXWARE.md). */

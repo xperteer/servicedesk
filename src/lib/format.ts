@@ -134,3 +134,23 @@ export function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   return ((parts[0]?.[0] ?? "") + (parts.length > 1 ? (parts.at(-1)?.[0] ?? "") : "")).toUpperCase() || "?";
 }
+
+/** Dauer in Minuten kompakt: „45 Min.“, „2 Std. 15 Min.“, ab 10 Stunden „12,5 Std.“ (Auswertung). */
+export function formatDuration(minutes: number | null | undefined): string {
+  if (minutes == null) return "–";
+  const m = Math.round(minutes);
+  if (m < 60) return `${m} Min.`;
+  if (m < 600) return m % 60 ? `${Math.floor(m / 60)} Std. ${m % 60} Min.` : `${m / 60} Std.`;
+  return `${(Math.round((m / 60) * 10) / 10).toLocaleString("de-DE")} Std.`;
+}
+
+/** Stunden mit einer Nachkommastelle aus Minuten: 135 → „2,3 h“. */
+export function formatHours(minutes: number | null | undefined): string {
+  if (minutes == null) return "–";
+  return `${(Math.round((minutes / 60) * 10) / 10).toLocaleString("de-DE")} h`;
+}
+
+/** Prozent mit höchstens einer Nachkommastelle: 66.7 → „66,7 %“. */
+export function formatPercent(value: number | null | undefined): string {
+  return value == null ? "–" : `${value.toLocaleString("de-DE", { maximumFractionDigits: 1 })} %`;
+}

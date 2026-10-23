@@ -111,6 +111,8 @@ export async function getMailMessage(ctx: Ctx, id: string) {
     direction: m.direction,
     /** Ausgang: automatische Eingangsbestätigung statt Antwort eines Mitarbeiters. */
     acknowledgement: m.isAcknowledgement,
+    /** Ausgang: Zufriedenheitsumfrage nach dem Lösen (die Links enthalten hier nur einen Platzhalter, nie das Token). */
+    survey: m.isSurvey,
     /** Weiterleitung an Dritte bzw. Antwort eines Weiterleitungsempfängers (gehört nicht zum Verlauf mit dem Kunden). */
     forward: m.isForward,
     status: m.status,

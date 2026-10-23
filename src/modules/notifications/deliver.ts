@@ -83,11 +83,21 @@ async function deliverOne(id: string, now: Date): Promise<Outcome> {
     if (!fullScope && !u.organizationAccess.some((a) => a.organizationId === n.ticket!.organizationId)) return skipAll("Kein Zugriff mehr auf das Ticket");
   } else if (n.mailMessageId && !fullScope) {
     return skipAll("Kein Zugriff auf nicht zugeordnete E-Mails");
+  } else if (n.organizationId && !fullScope && !u.organizationAccess.some((a) => a.organizationId === n.organizationId)) {
+    return skipAll("Kein Zugriff mehr auf den Kunden");
   }
   const quiet = quietDecision(now, u.notificationSettings, n.type, n.ticket?.priority);
   if (quiet.quiet) return skipAll(quiet.reason ?? "Ruhezeit");
 
-  const url = n.ticket ? `/tickets/${n.ticket.number}` : n.mailMessageId ? `/mail?message=${encodeURIComponent(n.mailMessageId)}` : n.type === "TEST" ? "/profile" : "/tickets";
+  const url = n.ticket
+    ? `/tickets/${n.ticket.number}`
+    : n.mailMessageId
+      ? `/mail?message=${encodeURIComponent(n.mailMessageId)}`
+      : n.organizationId
+        ? `/customers/${encodeURIComponent(n.organizationId)}`
+        : n.type === "TEST"
+          ? "/profile"
+          : "/tickets";
   const ticketLine = n.ticket ? truncate(`#${n.ticket.number} ${n.ticket.subject}`, 120) : null;
   const notes: string[] = [];
   let push: NotificationDelivery | null = n.pushStatus;
@@ -97,7 +107,7 @@ async function deliverOne(id: string, now: Date): Promise<Outcome> {
   if (push === "PENDING") {
     const payload: PushPayload = {
       title: n.title,
-      body: ticketLine ?? (n.mailMessageId ? "E-Mail-Eingang: E-Mail ohne Kundenzuordnung" : n.type === "TEST" ? (n.body ?? "") : ""),
+      body: ticketLine ?? (n.mailMessageId ? "E-Mail-Eingang: E-Mail ohne Kundenzuordnung" : n.type === "TEST" || n.organizationId ? (n.body ?? "") : ""),
       url,
       tag: n.ticket ? `sd-ticket-${n.ticket.number}` : `sd-${n.id}`,
     };
@@ -135,7 +145,7 @@ async function deliverOne(id: string, now: Date): Promise<Outcome> {
       notes.push("E-Mail-Anbindung pausiert");
     } else {
       try {
-        await sendStaffMail({ to: u.email, title: n.title, ticket: n.ticket ? { number: n.ticket.number, subject: n.ticket.subject } : null, url, note: n.type === "TEST" ? n.body : null }, `notification:${n.id}`);
+        await sendStaffMail({ to: u.email, title: n.title, ticket: n.ticket ? { number: n.ticket.number, subject: n.ticket.subject } : null, url, note: n.type === "TEST" || n.organizationId ? n.body : null }, `notification:${n.id}`);
         email = "SENT";
       } catch (err) {
         const transient = err instanceof GraphError && (err.kind === "throttled" || err.kind === "unavailable" || err.kind === "network");

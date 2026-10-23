@@ -12,6 +12,8 @@ import { storage } from "@/modules/attachments/storage";
 import { notify, usersWithOrganizationAccess } from "@/modules/notifications/service";
 import { toPrefixTsQuery } from "@/modules/search/service";
 import { addContactReply, contactTicketWhere, createTicketForContact, markSolvedByContact } from "@/modules/tickets/service";
+import { createPortalSurvey, getPortalSurvey, type SurveyPublicView } from "@/modules/survey/service";
+import { slaPromise } from "@/modules/tickets/sla-promise";
 import { MAX_PORTAL_FILES } from "./schemas";
 import { contactDisplayName } from "./session";
 
@@ -32,8 +34,11 @@ type Tx = Prisma.TransactionClient;
 
 const PAGE_SIZE = 25;
 
-/** Nachrichten, die der Kunde sehen darf: öffentlich, keine Weiterleitung, von Kunde, Mitarbeiter oder System (Eingangsbestätigung). */
-export const PORTAL_VISIBLE_COMMENT: Prisma.CommentWhereInput = { visibility: "PUBLIC", forward: null, authorType: { in: ["CONTACT", "AGENT", "SYSTEM"] } };
+/**
+ * Nachrichten, die der Kunde sehen darf: öffentlich, keine Weiterleitung, von Kunde, Mitarbeiter oder System
+ * (Eingangsbestätigung). Die E-Mail der Zufriedenheitsumfrage nicht – das Portal zeigt die Umfrage selbst an.
+ */
+export const PORTAL_VISIBLE_COMMENT: Prisma.CommentWhereInput = { visibility: "PUBLIC", forward: null, authorType: { in: ["CONTACT", "AGENT", "SYSTEM"] }, survey: { is: null } };
 
 function contactOf(ctx: Ctx): PortalContact {
   if (ctx.actorType !== "CONTACT" || !ctx.contact) throw new ForbiddenError();
@@ -118,6 +123,13 @@ export type PortalTicketDetail = {
   requestedPriority: TicketPriority | null;
   canReply: boolean;
   canMarkSolved: boolean;
+  /**
+   * Antwortzeit-Versprechen, solange noch keine Antwort des Supports vorliegt: Frist der ersten Reaktion (aus der SLA,
+   * Geschäftszeiten und Feiertage berücksichtigt) und die übliche Reaktionszeit in Worten. Sonst null.
+   */
+  expectedResponse: { dueAt: Date; firstResponse: string | null; businessHours: string | null } | null;
+  /** Zufriedenheitsumfrage zu diesem Ticket (nur die des angemeldeten Ansprechpartners); null ohne Umfrage. */
+  survey: SurveyPublicView | null;
   messages: {
     id: string;
     from: "customer" | "support";
@@ -129,6 +141,13 @@ export type PortalTicketDetail = {
     attachments: { id: string; fileName: string; mimeType: string; sizeBytes: number; inline: boolean }[];
   }[];
 };
+
+/** Antwortzeit-Versprechen: nur für offene Tickets ohne Antwort des Supports und mit Reaktionsfrist. */
+function expectedResponse(t: { status: string; firstRespondedAt: Date | null; firstResponseDueAt: Date | null; priority: TicketPriority; slaPolicy: Parameters<typeof slaPromise>[0] }) {
+  if (t.firstRespondedAt || !t.firstResponseDueAt || !["NEW", "OPEN", "PENDING", "WAITING_THIRD_PARTY", "ON_HOLD"].includes(t.status)) return null;
+  const promise = slaPromise(t.slaPolicy, t.priority);
+  return { dueAt: t.firstResponseDueAt, firstResponse: promise?.firstResponse ?? null, businessHours: promise?.businessHours ?? null };
+}
 
 /** Ein Ticket mit seinem öffentlichen Verlauf. Zusammengeführte Tickets verweisen auf ihr Zielticket. */
 export async function getPortalTicket(ctx: Ctx, number: number): Promise<PortalTicketDetail | { mergedInto: number }> {
@@ -144,6 +163,10 @@ export async function getPortalTicket(ctx: Ctx, number: number): Promise<PortalT
       solvedAt: true,
       closedAt: true,
       requestedPriority: true,
+      priority: true,
+      firstRespondedAt: true,
+      firstResponseDueAt: true,
+      slaPolicy: { include: { targets: true } },
       mergedInto: { select: { number: true, deletedAt: true } },
       contact: { select: { id: true, firstName: true, lastName: true } },
     },
@@ -182,6 +205,8 @@ export async function getPortalTicket(ctx: Ctx, number: number): Promise<PortalT
     requestedPriority: ticket.requestedPriority,
     canReply: ticket.status !== "CLOSED",
     canMarkSolved: ticket.status !== "SOLVED" && ticket.status !== "CLOSED",
+    expectedResponse: expectedResponse(ticket),
+    survey: await getPortalSurvey(ctx, ticket.number),
     messages: comments.map((c) => {
       const customer = c.authorType === "CONTACT";
       const inbound = c.mailMessages[0]?.direction === "INBOUND" ? c.mailMessages[0] : null;
@@ -306,6 +331,8 @@ export async function markSolvedInPortal(ctx: Ctx, number: number, now = new Dat
   const contact = contactOf(ctx);
   return inTransaction(prisma, async (tx) => {
     const ticket = await markSolvedByContact(tx, ctx, number, now);
+    // Zufriedenheitsumfrage direkt im Portal (ohne E-Mail), sofern eingeschaltet und der Kunde nicht ausgenommen ist.
+    await createPortalSurvey(tx, ticket.id, now);
     for (const userId of await recipients(tx, ticket.organizationId, ticket.assigneeId)) {
       await notify(tx, { userId, type: "TICKET_SOLVED_BY_CUSTOMER", title: "Vom Kunden als gelöst markiert", body: `${contact.name}: ${ticket.subject}`, ticketId: ticket.id, dedupeKey: `portal-solved:${ticket.id}:${now.getTime()}:${userId}` });
     }

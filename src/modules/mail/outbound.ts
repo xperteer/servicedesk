@@ -7,6 +7,7 @@ import { readAttachmentData } from "@/modules/attachments/service";
 import { audit } from "@/modules/audit/audit";
 import { assertCan, assertOrgAccess, orgScopeWhere } from "@/modules/auth/permissions";
 import { emit } from "@/modules/events/outbox";
+import { surveyMailBodyForSend } from "@/modules/survey/service";
 import { notify } from "@/modules/notifications/service";
 import { assertNotInTrash } from "@/modules/tickets/trash";
 import { parseStoredRecipients } from "./addresses";
@@ -150,11 +151,11 @@ async function createDraftForThread(client: GraphMailClient, message: OutboundMe
 }
 
 /**
- * Zusätzliche Kopfzeilen: Eingangsbestätigungen und Erinnerungen einer Regel bitten den Empfänger, nicht automatisch
- * zu antworten.
+ * Zusätzliche Kopfzeilen: Eingangsbestätigungen, Zufriedenheitsumfragen und Erinnerungen einer Regel bitten den
+ * Empfänger, nicht automatisch zu antworten.
  */
-function extraHeadersFor(message: { isAcknowledgement: boolean; comment?: { ruleName: string | null } | null }) {
-  return message.isAcknowledgement || message.comment?.ruleName ? [AUTO_RESPONSE_SUPPRESS_HEADER] : [];
+function extraHeadersFor(message: { isAcknowledgement: boolean; isSurvey?: boolean; comment?: { ruleName: string | null } | null }) {
+  return message.isAcknowledgement || message.isSurvey || message.comment?.ruleName ? [AUTO_RESPONSE_SUPPRESS_HEADER] : [];
 }
 
 async function postpone(messageId: string, until: Date): Promise<void> {
@@ -198,9 +199,11 @@ async function runDelivery(client: GraphMailClient, message: OutboundMessage, no
     }
   }
 
+  // Zufriedenheitsumfrage: Das Token der Bewertungslinks entsteht erst hier – gespeichert ist nur ein Platzhalter.
+  const bodyHtml = message.isSurvey ? await surveyMailBodyForSend(message) : message.bodyHtml;
   const content: GraphDraftContent = {
     subject: message.subject,
-    bodyHtml: wrapMailDocument(message.bodyHtml),
+    bodyHtml: wrapMailDocument(bodyHtml),
     to: parseStoredRecipients(message.toRecipients),
     cc: parseStoredRecipients(message.ccRecipients),
   };
@@ -425,6 +428,7 @@ export async function listOutboundMessages(ctx: Ctx, query: { status: "FAILED" |
       createdAt: true,
       commentId: true,
       isAcknowledgement: true,
+      isSurvey: true,
       isForward: true,
       ticket: { select: { id: true, number: true, subject: true, status: true, organization: { select: { id: true, name: true } } } },
     },
@@ -446,6 +450,8 @@ export async function listOutboundMessages(ctx: Ctx, query: { status: "FAILED" |
       commentId: m.commentId,
       /** Automatische Eingangsbestätigung statt Antwort eines Mitarbeiters. */
       acknowledgement: m.isAcknowledgement,
+      /** Zufriedenheitsumfrage nach dem Lösen. */
+      survey: m.isSurvey,
       /** Weiterleitung an Dritte statt Antwort an den Kunden. */
       forward: m.isForward,
       ticket: m.ticket,

@@ -23,6 +23,7 @@ import { notifyMentions } from "./mentions";
 import { pauseScheduledRepliesForCustomerMessage } from "./scheduled-pause";
 import { listScheduledReplies } from "./scheduled-list";
 import { assertNotInTrash, purgeDate } from "./trash";
+import { ticketSurveyView } from "@/modules/survey/view";
 import type { bulkUpdateSchema, CommentKind, createCommentSchema, createTicketSchema, forwardTicketSchema, TicketFilter, TicketSortField, updateTicketSchema } from "./schemas";
 import { addBusinessMinutes, businessMinutesBetween, slaState, type SlaPolicyLike } from "./sla";
 
@@ -139,6 +140,7 @@ const timelineMailSelect = {
   lastError: true,
   nextAttemptAt: true,
   isAcknowledgement: true,
+  isSurvey: true,
   isForward: true,
 } satisfies Prisma.MailMessageSelect;
 
@@ -167,6 +169,8 @@ function toTimelineMail(m: Prisma.MailMessageGetPayload<{ select: typeof timelin
     status: m.status,
     /** Automatische Eingangsbestätigung (Nachricht des Systems) statt Antwort eines Mitarbeiters. */
     acknowledgement: m.isAcknowledgement,
+    /** Zufriedenheitsumfrage nach dem Lösen (Nachricht des Systems). */
+    survey: m.isSurvey,
     /** Weiterleitung an Dritte (nicht an den Kunden). */
     forward: m.isForward,
     statusReason: m.statusReason,
@@ -238,6 +242,7 @@ export async function getTicket(ctx: Ctx, ref: string) {
       linksOut: { where: { target: { deletedAt: null } }, include: { target: { select: { id: true, number: true, subject: true, status: true, organizationId: true, organization: { select: { name: true } } } } } },
       linksIn: { where: { source: { deletedAt: null } }, include: { source: { select: { id: true, number: true, subject: true, status: true, organizationId: true, organization: { select: { name: true } } } } } },
       deletedBy: { select: { id: true, name: true } },
+      survey: true,
     },
   });
   if (!t) throw new NotFoundError("Ticket");
@@ -311,6 +316,10 @@ export async function getTicket(ctx: Ctx, ref: string) {
     },
     lastCustomerMessageAt: t.lastCustomerMessageAt,
     lastAgentReplyAt: t.lastAgentReplyAt,
+    /** Zufriedenheitsumfrage (nur intern): Bewertung, Kommentar des Kunden und Zeitpunkte; null ohne Umfrage. */
+    survey: ticketSurveyView(t.survey),
+    /** Wie oft das Ticket aus „Gelöst“ wieder geöffnet wurde (Auswertung). */
+    reopenCount: t.reopenCount,
     createdAt: t.createdAt,
     updatedAt: t.updatedAt,
   };
@@ -335,7 +344,7 @@ export async function getTimeline(ctx: Ctx, ref: string) {
     prisma.auditLog.findMany({
       where: {
         ticketId: ticket.id,
-        action: { in: ["ticket.create", "ticket.update", "ticket.merge", "ticket.link", "ticket.unlink", "ticket.followup_due", "ticket.auto_close", "ticket.delete", "ticket.restore", "time_entry.create", "time_entry.approve", "mail.assign", "mail.retry", "mail.delivery_failed", "rule.notify", "macro.apply"] },
+        action: { in: ["ticket.create", "ticket.update", "ticket.merge", "ticket.link", "ticket.unlink", "ticket.followup_due", "ticket.auto_close", "ticket.delete", "ticket.restore", "time_entry.create", "time_entry.approve", "mail.assign", "mail.retry", "mail.delivery_failed", "rule.notify", "macro.apply", "survey.respond"] },
       },
       orderBy: { at: "asc" },
       include: { actor: { select: { id: true, name: true } }, actorContact: { select: { firstName: true, lastName: true } } },
@@ -735,12 +744,23 @@ async function applyTicketPatch(tx: Tx, ctx: Ctx, ticket: CoreTicket, patch: Tic
       recomputeSla = true;
     }
     if (!wasPaused && willPause) data.slaPausedAt = now;
-    if (status === "SOLVED") data.solvedAt = now;
+    // Auswertung: Die Lösungszeit in Geschäftsminuten berechnet der Job `reports.metrics` neu, sobald sich `solvedAt` ändert.
+    if (status === "SOLVED") {
+      data.solvedAt = now;
+      data.resolutionBusinessMinutes = null;
+    }
     if (status === "CLOSED") {
       data.closedAt = now;
-      if (!ticket.solvedAt) data.solvedAt = now;
+      if (!ticket.solvedAt) {
+        data.solvedAt = now;
+        data.resolutionBusinessMinutes = null;
+      }
     }
-    if (ticket.status === "SOLVED" && status !== "CLOSED") data.solvedAt = null;
+    if (ticket.status === "SOLVED" && status !== "CLOSED") {
+      data.solvedAt = null;
+      data.resolutionBusinessMinutes = null;
+      data.reopenCount = { increment: 1 };
+    }
     if ((status === "SOLVED" || status === "CLOSED") && ticket.followUpAt && patch.followUpAt === undefined) {
       data.followUpAt = null;
       data.followUpNote = null;
@@ -1175,10 +1195,10 @@ export async function addSystemNote(tx: Tx, ticket: { id: string; subject: strin
  * Sie ist keine Antwort eines Mitarbeiters: Erste Reaktion (SLA), letzte Antwort, Status und Bearbeiter bleiben
  * unverändert. Der Standardtext kommt nicht in den Suchindex – er stünde sonst in jedem Ticket.
  */
-export async function addAcknowledgementComment(tx: Tx, ticket: { id: string; organizationId: string }, bodyHtml: string, now: Date) {
+export async function addAcknowledgementComment(tx: Tx, ticket: { id: string; organizationId: string }, bodyHtml: string, now: Date, what = "der Eingangsbestätigung") {
   const clean = sanitizeRichText(bodyHtml);
   const bodyText = htmlToText(clean);
-  if (!bodyText) throw new ValidationError("Der Text der Eingangsbestätigung ist leer.");
+  if (!bodyText) throw new ValidationError(`Der Text ${what} ist leer.`);
   return tx.comment.create({
     data: { ticketId: ticket.id, organizationId: ticket.organizationId, visibility: "PUBLIC", authorType: "SYSTEM", bodyHtml: clean, bodyText, createdAt: now },
     select: { id: true, bodyHtml: true },

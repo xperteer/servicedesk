@@ -48,6 +48,10 @@ export function buildTicketWhere(
 
   if (filter.createdFrom) and.push({ createdAt: { gte: new Date(filter.createdFrom) } });
   if (filter.createdTo) and.push({ createdAt: { lte: new Date(filter.createdTo) } });
+  if (filter.solvedFrom) and.push({ solvedAt: { gte: new Date(filter.solvedFrom) } });
+  if (filter.solvedTo) and.push({ solvedAt: { lte: new Date(filter.solvedTo) } });
+  if (filter.channel?.length) and.push({ channel: { in: filter.channel } });
+  if (filter.reopened) and.push({ reopenCount: { gt: 0 } });
   if (filter.inactiveDays) and.push({ updatedAt: { lte: new Date(now.getTime() - filter.inactiveDays * 86_400_000) } });
 
   if (filter.followUp === "due") and.push({ followUpAt: { lte: now } });
