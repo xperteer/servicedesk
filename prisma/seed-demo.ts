@@ -20,6 +20,7 @@ import { createMacro } from "../src/modules/automation/macros";
 import { macroSchema, ruleSchema } from "../src/modules/automation/schemas";
 import { createRule } from "../src/modules/automation/service";
 import { seedBase } from "./seed";
+import { seedDemoHistory } from "./seed-demo-history";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -516,6 +517,12 @@ async function main() {
       const at = new Date(Math.min(Date.now() - 30_000, createdAt.getTime() + (lastMessageHours + 0.5) * HOUR));
       await updateTicket(creator, ticket.id, { status: t.finalStatus }, at);
     }
+  }
+
+  // Verlauf der letzten 90 Tage für die Auswertung (abschaltbar mit SEED_DEMO_HISTORY=0).
+  if (process.env.SEED_DEMO_HISTORY !== "0") {
+    const history = await seedDemoHistory({ ctxOf, orgIds, contactIds });
+    console.log(`Verlauf für die Auswertung: ${history.tickets} Tickets, ${history.surveys} Umfragen.`);
   }
 
   // Beispiel für verknüpfte Tickets: beide Zertifikatsthemen hängen zusammen.

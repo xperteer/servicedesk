@@ -60,7 +60,8 @@ function startWorker(): Promise<void> {
     await queue.obliterate({ force: true });
     await new Promise<void>((resolve, reject) => {
       const child = spawn(process.execPath, ["--import", "tsx", "src/worker/main.ts"], {
-        env: { ...process.env, ...appEnv(), ...mailEnv(), APP_URL: E2E.baseURL, LOG_LEVEL: "info", LOG_PRETTY: "false", SD_SERVICE_NAME: "worker" },
+        // Wie die Anwendung mit eigenem Host des Portals: Der Worker bildet die Links der Zufriedenheitsumfrage.
+        env: { ...process.env, ...appEnv(), ...mailEnv(), APP_URL: E2E.baseURL, PORTAL_HOSTNAME: E2E.portalHostname, LOG_LEVEL: "info", LOG_PRETTY: "false", SD_SERVICE_NAME: "worker" },
         stdio: ["ignore", "pipe", "pipe"],
       });
       worker = child;
