@@ -25,6 +25,7 @@ Codes (Kundenportal: eigene Schnittstelle, siehe [Kundenportal](#kundenportal)):
 | `POST /tickets/:id/merge` | In `targetTicketId` zusammenführen | `ticket.write` |
 | `POST /tickets/:id/links`, `DELETE /tickets/:id/links/:linkId` | Verknüpfung anlegen, entfernen | `ticket.write` |
 | `POST /tickets/bulk` | Massenänderung für bis zu 200 Tickets | `ticket.write` |
+| `POST /tickets/:id/macro`, `POST /tickets/bulk-macro` | Makro anwenden (einzeln bzw. für bis zu 200 Tickets) – siehe [Regeln und Makros](#regeln-und-makros) | `ticket.write` |
 | `DELETE /tickets/:id` | In den Papierkorb verschieben. Antwort `{ id, number, deletedAt, purgeAt }`. 409, wenn das Ticket Zeitbuchungen oder Timer hat, gerade eine E-Mail gesendet wird oder es schon im Papierkorb liegt | `ticket.delete` |
 | `POST /tickets/:id/restore` | Aus dem Papierkorb wiederherstellen. Antwort `{ id, number }`; 409, wenn es nicht im Papierkorb liegt | `ticket.delete` |
 | `POST /tickets/:id/purge` | Aus dem Papierkorb sofort endgültig löschen. Antwort `{ id, number }`; 409, wenn es nicht im Papierkorb liegt | `ticket.purge` (Administratoren) |
@@ -628,6 +629,34 @@ Alle Routen verlangen `ai.manage` (nur Administratoren).
 **`GET /admin/ai/costs`** liefert `{ month, currency, budget, totals, byPurpose[], byModel[], topCustomers[], months[] }`; `totals` und jede Zeile haben `calls`, `errors`, `inputTokens`, `outputTokens`, `costMicros` (Millionstel der Währung, nur Aufrufe mit Preis in der eingestellten Währung) und `unpricedCalls`; `months` sind die letzten 12 Monate mit `calls` und `costMicros`.
 
 `GET /meta` enthält `ai: { enabled, llm, semanticSearch }` (ohne Kundenbezug geprüft) – für die Oberfläche.
+
+## Regeln und Makros
+
+Fachliche Beschreibung, Schutzmechanismen und Beispiele: [AUTOMATIONEN.md](AUTOMATIONEN.md). Die verbindlichen Schemata stehen in `src/modules/automation/schemas.ts` (`ruleSchema`, `conditionSchema`, `ruleActionSchema`, `timeTriggerSchema`, `macroSchema`, `macroActionsSchema`).
+
+| Methode und Pfad | Zweck | Berechtigung |
+|---|---|---|
+| `GET /admin/rules` | Regeln in Ausführungsreihenfolge, je mit `invalid` (Grund, falls die gespeicherte Regel nicht mehr gültig ist – sie wird dann nicht ausgeführt) und `recent: { applied, skipped, failed }` (letzte 7 Tage) | `automation.manage` |
+| `POST /admin/rules` | Regel anlegen: `{ name, description?, isActive?, trigger, triggerConfig?, conditions?, actions, allowCustomerEmail?, allowAutoSolve? }` – neue Regeln ohne `isActive` sind ausgeschaltet. 201 `{ id }` | `automation.manage` |
+| `PATCH /admin/rules/:id` | Teiländerung (z. B. nur `{ isActive }`); geprüft wird die vollständige Regel nach der Änderung | `automation.manage` |
+| `DELETE /admin/rules/:id` | Löschen (das Ausführungsprotokoll entfällt; Nachrichten der Regel bleiben mit ihrem Namen im Verlauf) | `automation.manage` |
+| `POST /admin/rules/:id/duplicate` | Kopie direkt hinter dem Original – ausgeschaltet und ohne Freigaben. 201 `{ id }` | `automation.manage` |
+| `POST /admin/rules/reorder` | `{ ids }` – alle Regeln genau einmal in der neuen Reihenfolge (sonst 400) | `automation.manage` |
+| `POST /admin/rules/test` | „Testen“ ohne Wirkung: `{ ticket: "<Nummer oder ID>", ruleId?, rule: { trigger, actions, … } }` → `{ ticket, eligible, conditions: [{ group, index, matched }], conditionsMatched, time: { anchor, dueAt, due, alreadyExecuted } \| null, wouldRun, steps: [{ type, outcome: "apply" \| "noop" \| "skip", detail }], notes }` | `automation.manage` |
+| `GET /admin/rules/:id/executions` | Die 50 jüngsten Ausführungen: `{ id, at, status: APPLIED \| SKIPPED \| FAILED, trigger, ticketNumber, ticketSubject, summary[], error }` | `automation.manage` |
+| `GET /admin/rules/options` | Auswahllisten des Editors: Kunden, Kategorien, Mitarbeiter, SLA-Richtlinien, Antwortvorlagen | `automation.manage` |
+| `GET /macros[?all=1]` | Eigene und geteilte Makros (`shared`, `canEdit`, `actions`); ohne `all` nur aktive | `ticket.write` |
+| `POST /macros`, `PATCH/DELETE /macros/:id` | Makro anlegen/ändern/löschen: `{ name, description?, shared?, isActive?, actions }`. Geteilte (`shared: true`) nur mit `automation.manage`; fremde persönliche Makros: 404 | `ticket.write` |
+| `POST /tickets/:id/macro` | Makro anwenden: `{ macroId }` → `{ ticketId, ticketNumber, macro, changed[], summary[], undo, undoComplete, draft: { kind: "PUBLIC_REPLY" \| "INTERNAL_NOTE", html } \| null }`. Feldänderungen in **einem** Audit-Eintrag (`ticket.update` mit `metadata.source = "macro"`, nur Text: `macro.apply`); der Text wird **nicht** gespeichert oder gesendet. `undo` ist der Änderungssatz für `PATCH /tickets/:id` („Rückgängig“; „Neu“ lässt sich nicht wiederherstellen → `undoComplete: false`). Geschlossene Tickets: 409 | `ticket.write` |
+| `POST /tickets/bulk-macro` | `{ macroId, ticketIds }` (1–200) – nur Feldänderungen, je Ticket einzeln. Antwort `{ updated, skipped: { id, reason }[], textSkipped }` | `ticket.write` |
+
+**Bedingungen** (`conditions: { all: [], any: [] }` – alle aus `all` und mindestens eine aus `any`, falls vorhanden): `organization` (`in`/`not_in`), `contactEmail` (`equals_any`, `domain_any`, `missing`), `subject` und `text` (`contains_any`/`contains_none`, Wortliste ohne Rücksicht auf Groß- und Kleinschreibung; `text` = auslösende Kundennachricht bzw. Anfrage), `channel`, `status`, `priority`, `category` (inkl. `none`), `tags` (`has_any`, `has_all`, `has_none`), `assignee` (`set`, `empty`, `in`, `not_in`), `contract` (`exists`, `none`, `sla_in` mit SLA-Richtlinien), `businessHours` und `vip` (`is` mit `value: true|false`).
+
+**Aktionen** (`actions`, 1–20): `SET_PRIORITY`, `SET_CATEGORY`, `ADD_TAGS`, `REMOVE_TAGS`, `ASSIGN` (`mode: USER | ROUND_ROBIN | LEAST_OPEN | UNASSIGN`, `pool` = Mitarbeiter-IDs, leer = alle mit Zugriff), `SET_STATUS` (`OPEN`, `PENDING`, `WAITING_THIRD_PARTY`, `ON_HOLD`, `SOLVED` – nie `NEW` oder `CLOSED`; `SOLVED` nur bei `TIME_ELAPSED` mit `STATUS_SINCE`/`PENDING` und `allowAutoSolve`), `ADD_NOTE` (`bodyHtml`), `NOTIFY` (`recipients: ASSIGNEE | USERS`, `userIds`, `message`), `EMAIL_CUSTOMER` (`templateId`; nur bei `TIME_ELAPSED`, gesendet nur mit `allowCustomerEmail`).
+
+**Zeitbasierte Auslöser** (`trigger: "TIME_ELAPSED"`, `triggerConfig.time`): `STATUS_SINCE` (`status`, `amount`, `unit`), `CUSTOMER_WAITING`, `NO_CUSTOMER_REPLY`, `NO_ACTIVITY` (je `amount`, `unit`: `MINUTES`, `HOURS`, `DAYS`, `BUSINESS_DAYS`), `SLA_DUE_IN` (`amount`, `unit`: `MINUTES`/`HOURS`), `FOLLOW_UP_DUE`. Bei `TICKET_UPDATED` schränkt `triggerConfig.fields` auf Felder ein (`status`, `priority`, `assigneeId`, `categoryId`, `tags`, `contactId`, `contractId`, `dueAt`, `followUpAt`, `subject`).
+
+Im Verlauf (`GET /tickets/:id/timeline`) tragen Nachrichten einer Regel `rule: { id, name }` (`id` ist `null`, wenn die Regel gelöscht wurde); Änderungen einer Regel haben `metadata.source = "rule"` mit `ruleId` und `ruleName` und als `actorName` „Regel „…““; zusätzlich die Aktionen `rule.notify` und `macro.apply`. `GET /organizations/:id` und `GET /tickets/:id` (unter `organization`) liefern `isVip`; `PATCH /organizations/:id` nimmt `isVip`. Benachrichtigungsart `RULE_NOTIFICATION`.
 
 ## Kundenportal
 

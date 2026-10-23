@@ -327,6 +327,8 @@ Ist sie eingeschaltet („Verwaltung“ → „E-Mail“ → „Eingangsbestäti
 - **Im Ticket** steht sie als öffentliche Nachricht des Systems mit dem Vermerk **„Eingangsbestätigung · automatisch per E-Mail“** und dem Stand des Versands. Sie ist **keine Antwort**: Status, Bearbeiter, „Erste Antwort“ und die SLA-Fristen bleiben unverändert. Im Suchindex steht ihr Text nicht.
 - **Fehlschläge** werden wiederholt wie bei Antworten (Abschnitt 6.4) und stehen unter „E-Mail-Eingang“ → „Ausgang“ mit dem Vermerk „Eingangsbestätigung“. Eine Benachrichtigung erhält nur der Bearbeiter des Tickets, falls es schon einen gibt.
 
+**Erinnerungen durch Regeln** (z. B. „Wartet auf Kunde seit 3 Werktagen“) nutzen denselben Versandweg wie Antworten – mit Signatur, Betreff mit Ticketkennung und `X-Auto-Response-Suppress: All` –, gehen nur an den Ansprechpartner des Tickets und nur, wenn ein Administrator den E-Mail-Versand für genau diese Regel freigegeben hat. Im Verlauf stehen sie als „Automatisch gesendet (Regel „…“)“; Einzelheiten und Schutzregeln: [AUTOMATIONEN.md](AUTOMATIONEN.md), Abschnitt 4.
+
 ### 6.7 Weiterleitung an Dritte
 
 Manche Anfragen muss jemand außerhalb des Kunden prüfen – etwa der Support eines Softwareherstellers. Dafür gibt es im Ticket „Weiterleiten“ (Kurzanleitung in Abschnitt 11.6).

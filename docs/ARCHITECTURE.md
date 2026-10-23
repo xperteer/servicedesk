@@ -1,6 +1,6 @@
 # Architektur
 
-Stand: Phase 3 (Helpdesk-Kern, E-Mail-Anbindung über Microsoft Graph, KI-Kern). Dieses Dokument beschreibt, wie die Anwendung aufgebaut ist, welche Regeln wo durchgesetzt werden und an welchen Stellen die Phasen 4–5 andocken. Die E-Mail-Anbindung hat einen eigenen Abschnitt (9); ihre Einrichtung und ihr Betrieb stehen in [MAIL.md](MAIL.md). Die KI-Funktionen beschreibt Abschnitt 13, Einrichtung und Datenschutz [AI.md](AI.md); das Kundenportal Abschnitt 14, Einrichtung und Betrieb [PORTAL.md](PORTAL.md).
+Stand: Phase 3 (Helpdesk-Kern, E-Mail-Anbindung über Microsoft Graph, KI-Kern). Dieses Dokument beschreibt, wie die Anwendung aufgebaut ist, welche Regeln wo durchgesetzt werden und an welchen Stellen die Phasen 4–5 andocken. Die E-Mail-Anbindung hat einen eigenen Abschnitt (9); ihre Einrichtung und ihr Betrieb stehen in [MAIL.md](MAIL.md). Die KI-Funktionen beschreibt Abschnitt 13, Einrichtung und Datenschutz [AI.md](AI.md); das Kundenportal Abschnitt 14, Einrichtung und Betrieb [PORTAL.md](PORTAL.md); Regeln und Makros Abschnitt 15, ausführlich [AUTOMATIONEN.md](AUTOMATIONEN.md).
 
 ## 1. Überblick
 
@@ -51,6 +51,7 @@ Jede Service-Funktion erhält als erstes Argument einen `Ctx` (`src/lib/context.
 | `lexware` | Kundenabgleich Lexware Office → ServiceDesk: Adapter für die Public API (nur lesend), Abbildung, Abgleich, Einstellungen mit verschlüsseltem API-Schlüssel (Abschnitt 12) | `client.ts`, `mapping.ts`, `sync.ts`, `admin.ts` |
 | `ai` | KI-Gateway: Anbieter (Bedrock, Anthropic, Azure OpenAI), Zulässigkeit, Protokoll und Kosten, Prompts, Datensparsamkeit, Ticket-Analyse, Embeddings, Verwaltung (Abschnitt 13) | `gateway.ts`, `providers.ts`, `policy.ts`, `prompt.ts`, `analysis.ts`, `indexing.ts`, `admin.ts` |
 | `knowledge` | Wissensartikel und KI-Entwurf aus einem Ticket (Abschnitt 13) | `service.ts`, `draft.ts` |
+| `automation` | Regeln (Auslöser, Bedingungen, Aktionen; Ereignisse und Zeitjob), Ausführungsprotokoll, Testen, Makros (Abschnitt 15) | `schemas.ts`, `evaluate.ts`, `plan.ts`, `engine.ts`, `service.ts`, `macros.ts` |
 | `portal` | Kundenportal: Anmeldung mit Geschäftskonten (mehrere Mandanten), Zuordnung zu Ansprechpartnern, eigene Sitzungen, Sichtbarkeit, Tickets und Wissen aus Kundensicht (Abschnitt 14) | `entra.ts`, `login.ts`, `session.ts`, `api.ts`, `service.ts` |
 | `worker` | Hintergrundjobs | `jobs.ts`, `main.ts` |
 
@@ -83,7 +84,7 @@ erDiagram
   User ||--o{ UserOrganizationAccess : Kundenzugriff
 ```
 
-Querschnittstabellen: `AuditLog`, `OutboxEvent`, `Notification`, `SearchDocument`, `TicketView`, `LexwareSettings` (Abschnitt 12), die Tabellen der KI `AiSettings`, `AiModelPrice`, `AiCall`, `TicketAnalysis`, `AiFeedback` und `KnowledgeArticle` (Abschnitt 13). Die Tabellen der E-Mail-Anbindung (`Mailbox`, `MailMessage`, `MailSyncState`, `ReplyTemplate`) zeigt Abschnitt 9.
+Querschnittstabellen: `AuditLog`, `OutboxEvent`, `Notification`, `SearchDocument`, `TicketView`, `LexwareSettings` (Abschnitt 12), die Tabellen der KI `AiSettings`, `AiModelPrice`, `AiCall`, `TicketAnalysis`, `AiFeedback` und `KnowledgeArticle` (Abschnitt 13), `AutomationRule`, `AutomationRuleExecution` und `Macro` (Abschnitt 15). Die Tabellen der E-Mail-Anbindung (`Mailbox`, `MailMessage`, `MailSyncState`, `ReplyTemplate`) zeigt Abschnitt 9.
 
 Geldbeträge werden in Cent, Zeiten in Minuten gespeichert. Zeitbuchungen halten den zum Buchungszeitpunkt gültigen Stundensatz als Momentaufnahme fest, damit spätere Vertragsänderungen bereits gebuchte Leistungen nicht verändern.
 
@@ -108,8 +109,10 @@ Fachliche Kernregeln sind doppelt abgesichert: in der Service-Schicht (mit verst
 | Von E-Mails endgültig gelöschter Tickets bleiben nur Kennungen | Endgültiges Löschen (`trash.ts`) | CHECK `MailMessage_purged_has_no_ticket` |
 | Höchstens ein Standardvertrag je Kunde, eine Standard-SLA-Richtlinie | Umschalten im Service | Partielle Unique-Indizes |
 | Für Kunden mit ausgeschalteter KI-Verarbeitung gibt es keine Embeddings; Umschalten entfernt sie sofort | Gateway und Job `ai.embeddings` (Abschnitt 13) | Trigger `SearchDocument_embedding_guard`, `Organization_ai_policy` |
+| Regeln lösen keine Regeln aus; jede Ausführung genau einmal | `causedByRuleId` an den Ereignissen einer Regel, Einmal-Schlüssel je Ereignis bzw. Zeitraum, Obergrenze je Ticket (Abschnitt 15) | Unique-Index `AutomationRuleExecution_dedupeKey_key` |
+| Nachrichten einer Regel stammen immer vom System | `addRuleComment` | CHECK `Comment_rule_is_system` |
 
-Trigger, CHECK-Constraints und partielle Indizes stehen in der Migration `20261012170100_integrity_and_search`, die der E-Mail-Anbindung in `20261013160000_mail`, die des Papierkorbs in `20261015120000_ticket_trash`, die der KI in `20261017090000_ai_core`, die der Weiterleitung an Dritte in `20261018090000_forward`, die des Kundenportals in `20261019090000_customer_portal` – weil sie sich im Prisma-Schema nicht ausdrücken lassen.
+Trigger, CHECK-Constraints und partielle Indizes stehen in der Migration `20261012170100_integrity_and_search`, die der E-Mail-Anbindung in `20261013160000_mail`, die des Papierkorbs in `20261015120000_ticket_trash`, die der KI in `20261017090000_ai_core`, die der Weiterleitung an Dritte in `20261018090000_forward`, die des Kundenportals in `20261019090000_customer_portal`, die der Regeln in `20261023090000_automationen` – weil sie sich im Prisma-Schema nicht ausdrücken lassen.
 
 ### Ticketstatus
 
@@ -119,7 +122,7 @@ Status: Neu, Offen, Wartet auf Kunde, Wartet auf Dritte, Zurückgestellt, Gelös
 - „Geschlossen“ ist endgültig: keine Änderungen und keine öffentlichen Antworten mehr; interne Notizen und Zeitbuchungen bleiben möglich. Für neue Anliegen gibt es Folgetickets mit Verknüpfung. Die Oberfläche fragt vor dem Schließen nach.
 - Ein gelöstes Ticket lässt sich wieder öffnen, solange es nicht geschlossen ist.
 
-Automatik: Zuweisung oder öffentliche Antwort macht aus „Neu“ „Offen“. Wer antwortet oder ein nicht zugewiesenes Ticket löst, übernimmt es. Eine Kundennachricht – von Hand erfasst oder per E-Mail eingegangen – öffnet wartende, zurückgestellte und gelöste Tickets wieder. Die Antwort eines Dritten auf eine Weiterleitung öffnet nur Tickets im Status „Wartet auf Dritte“ wieder (MAIL.md, Abschnitt 6.7). Lösen oder Schließen entfernt eine offene Wiedervorlage. Gelöste Tickets schließt der Worker nach `AUTO_CLOSE_SOLVED_AFTER_DAYS` Tagen.
+Jeder Statuswechsel setzt `statusChangedAt` (Bezugspunkt zeitbasierter Regeln, Abschnitt 15). Automatik: Zuweisung oder öffentliche Antwort macht aus „Neu“ „Offen“. Wer antwortet oder ein nicht zugewiesenes Ticket löst, übernimmt es. Eine Kundennachricht – von Hand erfasst oder per E-Mail eingegangen – öffnet wartende, zurückgestellte und gelöste Tickets wieder. Die Antwort eines Dritten auf eine Weiterleitung öffnet nur Tickets im Status „Wartet auf Dritte“ wieder (MAIL.md, Abschnitt 6.7). Lösen oder Schließen entfernt eine offene Wiedervorlage. Gelöste Tickets schließt der Worker nach `AUTO_CLOSE_SOLVED_AFTER_DAYS` Tagen.
 
 ### SLA
 
@@ -144,7 +147,7 @@ Eine Richtlinie definiert Geschäftszeiten (Zeitzone, Wochentage, Beginn/Ende) u
 
 ### Rechte der Rolle „Agent“ bei kaufmännischen Daten
 
-Agenten bearbeiten Tickets, Kunden, Ansprechpartner, eigene Zeiten und Wissensartikel. Administratoren vorbehalten sind: die KI-Einstellungen samt Kostenübersicht und der KI-Regel je Kunde, Supportverträge und alle Stundensätze (auch der Standard-Stundensatz am Kunden), Freigabe fremder Zeitbuchungen, Abrechnungsexport, Stammdaten, Benutzer, geteilte Ansichten, das Audit-Log und das sofortige endgültige Löschen von Tickets aus dem Papierkorb (in den Papierkorb verschieben und wiederherstellen dürfen auch Agenten). Benutzer mit eingeschränktem Kundenzugriff können außerdem keine Kunden anlegen und weder Kundennummer noch E-Mail-Domains ändern, weil diese Angaben kundenübergreifend wirken.
+Agenten bearbeiten Tickets, Kunden, Ansprechpartner, eigene Zeiten, Wissensartikel und eigene Makros. Administratoren vorbehalten sind: Regeln und geteilte Makros (`automation.manage`), die KI-Einstellungen samt Kostenübersicht und der KI-Regel je Kunde, Supportverträge und alle Stundensätze (auch der Standard-Stundensatz am Kunden), Freigabe fremder Zeitbuchungen, Abrechnungsexport, Stammdaten, Benutzer, geteilte Ansichten, das Audit-Log und das sofortige endgültige Löschen von Tickets aus dem Papierkorb (in den Papierkorb verschieben und wiederherstellen dürfen auch Agenten). Benutzer mit eingeschränktem Kundenzugriff können außerdem keine Kunden anlegen und weder Kundennummer noch E-Mail-Domains ändern, weil diese Angaben kundenübergreifend wirken.
 
 ## 4. Sicherheit
 
@@ -176,7 +179,7 @@ Fachliche Ereignisse (`ticket.created`, `ticket.updated`, `ticket.assigned`, `ti
 
 | Job | Intervall | Wirkung |
 |---|---|---|
-| `outbox.dispatch` | 5 s | Ereignisse an Handler verteilen: Benachrichtigung bei Zuweisung; E-Mail zu einer eben gespeicherten öffentlichen Antwort sofort senden; KI-Analyse eines neuen Tickets vormerken |
+| `outbox.dispatch` | 5 s | Ereignisse an Handler verteilen: Benachrichtigung bei Zuweisung; E-Mail zu einer eben gespeicherten öffentlichen Antwort sofort senden; KI-Analyse eines neuen Tickets vormerken; Regeln zu „Ticket erstellt“, „Ticket aktualisiert“ und Kundennachrichten ausführen (nicht zu Ereignissen, die eine Regel ausgelöst hat; Abschnitt 15) |
 | KI-Analysen (eigene Schleife, kein BullMQ-Job) | 3 s | Vorgemerkte Analysen übernehmen und ausführen, höchstens zwei gleichzeitig – neben der Job-Queue, damit langsame KI-Aufrufe keinen anderen Job aufhalten (Abschnitt 13) |
 | `ai.embeddings` | 1 min | Vorgemerkte Tickets und Wissensartikel einbetten (Azure OpenAI); ausgeschaltet, nicht eingerichtet oder Budget erreicht: ohne Wirkung (Abschnitt 13) |
 | `mail.sync` | `MAIL_SYNC_INTERVAL_SECONDS` (Standard 60 s) | Posteingang des Support-Postfachs abgleichen und E-Mails übernehmen (Abschnitt 9); ohne eingerichtetes Postfach ohne Wirkung |
@@ -184,6 +187,7 @@ Fachliche Ereignisse (`ticket.created`, `ticket.updated`, `ticket.assigned`, `ti
 | `followups.process` | 1 min | Fällige Wiedervorlagen melden, wartende Tickets wieder öffnen |
 | `due-dates.process` | 1 min | Erreichte Fälligkeitstermine einmalig melden |
 | `sla.scan` | 5 min | Gefährdete und verletzte Fristen einmalig melden |
+| `rules.time` | 5 min | Regeln „Zeit seit … überschritten“: je Regel, Ticket und Zeitraum höchstens einmal (Datenbanksperre, Abschnitt 15) |
 | `tickets.auto-close` | 1 h | Gelöste Tickets nach Frist schließen |
 | `tickets.purge-trash` | 1 h | Tickets, die länger als `TICKET_TRASH_RETENTION_DAYS` (Standard 30) im Papierkorb liegen, endgültig löschen (Abschnitt 11) |
 | `logos.fetch` | 2 min | Kundenlogos suchen: angeforderte Suchen (neue Domain) und – höchstens alle 7 Tage – Kunden ohne Logo; je Lauf höchstens 5 Kunden und 20 s (Abschnitt 10) |
@@ -616,4 +620,35 @@ Datenmodell: `Contact` erhält `portalAccess`, `portalSeesAllCompanyTickets`, `p
 | Prüfung des Hosts in den API-Wrappern statt im Proxy | Der Proxy puffert Anfragekörper im Speicher (Grenze 10 MB) – große Uploads der Mitarbeiter-API würden abgeschnitten |
 | Nur Microsoft-Geschäftskonten | Kunden von xperteer arbeiten mit Microsoft 365; keine Kennwörter im ServiceDesk, MFA und Sperren des Kunden gelten automatisch |
 | Status in Kundensprache | Interne Abläufe (Weiterleitung an Hersteller, Zurückstellen) bleiben intern; der Kunde sieht, ob er gefragt ist |
+
+## 15. Regeln und Makros
+
+Regeln (Verwaltung → „Regeln“) und Makros (im Ticket und in der Liste) – Bedienung, alle Auslöser, Bedingungen und Aktionen sowie die Erinnerung per E-Mail: [AUTOMATIONEN.md](AUTOMATIONEN.md); Endpunkte: [API.md](API.md), Abschnitt „Regeln und Makros“.
+
+```
+Ereignis (Outbox) ──► outbox.dispatch ──► runEventRules (Auslöser, Reihenfolge)          Job rules.time (5 min, Sperre)
+   causedByRuleId? ──► übergehen                │                                           │ Vorauswahl je Regel (SQL)
+                                                ▼                                           ▼ timeTriggerState → Zeitraum
+                         executeRule: Schnappschuss → Bedingungen → Einmal-Schlüssel → Obergrenze
+                                                │ eine Transaktion
+                                                ▼
+           Protokollzeile belegen ─► planRule ─► systemUpdateTicket / addRuleComment / notify / queueRuleMail
+           (Kontext SYSTEM mit der Regel: Audit „durch Regel „…““, Ereignisse mit causedByRuleId)
+```
+
+Abweichend vom Grundsatz „Automatik sendet keine E-Mails an Kunden“ (Abschnitt 8, Phase 4) gibt es genau eine eng begrenzte Ausnahme, die ein Administrator je Regel ausdrücklich freigeben muss: die Erinnerung an den Ansprechpartner bei zeitbasierten Regeln (nie an CC, nie nach einer Antwort des Kunden, höchstens einmal je Zeitraum, nie im Papierkorb; AUTOMATIONEN.md, Abschnitt 4). Regeln buchen keine Zeiten, setzen nie „Geschlossen“ („Gelöst“ nur nach Warten auf den Kunden und nur mit eigener Freigabe) und sprechen keine Systeme außerhalb des ServiceDesk an. Makros wirken nur auf Felder; ihre Texte landen als Entwurf im Editor.
+
+### Regeln und wo sie durchgesetzt werden
+
+| Regel | Service | Datenbank |
+|---|---|---|
+| Regeln und geteilte Makros nur für Administratoren; persönliche Makros nur für ihren Besitzer | Berechtigung `automation.manage`, Besitzprüfung in `macros.ts` | – |
+| Keine Ketten oder Schleifen | `causedByRuleId` an allen Ereignissen aus Änderungen einer Regel; `runEventRules` übergeht sie | – |
+| Je Ereignis bzw. Zeitraum höchstens eine Ausführung, auch bei erneut verarbeiteten Ereignissen oder zwei Workern | Schlüssel zuerst in der Transaktion belegt (`createMany … skipDuplicates`); Zeitjob unter `withAdvisoryLock("rules.time")` | Unique-Index auf `dedupeKey` |
+| Höchstens 20 Ausführungen je Ticket und Stunde | `executeRule` | – |
+| Gespeicherte Regeln werden nie ungeprüft ausgeführt | Zod-Prüfung beim Speichern und vor jeder Ausführung (`parseRule`) | – |
+| Nie „Geschlossen“; „Gelöst“ nur bei „Wartet auf Kunde seit …“ mit Freigabe; E-Mail an Kunden nur zeitbasiert mit Freigabe | Schema (`ruleIssues`) und Planung (`planFieldChanges`, `planRule`) | – |
+| Erinnerung nur an den aktiven Ansprechpartner, nie nach einer Antwort des Kunden, nie im Papierkorb | `planRule` und erneut `queueRuleMail` in der Transaktion | Trigger `MailMessage_guard` (nur zu einer öffentlichen Nachricht desselben Tickets) |
+| Nachrichten einer Regel stammen vom System und behalten den Namen der Regel | `addRuleComment` | CHECK `Comment_rule_is_system`; `ruleId` wird beim Löschen der Regel null, `ruleName` bleibt |
+| Fehlgeschlagene Ausführungen haben einen Grund | `executeRule` | CHECK `AutomationRuleExecution_error_when_failed` |
 
