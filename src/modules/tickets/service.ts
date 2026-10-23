@@ -326,7 +326,7 @@ export async function getTimeline(ctx: Ctx, ref: string) {
     prisma.auditLog.findMany({
       where: {
         ticketId: ticket.id,
-        action: { in: ["ticket.create", "ticket.update", "ticket.merge", "ticket.link", "ticket.unlink", "ticket.followup_due", "ticket.auto_close", "ticket.delete", "ticket.restore", "time_entry.create", "time_entry.approve", "mail.assign", "mail.retry", "mail.delivery_failed"] },
+        action: { in: ["ticket.create", "ticket.update", "ticket.merge", "ticket.link", "ticket.unlink", "ticket.followup_due", "ticket.auto_close", "ticket.delete", "ticket.restore", "time_entry.create", "time_entry.approve", "mail.assign", "mail.retry", "mail.delivery_failed", "rule.notify", "macro.apply"] },
       },
       orderBy: { at: "asc" },
       include: { actor: { select: { id: true, name: true } }, actorContact: { select: { firstName: true, lastName: true } } },
@@ -358,6 +358,8 @@ export async function getTimeline(ctx: Ctx, ref: string) {
                 ? (forward?.label ?? mailSender ?? "Dritter")
                 : (c.authorUser?.name ?? "Unbekannt"),
         authorUserId: c.authorUserId,
+        /** Von einer Regel geschrieben (interne Notiz oder automatische Erinnerung an den Kunden); sonst null. */
+        rule: c.ruleName ? { id: c.ruleId, name: c.ruleName } : null,
         /**
          * Weiterleitung an Dritte (`FORWARD`, „Weitergeleitet an …“) bzw. Antwort darauf (`FORWARD_REPLY`, „Antwort von …
          * (Weiterleitung)“); `label`: Name des Weiterleitungsziels, sonst Adresse(n). `null` bei allen anderen Nachrichten.
@@ -383,7 +385,10 @@ export async function getTimeline(ctx: Ctx, ref: string) {
           at: e.at,
           action: e.action,
           actorType: e.actorType,
-          actorName: e.actor?.name ?? (e.actorType === "CONTACT" ? `${contactName(e.actorContact) ?? "Kunde"} (Kundenportal)` : e.actorType === "USER" ? "Unbekannt" : "System"),
+          actorName:
+            metadata?.source === "rule" && typeof metadata.ruleName === "string"
+              ? `Regel „${metadata.ruleName}“`
+              : (e.actor?.name ?? (e.actorType === "CONTACT" ? `${contactName(e.actorContact) ?? "Kunde"} (Kundenportal)` : e.actorType === "USER" ? "Unbekannt" : "System")),
           changes: e.changes as FieldChanges | null,
           metadata,
         },
@@ -542,6 +547,7 @@ async function createTicketCore(ctx: Ctx, input: CreateTicketData & { requestedP
         dueAt: input.dueAt ? new Date(input.dueAt) : null,
         lastCustomerMessageAt: fromCustomer ? now : null,
         ccEmails: internal.ccEmails ?? [],
+        statusChangedAt: now,
         createdAt: now,
       },
     });
@@ -584,8 +590,13 @@ async function createTicketCore(ctx: Ctx, input: CreateTicketData & { requestedP
 
 // ───────────────────────────── Ändern ─────────────────────────────
 
+/** Ereignisse aus Änderungen einer Regel tragen deren Kennung – sie lösen keine weiteren Regeln aus (Schleifenschutz). */
+function causedBy(ctx: Ctx): { causedByRuleId?: string } {
+  return ctx.rule ? { causedByRuleId: ctx.rule.id } : {};
+}
+
 /**
- * Kern aller Ticketänderungen (Einzeländerung, Massenaktion, „Senden als …“, Worker).
+ * Kern aller Ticketänderungen (Einzeländerung, Massenaktion, „Senden als …“, Worker, Regeln, Makros).
  * Wendet Statusregeln, SLA-Neuberechnung, Audit und Ereignisse einheitlich an.
  */
 async function applyTicketPatch(tx: Tx, ctx: Ctx, ticket: CoreTicket, patch: TicketPatch, now = new Date(), auditMetadata?: Record<string, unknown>): Promise<string[]> {
@@ -698,6 +709,7 @@ async function applyTicketPatch(tx: Tx, ctx: Ctx, ticket: CoreTicket, patch: Tic
   }
   if (status !== ticket.status) {
     data.status = status;
+    data.statusChangedAt = now;
     changes.status = { from: ticket.status, to: status };
     const wasPaused = SLA_PAUSING_STATUSES.includes(ticket.status);
     const willPause = SLA_PAUSING_STATUSES.includes(status);
@@ -759,12 +771,12 @@ async function applyTicketPatch(tx: Tx, ctx: Ctx, ticket: CoreTicket, patch: Tic
   if (changes.subject) await indexTicket(tx, { ...ticket, subject: String(changes.subject.to) });
 
   await audit(tx, ctx, { action: "ticket.update", entityType: "ticket", entityId: ticket.id, organizationId: ticket.organizationId, ticketId: ticket.id, changes, metadata: auditMetadata ?? null });
-  await emit(tx, { type: "ticket.updated", ticketId: ticket.id, organizationId: ticket.organizationId, fields: changed });
+  await emit(tx, { type: "ticket.updated", ticketId: ticket.id, organizationId: ticket.organizationId, fields: changed, ...causedBy(ctx) });
   if (changes.assigneeId) {
-    await emit(tx, { type: "ticket.assigned", ticketId: ticket.id, organizationId: ticket.organizationId, assigneeId, actorUserId: ctx.user?.id ?? null });
+    await emit(tx, { type: "ticket.assigned", ticketId: ticket.id, organizationId: ticket.organizationId, assigneeId, actorUserId: ctx.user?.id ?? null, ...causedBy(ctx) });
   }
   if (changes.status) {
-    await emit(tx, { type: "ticket.status_changed", ticketId: ticket.id, organizationId: ticket.organizationId, from: ticket.status, to: status });
+    await emit(tx, { type: "ticket.status_changed", ticketId: ticket.id, organizationId: ticket.organizationId, from: ticket.status, to: status, ...causedBy(ctx) });
   }
   return changed;
 }
@@ -1241,7 +1253,7 @@ export async function mergeTickets(ctx: Ctx, sourceRef: string, targetRef: strin
 
     await tx.ticket.update({
       where: { id: source.id },
-      data: { status: "CLOSED", mergedIntoId: target.id, closedAt: now, solvedAt: source.solvedAt ?? now, followUpAt: null, followUpNote: null, slaPausedAt: null },
+      data: { status: "CLOSED", statusChangedAt: now, mergedIntoId: target.id, closedAt: now, solvedAt: source.solvedAt ?? now, followUpAt: null, followUpNote: null, slaPausedAt: null },
     });
     const ccEmails = [...new Set([...target.ccEmails, ...source.ccEmails])].slice(0, MAX_TICKET_CC_EMAILS);
     await tx.ticket.update({ where: { id: target.id }, data: { updatedAt: now, ccEmails } });
@@ -1344,14 +1356,53 @@ export async function unlinkTickets(ctx: Ctx, ticketRef: string, linkId: string)
   });
 }
 
-/** Für Hintergrundprozesse: Statuswechsel ohne Benutzerkontext (z. B. Wiedervorlage, Auto-Schließen). */
-export async function systemUpdateTicket(ctx: Ctx, ticketId: string, patch: TicketPatch, now = new Date()): Promise<string[]> {
-  return inTransaction(prisma, async (tx) => {
+/**
+ * Für Hintergrundprozesse: Änderungen ohne Benutzerkontext (z. B. Wiedervorlage, Auto-Schließen, Regeln).
+ * `options.db`: in der Transaktion des Aufrufers; `options.auditMetadata`: z. B. `{ source: "rule", ruleId, ruleName }`.
+ */
+export async function systemUpdateTicket(ctx: Ctx, ticketId: string, patch: TicketPatch, now = new Date(), options: { db?: Db; auditMetadata?: Record<string, unknown> } = {}): Promise<string[]> {
+  return inTransaction(options.db ?? prisma, async (tx) => {
     const ticket = await tx.ticket.findUnique({ where: { id: ticketId }, include: coreInclude });
     if (!ticket) throw new NotFoundError("Ticket");
     assertNotInTrash(ticket);
-    return applyTicketPatch(tx, ctx, ticket, patch, now);
+    return applyTicketPatch(tx, ctx, ticket, patch, now, options.auditMetadata);
   });
+}
+
+/**
+ * Nachricht einer Regel (modules/automation) – in der Transaktion der Regel: eine interne Notiz oder die öffentliche
+ * Nachricht einer automatischen Erinnerung (deren E-Mail merkt `mail/rule-mail.ts` vor). Verfasser ist das System,
+ * die Nachricht trägt Kennung und Namen der Regel (CHECK "Comment_rule_is_system"). Wie die Eingangsbestätigung
+ * zählt sie nie als Antwort eines Mitarbeiters: Erste Reaktion, letzte Antwort, Status und Bearbeiter bleiben unverändert.
+ */
+export async function addRuleComment(
+  tx: Tx,
+  ctx: Ctx,
+  ticket: { id: string; subject: string; organizationId: string },
+  input: { visibility: CommentVisibility; bodyHtml: string; rule: { id: string; name: string }; now: Date; auditMetadata?: Record<string, unknown> },
+) {
+  const bodyHtml = sanitizeRichText(input.bodyHtml);
+  const bodyText = htmlToText(bodyHtml);
+  if (!bodyText) throw new ValidationError("Der Text der Regel ist leer.");
+  const comment = await tx.comment.create({
+    data: { ticketId: ticket.id, organizationId: ticket.organizationId, visibility: input.visibility, authorType: "SYSTEM", bodyHtml, bodyText, ruleId: input.rule.id, ruleName: input.rule.name, createdAt: input.now },
+    select: { id: true, bodyHtml: true, visibility: true },
+  });
+  // Interne Notizen sind auffindbar wie andere Notizen; der Standardtext einer Erinnerung stünde sonst in vielen Tickets.
+  if (input.visibility === "INTERNAL") {
+    await indexDocument(tx, { sourceType: "COMMENT", sourceId: comment.id, organizationId: ticket.organizationId, ticketId: ticket.id, visibility: "INTERNAL", title: ticket.subject, content: bodyText });
+  }
+  await tx.ticket.update({ where: { id: ticket.id }, data: { updatedAt: input.now } });
+  await audit(tx, ctx, {
+    action: "comment.create",
+    entityType: "comment",
+    entityId: comment.id,
+    organizationId: ticket.organizationId,
+    ticketId: ticket.id,
+    metadata: { kind: input.visibility === "INTERNAL" ? "INTERNAL_NOTE" : "PUBLIC_REPLY", visibility: input.visibility, attachments: 0, source: "rule", ruleId: input.rule.id, ruleName: input.rule.name, ...input.auditMetadata },
+  });
+  await emit(tx, { type: "comment.created", ticketId: ticket.id, organizationId: ticket.organizationId, commentId: comment.id, visibility: input.visibility, authorType: "SYSTEM", ...causedBy(ctx) });
+  return comment;
 }
 
 /**

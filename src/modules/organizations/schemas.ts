@@ -21,6 +21,8 @@ const organizationFields = {
   technicalNotes: optionalText(20_000),
   defaultHourlyRateCents: cents.nullable(),
   isActive: z.boolean(),
+  /** VIP-Kunde – Bedingung „VIP-Kunde“ in Regeln (docs/AUTOMATIONEN.md). */
+  isVip: z.boolean(),
 };
 export const organizationSchema = z.object(organizationFields).partial().required({ name: true });
 export const updateOrganizationSchema = z.object(organizationFields).partial();

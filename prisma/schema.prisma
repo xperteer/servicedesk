@@ -66,6 +66,7 @@ model User {
   ticketLinks        TicketLink[]
   replyTemplates     ReplyTemplate[]
   forwardTargets     ForwardTarget[]
+  macros             Macro[]                  @relation("MacroOwner")
   requestedAnalyses  TicketAnalysis[]
   aiFeedback         AiFeedback[]
   authoredArticles   KnowledgeArticle[]       @relation("KnowledgeAuthor")
@@ -177,6 +178,9 @@ model Organization {
   /// DISABLED: weder Sprachmodell noch Embeddings – der Kunde ist dann nur über die Volltextsuche auffindbar.
   aiProcessing          AiProcessingPolicy @default(ALLOWED)
   aiProcessingChangedAt DateTime?
+
+  /// VIP-Kunde: Bedingung „VIP-Kunde“ in Regeln (docs/AUTOMATIONEN.md); in der Oberfläche als Kennzeichen sichtbar.
+  isVip                 Boolean            @default(false)
 
   contacts     Contact[]
   contracts    SupportContract[]
@@ -479,6 +483,8 @@ model Ticket {
 
   lastCustomerMessageAt DateTime?
   lastAgentReplyAt      DateTime?
+  /// Letzter Statuswechsel (bzw. Anlage) – Bezugspunkt zeitbasierter Regeln („Wartet auf Kunde seit …“).
+  statusChangedAt       DateTime  @default(now())
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
 
@@ -509,6 +515,7 @@ model Ticket {
   mailMessages  MailMessage[]
   analyses      TicketAnalysis[]
   knowledgeArticles KnowledgeArticle[]
+  ruleExecutions AutomationRuleExecution[]
 
   @@unique([id, organizationId])
   @@index([status, updatedAt])
@@ -555,11 +562,16 @@ model Comment {
   bodyText        String
   /// Weiterleitung an Dritte bzw. Antwort darauf; unveränderlich (Trigger "Comment_guard"), nur bei internen Nachrichten.
   forward         CommentForward?
+  /// Von einer Regel geschrieben (interne Notiz oder automatische Erinnerung an den Kunden) – nur mit authorType SYSTEM
+  /// (CHECK "Comment_rule_is_system"). Der Name bleibt als Momentaufnahme erhalten, auch wenn die Regel gelöscht wird.
+  ruleId          String?
+  ruleName        String?
   createdAt       DateTime          @default(now())
   editedAt        DateTime?
 
   ticket        Ticket        @relation(fields: [ticketId, organizationId], references: [id, organizationId], onDelete: Cascade)
   organization  Organization  @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  rule          AutomationRule? @relation(fields: [ruleId], references: [id], onDelete: SetNull)
   authorUser    User?         @relation(fields: [authorUserId], references: [id], onDelete: SetNull)
   authorContact Contact?      @relation(fields: [authorContactId, organizationId], references: [id, organizationId], onDelete: Restrict)
   attachments   Attachment[]
@@ -808,6 +820,8 @@ enum NotificationType {
   TICKET_CREATED_BY_PORTAL
   /// Der Kunde hat ein Ticket im Kundenportal als gelöst markiert.
   TICKET_SOLVED_BY_CUSTOMER
+  /// Benachrichtigung durch eine Regel („Mitarbeiter benachrichtigen“).
+  RULE_NOTIFICATION
 }
 
 model Notification {
@@ -1261,4 +1275,103 @@ model KnowledgeArticle {
 
   @@index([status, updatedAt])
   @@index([organizationId])
+}
+
+// ───────────────────────────── Regeln und Makros (docs/AUTOMATIONEN.md) ─────────────────────────────
+
+enum AutomationTrigger {
+  /// Ticket erstellt (alle Kanäle: Arbeitsbereich, E-Mail, Kundenportal, API).
+  TICKET_CREATED
+  /// Ticket aktualisiert (Feldänderungen; optional nur bestimmte Felder).
+  TICKET_UPDATED
+  /// Kundennachricht eingegangen (E-Mail, Kundenportal, von Hand erfasst).
+  CUSTOMER_MESSAGE
+  /// Zeit seit … überschritten – geprüft vom Worker (Job `rules.time`).
+  TIME_ELAPSED
+}
+
+enum AutomationExecutionStatus {
+  /// Mindestens eine Aktion wurde ausgeführt.
+  APPLIED
+  /// Bedingungen erfüllt, aber nichts ausgeführt (z. B. keine Änderung nötig, E-Mail-Regeln nicht erfüllt, Obergrenze).
+  SKIPPED
+  /// Fehler – die Aktionen wurden vollständig zurückgerollt.
+  FAILED
+}
+
+/**
+ * Regel: Auslöser + Bedingungen + Aktionen. Bedingungen, Aktionen und die Einstellungen des Auslösers sind JSON und
+ * werden beim Speichern und beim Ausführen mit Zod geprüft (modules/automation/schemas.ts). Regeln handeln mit dem
+ * Kontext SYSTEM über die vorhandenen Service-Funktionen – protokolliert „durch Regel „…““.
+ */
+model AutomationRule {
+  id                   String            @id @default(cuid())
+  name                 String
+  description          String?
+  /// Neue Regeln sind ausgeschaltet, bis ein Administrator sie einschaltet.
+  isActive             Boolean           @default(false)
+  /// Reihenfolge der Ausführung (aufsteigend).
+  position             Int               @default(0)
+  trigger              AutomationTrigger
+  triggerConfig        Json              @default("{}")
+  conditions           Json              @default("{\"all\":[],\"any\":[]}")
+  actions              Json              @default("[]")
+  /// Ausdrückliche Freigabe: Die Regel darf E-Mails an den Ansprechpartner des Tickets senden.
+  allowCustomerEmail   Boolean           @default(false)
+  /// Ausdrückliche Freigabe: Die Regel darf Tickets auf „Gelöst“ setzen (nur „Wartet auf Kunde seit …“).
+  allowAutoSolve       Boolean           @default(false)
+  /// Reihum-Zuweisung: zuletzt zugewiesener Benutzer.
+  roundRobinLastUserId String?
+  lastRunAt            DateTime?
+  createdById          String?
+  updatedById          String?
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+
+  executions AutomationRuleExecution[]
+  comments   Comment[]
+
+  @@index([trigger, isActive, position])
+}
+
+/// Ausführung einer Regel an einem Ticket. `dedupeKey` macht jede Ausführung einmalig (Ereignis bzw. Zeitraum).
+model AutomationRuleExecution {
+  id             String                    @id @default(cuid())
+  ruleId         String
+  ticketId       String?
+  ticketNumber   Int?
+  organizationId String?
+  /// z. B. „event:<Outbox-ID>“ oder „time:<Bezugszeitpunkt>“ – je Regel und Ticket höchstens einmal.
+  dedupeKey      String?                   @unique
+  trigger        AutomationTrigger
+  status         AutomationExecutionStatus
+  /// Ergebnis je Aktion (lesbar) – ohne Inhalte von Nachrichten.
+  summary        Json                      @default("[]")
+  error          String?
+  at             DateTime                  @default(now())
+
+  rule   AutomationRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  ticket Ticket?        @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ruleId, at])
+  @@index([ticketId, at])
+}
+
+/// Makro: benannte Folge von Aktionen, die ein Mitarbeiter im Ticket (oder in der Liste) von Hand anwendet.
+model Macro {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  /// null = geteilt (gepflegt von Administratoren); sonst persönliches Makro dieses Benutzers.
+  ownerId     String?
+  /// Aktionen (modules/automation/schemas.ts): Antworttext als Entwurf bzw. interne Notiz, Status, Priorität, Kategorie, Tags, Bearbeiter.
+  actions     Json     @default("{}")
+  isActive    Boolean  @default(true)
+  position    Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  owner User? @relation("MacroOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId])
 }

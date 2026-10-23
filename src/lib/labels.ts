@@ -107,6 +107,7 @@ export const NOTIFICATION_TYPE_LABEL: Record<NotificationType, string> = {
   FORWARD_REPLY: "Antwort auf Weiterleitung",
   TICKET_CREATED_BY_PORTAL: "Neues Ticket im Kundenportal",
   TICKET_SOLVED_BY_CUSTOMER: "Vom Kunden als gelöst markiert",
+  RULE_NOTIFICATION: "Benachrichtigung durch Regel",
 };
 
 /**
@@ -191,6 +192,7 @@ export const AUDIT_FIELD_LABEL: Record<string, string> = {
   technicalNotes: "Systemlandschaft",
   defaultHourlyRateCents: "Standard-Stundensatz",
   isActive: "Aktiv",
+  isVip: "VIP-Kunde",
   firstName: "Vorname",
   lastName: "Nachname",
   email: "E-Mail",

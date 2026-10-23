@@ -29,6 +29,8 @@ export const PERMISSIONS = [
   "ai.manage",
   /** Wissensartikel anlegen, bearbeiten, freigeben und löschen (Lesen: ticket.read). */
   "knowledge.write",
+  /** Regeln (Automationen) und geteilte Makros verwalten (nur Administratoren); persönliche Makros: ticket.write. */
+  "automation.manage",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];

@@ -65,7 +65,7 @@ class SendFailure extends Error {
 }
 
 const outboundInclude = {
-  comment: { select: { id: true, visibility: true, forward: true, authorUserId: true, attachments: { select: { id: true, fileName: true, mimeType: true, sizeBytes: true, storageKey: true }, orderBy: { createdAt: "asc" as const } } } },
+  comment: { select: { id: true, visibility: true, forward: true, authorUserId: true, ruleId: true, ruleName: true, attachments: { select: { id: true, fileName: true, mimeType: true, sizeBytes: true, storageKey: true }, orderBy: { createdAt: "asc" as const } } } },
   ticket: { select: { id: true, number: true, organizationId: true, assigneeId: true } },
 } satisfies Prisma.MailMessageInclude;
 type OutboundMessage = Prisma.MailMessageGetPayload<{ include: typeof outboundInclude }>;
@@ -149,9 +149,12 @@ async function createDraftForThread(client: GraphMailClient, message: OutboundMe
   return { id: (await client.createDraft(content, message.id, extraHeadersFor(message))).id, reply: false };
 }
 
-/** Zusätzliche Kopfzeilen: Eingangsbestätigungen bitten den Empfänger, nicht automatisch zu antworten. */
-function extraHeadersFor(message: { isAcknowledgement: boolean }) {
-  return message.isAcknowledgement ? [AUTO_RESPONSE_SUPPRESS_HEADER] : [];
+/**
+ * Zusätzliche Kopfzeilen: Eingangsbestätigungen und Erinnerungen einer Regel bitten den Empfänger, nicht automatisch
+ * zu antworten.
+ */
+function extraHeadersFor(message: { isAcknowledgement: boolean; comment?: { ruleName: string | null } | null }) {
+  return message.isAcknowledgement || message.comment?.ruleName ? [AUTO_RESPONSE_SUPPRESS_HEADER] : [];
 }
 
 async function postpone(messageId: string, until: Date): Promise<void> {

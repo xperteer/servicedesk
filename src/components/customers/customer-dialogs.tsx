@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils";
 
 const euro = (cents: number | null | undefined) => (cents == null ? "" : (cents / 100).toFixed(2).replace(".", ","));
 
-function invalidateCustomers(qc: ReturnType<typeof useQueryClient>) {
+export function invalidateCustomers(qc: ReturnType<typeof useQueryClient>) {
   void qc.invalidateQueries({ queryKey: ["organizations"] });
   void qc.invalidateQueries({ queryKey: ["organization"] });
   void qc.invalidateQueries({ queryKey: ["organization-options"] });
@@ -43,6 +43,7 @@ function OrganizationForm({ onOpenChange, organization, onCreated }: { open: boo
       notes: organization?.notes ?? "",
       technicalNotes: organization?.technicalNotes ?? "",
       isActive: organization?.isActive ?? true,
+      isVip: organization?.isVip ?? false,
     }),
     [organization],
   );
@@ -64,6 +65,7 @@ function OrganizationForm({ onOpenChange, organization, onCreated }: { open: boo
         notes: form.notes || null,
         technicalNotes: form.technicalNotes || null,
         isActive: form.isActive,
+        isVip: form.isVip,
       };
       if (organization) {
         // Gesperrte Felder gar nicht erst mitsenden.
@@ -116,6 +118,9 @@ function OrganizationForm({ onOpenChange, organization, onCreated }: { open: boo
           <Textarea value={form.notes} onChange={(e) => set("notes", e.target.value)} rows={2} maxLength={5000} />
         </Field>
       </div>
+      <label className="flex items-center gap-2">
+        <Checkbox checked={form.isVip} onChange={(e) => set("isVip", e.target.checked)} /> VIP-Kunde <span className="text-[12px] text-ink-3">(z. B. für Regeln: bevorzugte Zuweisung oder Priorität)</span>
+      </label>
       {organization ? (
         <label className="flex items-center gap-2">
           <Checkbox checked={form.isActive} onChange={(e) => set("isActive", e.target.checked)} /> Kunde ist aktiv

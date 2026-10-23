@@ -2,21 +2,50 @@
 
 import { ChevronLeft, Globe, MapPin, Pencil, Phone, Plus, Star } from "lucide-react";
 import Link from "next/link";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import * as React from "react";
+import { toast } from "sonner";
 import { PriorityMark, StatusBadge } from "@/components/common/badges";
 import { OrgLogo } from "@/components/common/org-logo";
 import { QuotaBar } from "@/components/tickets/customer-panel";
 import { Button } from "@/components/ui/button";
 import { EmptyState, Skeleton } from "@/components/ui/misc";
 import type { TicketStatus } from "@/generated/prisma/enums";
-import { ApiError } from "@/lib/client/api";
-import { useCan, useOrganization, useTickets, useViews, type OrganizationDto } from "@/lib/client/queries";
+import { ApiError, apiFetch } from "@/lib/client/api";
+import { showError, useCan, useOrganization, useTickets, useViews, type OrganizationDto } from "@/lib/client/queries";
 import { formatDate, formatMinutes, formatMoney, formatRelative } from "@/lib/format";
 import { ACTIVE_STATUSES, CONTRACT_STATUS_LABEL, QUOTA_PERIOD_LABEL, ROUNDING_LABEL, STATUS_LABEL, STATUS_ORDER } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 import { AiPolicyPanel } from "./ai-policy-panel";
-import { ContactDialog, ContractDialog, OrganizationDialog } from "./customer-dialogs";
+import { ContactDialog, ContractDialog, invalidateCustomers, OrganizationDialog } from "./customer-dialogs";
 import { LogoPanel } from "./logo-panel";
+
+/** Kennzeichen „VIP“ (Kunde mit Vorrang – Bedingung „VIP-Kunde“ in Regeln). */
+export function VipBadge({ className }: { className?: string }) {
+  return (
+    <span className={cn("inline-flex items-center gap-0.5 rounded bg-warn-soft px-1.5 py-0.5 text-[11px] font-semibold text-warn", className)} title="VIP-Kunde">
+      <Star className="size-3 fill-current" aria-hidden /> VIP
+    </span>
+  );
+}
+
+/** Schalter „VIP-Kunde“ auf der Kundenseite – protokolliert wie jede Änderung am Kunden. */
+function VipToggle({ organizationId, isVip }: { organizationId: string; isVip: boolean }) {
+  const qc = useQueryClient();
+  const toggle = useMutation({
+    mutationFn: () => apiFetch(`/api/v1/organizations/${organizationId}`, { method: "PATCH", body: { isVip: !isVip } }),
+    onSuccess: () => {
+      invalidateCustomers(qc);
+      toast.success(isVip ? "VIP-Kennzeichen entfernt" : "Als VIP-Kunde gekennzeichnet");
+    },
+    onError: showError,
+  });
+  return (
+    <Button aria-pressed={isVip} disabled={toggle.isPending} onClick={() => toggle.mutate()} title={isVip ? "VIP-Kennzeichen entfernen" : "Als VIP-Kunde kennzeichnen (Bedingung in Regeln)"}>
+      <Star className={cn(isVip && "fill-current text-warn")} /> {isVip ? "VIP-Kunde" : "Als VIP kennzeichnen"}
+    </Button>
+  );
+}
 
 function Section({ title, action, children }: { title: string; action?: React.ReactNode; children: React.ReactNode }) {
   const id = React.useId();
@@ -76,6 +105,7 @@ export function CustomerScreen({ id }: { id: string }) {
               <h1 className="text-[20px] leading-tight font-semibold tracking-tight">
                 {org.name}
                 {!org.isActive ? <span className="ml-2 align-middle text-[12px] font-normal text-ink-3">inaktiv</span> : null}
+                {org.isVip ? <VipBadge className="ml-2 align-middle" /> : null}
               </h1>
               <p className="mt-0.5 text-ink-2">
                 {org.customerNumber ? `Kundennummer ${org.customerNumber}` : "Ohne Kundennummer"}, Kunde seit {formatDate(org.createdAt)}
@@ -88,7 +118,8 @@ export function CustomerScreen({ id }: { id: string }) {
               ) : null}
             </div>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            {canWrite ? <VipToggle organizationId={org.id} isVip={org.isVip} /> : null}
             {canWrite ? (
               <Button onClick={() => setEditOpen(true)}>
                 <Pencil /> Bearbeiten

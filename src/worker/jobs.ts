@@ -8,6 +8,7 @@ import { cleanupOrphanAttachments } from "@/modules/attachments/service";
 import { failStaleAnalyses, queueAutoAnalysis } from "@/modules/ai/analysis";
 import { processEmbeddingQueue } from "@/modules/ai/indexing";
 import { audit } from "@/modules/audit/audit";
+import { processTimeRules, runEventRules } from "@/modules/automation/engine";
 import { deleteExpiredSessions } from "@/modules/auth/session";
 import { deleteExpiredPortalSessions } from "@/modules/portal/session";
 import { runLexwareSync } from "@/modules/lexware/sync";
@@ -31,7 +32,9 @@ type EventOf<T extends DomainEventType> = Extract<DomainEvent, { type: T }> & { 
 type Handler<T extends DomainEventType> = (event: EventOf<T>) => Promise<void>;
 
 /**
- * Ereignis-Handler. Erweiterungspunkte der späteren Phasen:
+ * Ereignis-Handler. Regeln (docs/AUTOMATIONEN.md) laufen bei `ticket.created`, `ticket.updated` und Kundennachrichten
+ * (`comment.created` mit Verfasser CONTACT) – nicht bei Ereignissen, die eine Regel selbst ausgelöst hat
+ * (`causedByRuleId`). Erweiterungspunkte der späteren Phasen:
  *  - `time_entry.created`  → Aktivitätsdaten für Zeitbuchungsvorschläge (Phase 4)
  * Den Wissensindex (Embeddings) hält der Job `ai.embeddings` aktuell – vorgemerkt wird beim Speichern (search/service.ts).
  */
@@ -40,6 +43,10 @@ const handlers: { [T in DomainEventType]?: Handler<T> } = {
   // langsamer KI-Aufruf die Outbox nicht aufhält. Ausgeschaltet, Kunde ausgeschlossen oder Budget erreicht: nichts.
   "ticket.created": async (event) => {
     await queueAutoAnalysis(event.ticketId);
+    await runEventRules("TICKET_CREATED", { eventId: event.eventId, ticketId: event.ticketId, causedByRuleId: event.causedByRuleId });
+  },
+  "ticket.updated": async (event) => {
+    await runEventRules("TICKET_UPDATED", { eventId: event.eventId, ticketId: event.ticketId, fields: event.fields, causedByRuleId: event.causedByRuleId });
   },
   "ticket.assigned": async (event) => {
     if (!event.assigneeId || event.assigneeId === event.actorUserId) return;
@@ -53,6 +60,10 @@ const handlers: { [T in DomainEventType]?: Handler<T> } = {
   // sofort angestoßen. Interne Notizen erreichen den Versand nie – für sie existiert keine vorgemerkte E-Mail
   // (Service und Datenbank-Trigger verhindern das). Fehlversuche wiederholt der Job `mail.send`.
   "comment.created": async (event) => {
+    if (event.authorType === "CONTACT") {
+      await runEventRules("CUSTOMER_MESSAGE", { eventId: event.eventId, ticketId: event.ticketId, commentId: event.commentId, causedByRuleId: event.causedByRuleId });
+      return;
+    }
     if (event.visibility !== "PUBLIC" || event.authorType !== "AGENT") return;
     await sendMailForComment(event.commentId);
   },
@@ -237,6 +248,8 @@ export const JOBS = {
   "followups.process": { everyMs: 60_000, run: () => processFollowUps() },
   "due-dates.process": { everyMs: 60_000, run: () => processDueDates() },
   "sla.scan": { everyMs: 5 * 60_000, run: () => scanSla() },
+  // Regeln mit Auslöser „Zeit seit … überschritten“: je Regel, Ticket und Zeitraum höchstens einmal (Datenbanksperre).
+  "rules.time": { everyMs: 5 * 60_000, run: () => processTimeRules() },
   "tickets.auto-close": { everyMs: 60 * 60_000, run: () => autoCloseSolved() },
   // Papierkorb: Tickets nach Ablauf der Aufbewahrungsfrist (TICKET_TRASH_RETENTION_DAYS) endgültig löschen.
   "tickets.purge-trash": { everyMs: 60 * 60_000, run: () => purgeExpiredTickets() },
