@@ -20,6 +20,7 @@ import { processNotificationDeliveries } from "@/modules/notifications/deliver";
 import { notify } from "@/modules/notifications/service";
 import { systemUpdateTicket } from "@/modules/tickets/service";
 import { processSlaRecompute } from "@/modules/tickets/holiday-service";
+import { processScheduledReplies } from "@/modules/tickets/scheduled";
 import { purgeExpiredTickets } from "@/modules/tickets/trash";
 import { slaState } from "@/modules/tickets/sla";
 
@@ -250,6 +251,8 @@ export const JOBS = {
     run: async () => (await syncMailbox()).counts,
   },
   "mail.send": { everyMs: 60_000, run: async () => (await sendQueuedMail()).counts },
+  // „Später senden“: fällige geplante Antworten im Namen des Verfassers senden (pausiert, wenn der Kunde inzwischen schrieb).
+  "replies.scheduled": { everyMs: 30_000, run: () => processScheduledReplies() },
   "followups.process": { everyMs: 60_000, run: () => processFollowUps() },
   "due-dates.process": { everyMs: 60_000, run: () => processDueDates() },
   "sla.scan": { everyMs: 5 * 60_000, run: () => scanSla() },

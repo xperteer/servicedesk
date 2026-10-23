@@ -80,6 +80,17 @@ export function ctxFromSession(session: ResolvedSession, meta: { requestId?: str
   return { actorType: "USER", user: session.user, scope: session.scope, ...meta };
 }
 
+/**
+ * Kontext eines Benutzers ohne Sitzung – für Vorgänge, die der Worker in seinem Namen ausführt (Senden einer geplanten
+ * Antwort). Rolle und Kundenumfang gelten wie bei einer Anmeldung zu diesem Zeitpunkt; `null` für deaktivierte Benutzer.
+ */
+export async function ctxForUser(userId: string): Promise<Ctx | null> {
+  const u = await prisma.user.findUnique({ where: { id: userId }, include: { organizationAccess: { select: { organizationId: true } } } });
+  if (!u || !u.isActive) return null;
+  const scope: OrgScope = u.role === "ADMIN" || !u.restrictedToOrganizations ? { kind: "all" } : { kind: "restricted", organizationIds: u.organizationAccess.map((a) => a.organizationId) };
+  return { actorType: "USER", user: { id: u.id, email: u.email, name: u.name, role: u.role }, scope };
+}
+
 export async function deleteExpiredSessions(now = new Date()): Promise<number> {
   const result = await prisma.session.deleteMany({ where: { expiresAt: { lt: now } } });
   return result.count;

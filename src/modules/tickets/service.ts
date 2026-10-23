@@ -3,7 +3,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import type { AuthorType, CommentForward, CommentVisibility, LinkType, TicketPriority, TicketStatus } from "@/generated/prisma/enums";
 import type { Ctx, PortalContact } from "@/lib/context";
 import { inTransaction, prisma, type Db } from "@/lib/db";
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/lib/errors";
+import { AppError, ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/lib/errors";
 import { htmlToText, sanitizeRichText } from "@/lib/html";
 import { SLA_PAUSING_STATUSES } from "@/lib/labels";
 import { hasUnansweredCustomerMessage } from "@/lib/ticket-list-density";
@@ -20,6 +20,8 @@ import { recomputeBillingStatus } from "@/modules/time/billing-status";
 import { buildTicketOrderBy, buildTicketWhere } from "./filters";
 import { loadHolidayCalendar, withHolidays } from "./holiday-service";
 import { notifyMentions } from "./mentions";
+import { pauseScheduledRepliesForCustomerMessage } from "./scheduled-pause";
+import { listScheduledReplies } from "./scheduled-list";
 import { assertNotInTrash, purgeDate } from "./trash";
 import type { bulkUpdateSchema, CommentKind, createCommentSchema, createTicketSchema, forwardTicketSchema, TicketFilter, TicketSortField, updateTicketSchema } from "./schemas";
 import { addBusinessMinutes, businessMinutesBetween, slaState, type SlaPolicyLike } from "./sla";
@@ -346,7 +348,10 @@ export async function getTimeline(ctx: Ctx, ref: string) {
     return m.direction === "INBOUND" ? [m.fromAddress] : [...parseStoredRecipients(m.toRecipients), ...parseStoredRecipients(m.ccRecipients)].map((r) => r.address);
   });
   const targetNames = await forwardTargetNames(prisma, forwardAddresses);
+  // Geplante, noch nicht gesendete Antworten („Später senden“) – keine Nachrichten, nur für das Team sichtbar.
+  const scheduled = await listScheduledReplies(prisma, ticket.id, ctx.user?.id ?? null);
   return {
+    scheduled,
     comments: comments.map((c) => {
       const mail = c.mailMessages[0] ? toTimelineMail(c.mailMessages[0]) : null;
       // Kundennachricht per E-Mail von einem Absender ohne Ansprechpartner: Name bzw. Adresse aus der E-Mail.
@@ -857,6 +862,8 @@ type CommentCoreInput = {
   forwardMail?: { to: string[]; cc: string[]; ownHtml: string; quotes: ForwardQuote[]; attachmentIds: string[] };
   /** Weitere Ticketänderungen in derselben Protokollzeile (z. B. CC-Empfänger aus einer eingegangenen E-Mail). */
   extraPatch?: TicketPatch;
+  /** Zusätzliche Angaben im Audit-Eintrag der Nachricht (z. B. die geplante Antwort, aus der sie entstand). */
+  auditExtra?: Record<string, unknown>;
 };
 
 const INTERNAL_KINDS: ReadonlySet<CoreKind> = new Set(["INTERNAL_NOTE", "FORWARD", "FORWARD_REPLY"]);
@@ -940,6 +947,8 @@ async function addCommentCore(tx: Tx, ctx: Ctx, ticket: CoreTicket, input: Comme
   }
   if (input.kind === "CUSTOMER_MESSAGE") {
     stamps.lastCustomerMessageAt = now;
+    // Geplante Antworten nicht mehr automatisch senden: Der Kunde hat inzwischen geschrieben (scheduled.ts).
+    await pauseScheduledRepliesForCustomerMessage(tx, ctx, ticket, now);
     if (!input.setStatus && (SLA_PAUSING_STATUSES.includes(ticket.status) || ticket.status === "SOLVED")) patch.status = "OPEN";
   }
   // Der Dritte hat geantwortet: Das Warten ist vorbei, die Lösungsfrist läuft weiter.
@@ -976,6 +985,7 @@ async function addCommentCore(tx: Tx, ctx: Ctx, ticket: CoreTicket, input: Comme
         attachments: input.attachmentCount ?? attachmentIds.length,
         ...(mail ? { mailTo: mail.recipients.to, mailCc: mail.recipients.cc } : {}),
         ...(mentioned.length ? { mentioned: mentioned.length } : {}),
+        ...input.auditExtra,
       },
     });
   }
@@ -999,35 +1009,61 @@ async function addCommentCore(tx: Tx, ctx: Ctx, ticket: CoreTicket, input: Comme
 
 export async function addComment(ctx: Ctx, ref: string, input: CommentData, now = new Date()) {
   assertCan(ctx, "ticket.write");
+  return inTransaction(prisma, (tx) => addCommentInTransaction(tx, ctx, ref, input, now));
+}
+
+/**
+ * Wie `addComment`, aber in der Transaktion des Aufrufers – für das Senden einer geplanten Antwort
+ * (scheduled.ts: Nachricht anlegen und geplante Antwort als gesendet markieren in einem Schritt).
+ * `options.scheduledReplyId` steht dann im Audit-Eintrag der Nachricht.
+ */
+export async function addCommentInTransaction(tx: Tx, ctx: Ctx, ref: string, input: CommentData, now = new Date(), options: { scheduledReplyId?: string } = {}) {
+  assertCan(ctx, "ticket.write");
   const user = requireUser(ctx);
-  return inTransaction(prisma, async (tx) => {
-    const ticket = await loadTicket(tx, ctx, ref);
+  const ticket = await loadTicket(tx, ctx, ref);
+  if (input.kind === "PUBLIC_REPLY" && input.composeStartedAt && !input.confirmCollision) await assertNoReplyCollision(tx, ticket.id, user.id, new Date(input.composeStartedAt));
 
-    let authorContactId: string | null = null;
-    if (input.kind === "CUSTOMER_MESSAGE") {
-      authorContactId = input.contactId ?? ticket.contactId;
-      if (!authorContactId) throw new ValidationError("Für eine Kundennachricht muss ein Ansprechpartner am Ticket hinterlegt sein.");
-      const contact = await tx.contact.findFirst({ where: { id: authorContactId, organizationId: ticket.organizationId } });
-      if (!contact) throw new ValidationError("Der Ansprechpartner gehört nicht zu diesem Kunden.");
-    }
+  let authorContactId: string | null = null;
+  if (input.kind === "CUSTOMER_MESSAGE") {
+    authorContactId = input.contactId ?? ticket.contactId;
+    if (!authorContactId) throw new ValidationError("Für eine Kundennachricht muss ein Ansprechpartner am Ticket hinterlegt sein.");
+    const contact = await tx.contact.findFirst({ where: { id: authorContactId, organizationId: ticket.organizationId } });
+    if (!contact) throw new ValidationError("Der Ansprechpartner gehört nicht zu diesem Kunden.");
+  }
 
-    const { comment, mailMessageId } = await addCommentCore(
-      tx,
-      ctx,
-      ticket,
-      {
-        kind: input.kind,
-        bodyHtml: input.bodyHtml,
-        setStatus: input.setStatus,
-        authorUserId: user.id,
-        authorContactId,
-        attachmentIds: input.attachmentIds,
-        email: input.email?.send ? { to: input.email.to, cc: input.email.cc } : undefined,
-      },
-      now,
-    );
-    return { id: comment.id, visibility: comment.visibility, mailMessageId };
+  const { comment, mailMessageId } = await addCommentCore(
+    tx,
+    ctx,
+    ticket,
+    {
+      kind: input.kind,
+      bodyHtml: input.bodyHtml,
+      setStatus: input.setStatus,
+      authorUserId: user.id,
+      authorContactId,
+      attachmentIds: input.attachmentIds,
+      email: input.email?.send ? { to: input.email.to, cc: input.email.cc } : undefined,
+      auditExtra: options.scheduledReplyId ? { scheduledReplyId: options.scheduledReplyId } : undefined,
+    },
+    now,
+  );
+  return { id: comment.id, visibility: comment.visibility, mailMessageId };
+}
+
+/**
+ * Kollisionserkennung: Hat ein anderer Mitarbeiter öffentlich geantwortet, seit der Aufrufer begonnen hat zu schreiben?
+ * Dann 409 `reply_collision` mit Name und Zeitpunkt – die Oberfläche fragt „trotzdem senden?“ und sendet erneut mit
+ * `confirmCollision`. Geplante, noch nicht gesendete Antworten zählen nicht (sie sind noch keine Nachricht).
+ */
+async function assertNoReplyCollision(tx: Tx, ticketId: string, userId: string, since: Date) {
+  const other = await tx.comment.findFirst({
+    where: { ticketId, visibility: "PUBLIC", authorType: "AGENT", authorUserId: { not: userId }, createdAt: { gt: since } },
+    orderBy: { createdAt: "desc" },
+    select: { createdAt: true, authorUser: { select: { name: true } } },
   });
+  if (!other) return;
+  const name = other.authorUser?.name ?? "einem Kollegen";
+  throw new AppError("reply_collision", `Neue Antwort von ${name} seit Sie begonnen haben – trotzdem senden?`, 409, { authorName: name, at: other.createdAt.toISOString() });
 }
 
 /**
@@ -1256,6 +1292,8 @@ export async function mergeTickets(ctx: Ctx, sourceRef: string, targetRef: strin
     await tx.mailMessage.updateMany({ where: { ticketId: source.id }, data: { ticketId: target.id } });
     await tx.attachment.updateMany({ where: { ticketId: source.id }, data: { ticketId: target.id } });
     await tx.timeEntry.updateMany({ where: { ticketId: source.id }, data: { ticketId: target.id } });
+    // Geplante Antworten („Später senden“) gehen mit – sie würden sonst am geschlossenen Quellticket scheitern.
+    await tx.scheduledReply.updateMany({ where: { ticketId: source.id }, data: { ticketId: target.id } });
     await tx.searchDocument.updateMany({ where: { ticketId: source.id, sourceType: "COMMENT" }, data: { ticketId: target.id, title: target.subject } });
     // Das Zielticket hat jetzt mehr Inhalt: Embedding neu berechnen.
     await markTicketForEmbedding(tx, target.id);

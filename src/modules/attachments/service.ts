@@ -8,6 +8,7 @@ import { logger } from "@/lib/logger";
 import { audit } from "@/modules/audit/audit";
 import { assertCan, orgScopeWhere, requireUser } from "@/modules/auth/permissions";
 import { assertNotInTrash } from "@/modules/tickets/trash";
+import { OPEN_SCHEDULED_STATUSES } from "@/modules/tickets/scheduled-list";
 import { storage } from "./storage";
 
 /** Nur diese Typen dürfen im Browser direkt angezeigt werden; alles andere wird als Download ausgeliefert. */
@@ -161,7 +162,13 @@ export async function deletePendingAttachment(ctx: Ctx, id: string) {
 /** Hintergrundjob: Uploads löschen, die nie einer Nachricht zugeordnet wurden. */
 export async function cleanupOrphanAttachments(olderThanHours = 24, now = new Date()): Promise<number> {
   const cutoff = new Date(now.getTime() - olderThanHours * 3_600_000);
-  const orphans = await prisma.attachment.findMany({ where: { commentId: null, createdAt: { lt: cutoff } }, take: 500 });
+  // Anhänge geplanter Antworten („Später senden“) bleiben bis zum Senden – auch kurz nach „Bearbeiten“ (dann liegen sie im Editor).
+  const reserved = await prisma.scheduledReply.findMany({
+    where: { OR: [{ status: { in: OPEN_SCHEDULED_STATUSES } }, { status: "CANCELED", updatedAt: { gt: cutoff } }], attachmentIds: { isEmpty: false } },
+    select: { attachmentIds: true },
+  });
+  const keep = reserved.flatMap((r) => r.attachmentIds);
+  const orphans = await prisma.attachment.findMany({ where: { commentId: null, createdAt: { lt: cutoff }, ...(keep.length ? { id: { notIn: keep } } : {}) }, take: 500 });
   for (const orphan of orphans) {
     await prisma.attachment.delete({ where: { id: orphan.id } });
     await storage().delete(orphan.storageKey).catch((err) => logger.warn({ err, storageKey: orphan.storageKey }, "Datei konnte nicht gelöscht werden"));

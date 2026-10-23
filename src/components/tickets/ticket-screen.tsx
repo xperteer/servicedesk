@@ -23,6 +23,7 @@ import { formatDate, formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { AnalysisPanel, SimilarPanel } from "./ai-panel";
 import { Composer, Timeline, type ComposerHandle } from "./conversation";
+import { PresenceBar, useTicketPresence, type TypingKind } from "./presence";
 import { CustomerPanel } from "./customer-panel";
 import { MacroPicker } from "./macro-picker";
 import { LinkDialog, MergeDialog } from "./ticket-dialogs";
@@ -185,6 +186,9 @@ export function TicketScreen({ number }: { number: number }) {
   const openTab = useWorkspace((s) => s.openTab);
   const closeTab = useWorkspace((s) => s.closeTab);
   const composerRef = React.useRef<ComposerHandle>(null);
+  // Anwesenheit (Kollisionserkennung): wer das Ticket außerdem geöffnet hat bzw. gerade schreibt – nur Information.
+  const [typing, setTyping] = React.useState<TypingKind>(null);
+  const presence = useTicketPresence(number, typing, Boolean(ticket.data && !ticket.data.deletedAt));
   const timeRef = React.useRef<TimePanelHandle>(null);
   const [linkOpen, setLinkOpen] = React.useState(false);
   const [mergeOpen, setMergeOpen] = React.useState(false);
@@ -406,8 +410,9 @@ export function TicketScreen({ number }: { number: number }) {
       {compact ? (
         // Smartphone und Tablet: nur Verlauf und Editor; alles Weitere im Blatt „Details“.
         <section className="flex min-h-0 flex-1 flex-col" aria-label="Unterhaltung">
-          <Timeline timeline={timeline.data} loading={timeline.isLoading} ticketNumber={data.number} readOnly={deleted} />
-          {deleted ? null : <Composer ref={composerRef} ticket={data} onMacro={() => setMacroOpen(true)} />}
+          <Timeline timeline={timeline.data} loading={timeline.isLoading} ticketNumber={data.number} readOnly={deleted} onEditScheduled={(draft) => composerRef.current?.loadScheduled(draft)} />
+          {deleted ? null : <PresenceBar presence={presence} />}
+          {deleted ? null : <Composer ref={composerRef} ticket={data} onMacro={() => setMacroOpen(true)} onTypingChange={setTyping} />}
         </section>
       ) : (
         /* Der äußere Rahmen ist Bezug für die ausklappbare rechte Spalte – unabhängig von der Höhe der Kopfzeile. */
@@ -420,8 +425,9 @@ export function TicketScreen({ number }: { number: number }) {
 
             {/* Mitte: Verlauf und Editor */}
             <section className="flex min-w-0 flex-1 flex-col" aria-label="Unterhaltung">
-              <Timeline timeline={timeline.data} loading={timeline.isLoading} ticketNumber={data.number} readOnly={deleted} />
-              {deleted ? null : <Composer ref={composerRef} ticket={data} onMacro={() => setMacroOpen(true)} />}
+              <Timeline timeline={timeline.data} loading={timeline.isLoading} ticketNumber={data.number} readOnly={deleted} onEditScheduled={(draft) => composerRef.current?.loadScheduled(draft)} />
+              {deleted ? null : <PresenceBar presence={presence} />}
+              {deleted ? null : <Composer ref={composerRef} ticket={data} onMacro={() => setMacroOpen(true)} onTypingChange={setTyping} />}
             </section>
           </div>
 

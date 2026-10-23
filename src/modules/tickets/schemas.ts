@@ -95,8 +95,33 @@ export const createCommentSchema = z.object({
       cc: emailList(20).default([]),
     })
     .optional(),
+  /**
+   * Nur bei PUBLIC_REPLY – Kollisionserkennung: seit wann der Mitarbeiter an dieser Antwort schreibt. Hat seither ein
+   * anderer Mitarbeiter öffentlich geantwortet, lehnt der Server mit 409 `reply_collision` ab, bis `confirmCollision`.
+   */
+  composeStartedAt: z.iso.datetime({ offset: true }).optional(),
+  confirmCollision: z.boolean().optional(),
 });
 export type CreateCommentInput = z.input<typeof createCommentSchema>;
+
+/**
+ * „Später senden“ (`POST /tickets/:id/scheduled-replies`): eine öffentliche Antwort mit Sendezeitpunkt. Wie eine
+ * Antwort – nur ohne Kollisionsprüfung und ohne „Neu“/„Geschlossen“ als Folgestatus.
+ */
+export const scheduleReplySchema = z.object({
+  bodyHtml: z.string().min(1).max(500_000),
+  attachmentIds: z.array(id).max(20).default([]),
+  setStatus: z.enum(["OPEN", "PENDING", "WAITING_THIRD_PARTY", "ON_HOLD", "SOLVED"]).optional(),
+  email: z
+    .object({
+      send: z.boolean(),
+      to: emailList(10).default([]),
+      cc: emailList(20).default([]),
+    })
+    .optional(),
+  sendAt: isoDate,
+});
+export type ScheduleReplyInput = z.input<typeof scheduleReplySchema>;
 
 /**
  * Weiterleitung an Dritte (`POST /tickets/:id/forward`). `to`/`cc` sind genau die Empfänger, die der Mitarbeiter sieht

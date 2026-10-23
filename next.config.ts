@@ -13,7 +13,7 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   reactStrictMode: true,
   // Server-seitige Pakete, die nicht gebündelt werden sollen.
-  serverExternalPackages: ["pino", "pino-pretty", "bullmq", "pg", "web-push"],
+  serverExternalPackages: ["pino", "pino-pretty", "bullmq", "ioredis", "pg", "web-push"],
   async headers() {
     return [
       { source: "/:path*", headers: securityHeaders },

@@ -1,6 +1,7 @@
 "use client";
 
-import { Bot, ChevronDown, ChevronRight, FileText, Forward, Lock, MailCheck, MessageSquareReply, PhoneIncoming, Reply, Zap } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Bot, CalendarClock, ChevronDown, ChevronRight, FileText, Forward, Lock, MailCheck, MessageSquareReply, PhoneIncoming, Reply, Zap } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
 import { RichTextEditor, type RichTextEditorHandle } from "@/components/common/editor";
@@ -9,22 +10,26 @@ import { MailMessageDialog } from "@/components/mail/mail-message";
 import { RecipientField, type RecipientFieldHandle } from "@/components/mail/recipient-field";
 import { InboundMailLine, OutboundMailLine } from "@/components/mail/timeline-mail";
 import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/ui/confirm";
 import { Checkbox } from "@/components/ui/input";
 import { Avatar, ErrorNote, Skeleton } from "@/components/ui/misc";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/overlays";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/overlays";
 import type { TicketStatus } from "@/generated/prisma/enums";
 import { ApiError, apiFetch } from "@/lib/client/api";
 import { useReplyTemplates, useTicketMail } from "@/lib/client/mail";
-import { useAddComment, useCan, useMentionable, type TicketDto, type TimelineDto } from "@/lib/client/queries";
+import { invalidateTicket, qk, useAddComment, useCan, useMentionable, type TicketDto, type TimelineDto } from "@/lib/client/queries";
 import { useWorkspace, type MailDraft } from "@/lib/client/store";
 import { PHONE_MEDIA_QUERY, useMediaQuery } from "@/lib/client/viewport";
 import { formatBytes, formatDate, formatDateTime, formatMinutes, formatRelative } from "@/lib/format";
 import { AUDIT_FIELD_LABEL, LINK_LABEL, PRIORITY_LABEL, STATUS_LABEL, CHANNEL_LABEL } from "@/lib/labels";
 import { formatMegabytes, summarizeRecipients, validateRecipients } from "@/lib/mail-ui";
+import { formatSendAt, schedulePresets } from "@/lib/schedule-presets";
 import { cn } from "@/lib/utils";
-import type { CommentKind } from "@/modules/tickets/schemas";
+import type { CommentKind, CreateCommentInput } from "@/modules/tickets/schemas";
 import { AttachButton, AttachmentList, PendingFileChips, type PendingFile } from "./attachments";
 import { ForwardComposer } from "./forward-composer";
+import type { TypingKind } from "./presence";
+import { ScheduleDialog, ScheduledReplyCard, type ScheduledDraft } from "./scheduled-reply";
 
 type CommentDto = TimelineDto["comments"][number];
 type EventDto = TimelineDto["events"][number];
@@ -288,12 +293,12 @@ function EventLine({ event }: { event: EventDto }) {
   );
 }
 
-export function Timeline({ timeline, loading, ticketNumber, readOnly = false }: { timeline: TimelineDto | undefined; loading: boolean; ticketNumber: number; readOnly?: boolean }) {
+export function Timeline({ timeline, loading, ticketNumber, readOnly = false, onEditScheduled }: { timeline: TimelineDto | undefined; loading: boolean; ticketNumber: number; readOnly?: boolean; onEditScheduled?: (draft: ScheduledDraft) => void }) {
   const [showEvents, setShowEvents] = React.useState(false);
   // Schreibgeschützt (Ticket im Papierkorb): kein „Erneut senden“.
   const canWrite = useCan("ticket.write") && !readOnly;
   const endRef = React.useRef<HTMLDivElement>(null);
-  const count = timeline?.comments.length ?? 0;
+  const count = (timeline?.comments.length ?? 0) + (timeline?.scheduled.length ?? 0);
   React.useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
   }, [count, showEvents]);
@@ -340,6 +345,8 @@ export function Timeline({ timeline, loading, ticketNumber, readOnly = false }: 
             {entries.map((entry) =>
               entry.kind === "comment" ? <Message key={entry.comment.id} comment={entry.comment} ticketNumber={ticketNumber} canWrite={canWrite} /> : <EventLine key={entry.event.id} event={entry.event} />,
             )}
+            {/* Geplante Antworten („Später senden“) stehen am Ende – sie sind noch keine Nachrichten. */}
+            {timeline?.scheduled.map((reply) => <ScheduledReplyCard key={reply.id} reply={reply} ticketNumber={ticketNumber} onEdit={onEditScheduled} readOnly={!canWrite} />)}
           </ol>
         </>
       )}
@@ -370,6 +377,8 @@ export type ComposerHandle = {
    * eine interne Notiz. Gesendet wird nichts; abschicken muss der Mitarbeiter selbst.
    */
   insertDraft: (html: string, kind?: "PUBLIC_REPLY" | "INTERNAL_NOTE") => void;
+  /** „Bearbeiten“ einer geplanten Antwort: Text, Empfänger und Anhänge zurück in den Editor (öffentliche Antwort). */
+  loadScheduled: (draft: ScheduledDraft) => void;
 };
 
 /** Menü „Vorlage“ in der Werkzeugleiste: fügt den Text einer Antwortvorlage an der Schreibmarke ein. */
@@ -409,7 +418,7 @@ function TemplateMenu({ templates, onInsert }: { templates: { id: string; name: 
  * interne Notizen sind farblich klar abgesetzt, damit nichts versehentlich an den Kunden geht.
  * Für öffentliche Antworten zeigt er vor dem Senden, ob und an wen eine E-Mail hinausgeht.
  */
-export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto; onMacro?: () => void }>(function Composer({ ticket, onMacro }, ref) {
+export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto; onMacro?: () => void; onTypingChange?: (kind: TypingKind) => void }>(function Composer({ ticket, onMacro, onTypingChange }, ref) {
   const closed = ticket.status === "CLOSED";
   const draft = useWorkspace((s) => s.drafts[ticket.number]);
   const setDraft = useWorkspace((s) => s.setDraft);
@@ -425,9 +434,14 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto; on
   const [ccOpen, setCcOpen] = React.useState(false);
   const [signatureOpen, setSignatureOpen] = React.useState(false);
   const editorRef = React.useRef<RichTextEditorHandle>(null);
+  const [editorKey, setEditorKey] = React.useState(0);
   const toRef = React.useRef<RecipientFieldHandle>(null);
   const ccRef = React.useRef<RecipientFieldHandle>(null);
   const addComment = useAddComment(ticket.number);
+  const qc = useQueryClient();
+  const confirm = useConfirm();
+  const [scheduleOpen, setScheduleOpen] = React.useState(false);
+  const [scheduling, setScheduling] = React.useState(false);
   const mode = MODES.find((m) => m.kind === kind)!;
   const activeKind: ComposerKind = forwarding ? "FORWARD" : kind;
   const internal = kind === "INTERNAL_NOTE";
@@ -465,16 +479,30 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto; on
   const setTo = (next: string[]) => updateMail({ to: next, send: wantsMail });
   const setCc = (next: string[]) => updateMail({ cc: next, send: wantsMail });
 
+  // Anwesenheit: „schreibt eine Antwort …“ bzw. „… eine interne Notiz“, bis 15 s lang nichts mehr getippt wurde.
+  const typingTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const reportTyping = (active: boolean, forKind: CommentKind = kind) => {
+    if (!onTypingChange) return;
+    clearTimeout(typingTimer.current);
+    const typing: TypingKind = !active ? null : forKind === "INTERNAL_NOTE" ? "note" : forKind === "PUBLIC_REPLY" ? "reply" : null;
+    onTypingChange(typing);
+    if (typing) typingTimer.current = setTimeout(() => onTypingChange(null), 15_000);
+  };
+  React.useEffect(() => () => clearTimeout(typingTimer.current), []);
+  // Beginn des Entwurfs – Bezug der Kollisionserkennung („Neue Antwort von … seit Sie begonnen haben“).
+  const startedAt = () => draft?.startedAt ?? new Date().toISOString();
+
   const setKind = (next: ComposerKind) => {
     setKindState(next);
     setError(null);
     // Weiterleitungen haben einen eigenen Editor; der Entwurf der Nachricht bleibt dabei unverändert erhalten.
-    if (html && next !== "FORWARD") setDraft(ticket.number, { kind: next, html });
+    if (html && next !== "FORWARD") setDraft(ticket.number, { kind: next, html, startedAt: startedAt() });
   };
   const onChange = (next: string) => {
     setHtml(next);
     setError(null);
-    setDraft(ticket.number, next ? { kind, html: next } : null);
+    setDraft(ticket.number, next ? { kind, html: next, startedAt: startedAt() } : null);
+    reportTyping(Boolean(next));
   };
 
   React.useImperativeHandle(ref, () => ({
@@ -492,11 +520,22 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto; on
       if (collapsed) {
         // Eingeklappt ist der Editor nicht vorhanden: Der Entwurf wird sein Anfangsinhalt.
         setHtml(draftHtml);
-        setDraft(ticket.number, { kind: draftKind, html: draftHtml });
+        setDraft(ticket.number, { kind: draftKind, html: draftHtml, startedAt: startedAt() });
         setExpanded(true);
         return;
       }
       requestAnimationFrame(() => editorRef.current?.insertHtml(draftHtml));
+    },
+    loadScheduled: (scheduled) => {
+      setKindState("PUBLIC_REPLY");
+      setError(null);
+      setHtml(scheduled.bodyHtml);
+      setDraft(ticket.number, { kind: "PUBLIC_REPLY", html: scheduled.bodyHtml, startedAt: new Date().toISOString() });
+      setMailDraft(ticket.number, scheduled.email ? { send: true, to: scheduled.email.to, cc: scheduled.email.cc } : { send: false });
+      setFiles(scheduled.attachments.map((a) => ({ key: a.id, id: a.id, name: a.fileName, size: a.sizeBytes, status: "done" as const })));
+      setExpanded(true);
+      // Der Editor übernimmt den Inhalt nur beim Aufbau: neu aufbauen lassen.
+      setEditorKey((k) => k + 1);
     },
   }));
 
@@ -539,43 +578,84 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto; on
   const mailUndecided = isPublic && mailInfo.isLoading;
   const canSend = html.trim().length > 0 && !uploading && !addComment.isPending && !mailUndecided && !attachmentsTooLarge;
 
-  function send(setStatus?: TicketStatus) {
-    if (!canSend) return;
+  /** Eingaben prüfen und die Nachricht zusammenstellen (`null`: Hinweis steht schon am Feld bzw. im Editor). */
+  function buildPayload(setStatus?: TicketStatus): CreateCommentInput | null {
+    if (!canSend) return null;
     setError(null);
     let email: { send: true; to: string[]; cc: string[] } | undefined;
     if (sendMail && info) {
       // Noch nicht bestätigten Text der Empfängerfelder übernehmen; Ungültiges meldet das Feld selbst.
       const toNow = toRef.current ? toRef.current.commitPending() : to;
       const ccNow = ccRef.current ? ccRef.current.commitPending() : cc;
-      if (!toNow || !ccNow) return;
+      if (!toNow || !ccNow) return null;
       const problem = validateRecipients({ to: toNow, cc: ccNow }, { mailbox: info.mailbox, limits: info.limits });
       if (problem) {
         setError(problem);
         toRef.current?.focus();
-        return;
+        return null;
       }
       email = { send: true, to: toNow, cc: ccNow.filter((a) => !toNow.includes(a)) };
     }
-    addComment.mutate(
-      { kind, bodyHtml: html, attachmentIds: files.filter((f) => f.status === "done" && f.id).map((f) => f.id!), ...(setStatus ? { setStatus } : {}), ...(email ? { email } : {}) },
-      {
-        onSuccess: () => {
-          editorRef.current?.clear();
-          setHtml("");
-          setFiles([]);
-          setDraft(ticket.number, null);
-          setMailDraft(ticket.number, null);
-          setCcOpen(false);
-          setExpanded(false);
-          toast.success(internal ? "Notiz gespeichert" : kind === "CUSTOMER_MESSAGE" ? "Kundennachricht erfasst" : email ? `Antwort gespeichert – E-Mail an ${summarizeRecipients(email.to)} wird gesendet` : "Antwort im Ticket dokumentiert");
-        },
-        onError: (err) => {
-          setError(err instanceof Error ? err.message : "Die Nachricht konnte nicht gespeichert werden.");
-          // Anbindung inzwischen pausiert oder ausgeschaltet: Die Anzeige folgt dem tatsächlichen Zustand.
-          if (err instanceof ApiError && err.code === "mail_disabled") void mailInfo.refetch();
-        },
+    return { kind, bodyHtml: html, attachmentIds: files.filter((f) => f.status === "done" && f.id).map((f) => f.id!), ...(setStatus ? { setStatus } : {}), ...(email ? { email } : {}) };
+  }
+
+  /** Nach dem Senden bzw. Planen: Editor leeren, Entwurf verwerfen, „schreibt …“ beenden. */
+  function reset() {
+    editorRef.current?.clear();
+    setHtml("");
+    setFiles([]);
+    setDraft(ticket.number, null);
+    setMailDraft(ticket.number, null);
+    setCcOpen(false);
+    setExpanded(false);
+    reportTyping(false);
+  }
+
+  function submit(payload: CreateCommentInput) {
+    const email = payload.email;
+    addComment.mutate(payload, {
+      onSuccess: () => {
+        reset();
+        toast.success(internal ? "Notiz gespeichert" : kind === "CUSTOMER_MESSAGE" ? "Kundennachricht erfasst" : email ? `Antwort gespeichert – E-Mail an ${summarizeRecipients(email.to ?? [])} wird gesendet` : "Antwort im Ticket dokumentiert");
       },
-    );
+      onError: async (err) => {
+        // Kollisionserkennung: Ein Kollege hat inzwischen geantwortet – Verlauf zeigen und nachfragen.
+        if (err instanceof ApiError && err.code === "reply_collision") {
+          void qc.invalidateQueries({ queryKey: qk.timeline(ticket.number) });
+          const ok = await confirm({ title: err.message, description: "Prüfen Sie im Verlauf, ob Ihre Antwort noch passt. Gesendet wird sie zusätzlich zur Antwort Ihres Kollegen.", confirmLabel: "Trotzdem senden" });
+          if (ok) submit({ ...payload, confirmCollision: true });
+          return;
+        }
+        setError(err instanceof Error ? err.message : "Die Nachricht konnte nicht gespeichert werden.");
+        // Anbindung inzwischen pausiert oder ausgeschaltet: Die Anzeige folgt dem tatsächlichen Zustand.
+        if (err instanceof ApiError && err.code === "mail_disabled") void mailInfo.refetch();
+      },
+    });
+  }
+
+  function send(setStatus?: TicketStatus) {
+    const payload = buildPayload(setStatus);
+    if (!payload) return;
+    submit(kind === "PUBLIC_REPLY" && draft?.startedAt ? { ...payload, composeStartedAt: draft.startedAt } : payload);
+  }
+
+  /** „Senden um …“ (nur öffentliche Antworten): als geplante Antwort speichern; senden wird der Worker. */
+  async function schedule(at: Date) {
+    const payload = buildPayload();
+    if (!payload || kind !== "PUBLIC_REPLY") return;
+    setScheduling(true);
+    try {
+      await apiFetch(`/api/v1/tickets/${ticket.number}/scheduled-replies`, { method: "POST", body: { bodyHtml: payload.bodyHtml, attachmentIds: payload.attachmentIds, email: payload.email, sendAt: at.toISOString() } });
+      setScheduleOpen(false);
+      reset();
+      invalidateTicket(qc, ticket.number);
+      toast.success(`Antwort geplant für ${formatSendAt(at)}`);
+    } catch (err) {
+      setScheduleOpen(false);
+      setError(err instanceof Error ? err.message : "Die Antwort konnte nicht geplant werden.");
+    } finally {
+      setScheduling(false);
+    }
   }
 
   const submitLabel = internal ? "Notiz speichern" : kind === "CUSTOMER_MESSAGE" ? "Nachricht erfassen" : sendMail ? "Antwort senden" : "Antwort dokumentieren";
@@ -738,6 +818,7 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto; on
           </section>
         ) : null}
         <RichTextEditor
+          key={editorKey}
           ref={editorRef}
           ariaLabel={mode.label}
           initialHtml={draft?.html ?? ""}
@@ -777,6 +858,21 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto; on
                           {submitLabel} als „{STATUS_LABEL[s]}“
                         </DropdownMenuItem>
                       ))}
+                      {isPublic ? (
+                        <>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuLabel>Später senden</DropdownMenuLabel>
+                          {schedulePresets().map((p) => (
+                            <DropdownMenuItem key={p.key} disabled={scheduling} onSelect={() => void schedule(p.at)}>
+                              <CalendarClock /> {p.label}
+                              <span className="ml-auto pl-3 text-[11px] text-ink-3">{formatSendAt(p.at)}</span>
+                            </DropdownMenuItem>
+                          ))}
+                          <DropdownMenuItem disabled={scheduling} onSelect={() => setScheduleOpen(true)}>
+                            <CalendarClock /> Zeitpunkt wählen …
+                          </DropdownMenuItem>
+                        </>
+                      ) : null}
                     </DropdownMenuContent>
                   </DropdownMenu>
                 ) : null}
@@ -786,6 +882,7 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto; on
         />
         <PendingFileChips files={files} onRemove={removeFile} />
       </div>
+      {isPublic ? <ScheduleDialog open={scheduleOpen} onOpenChange={setScheduleOpen} onSchedule={(at) => void schedule(at)} pending={scheduling} /> : null}
       {error && !forwarding ? <ErrorNote error={error} className="mt-1.5" /> : null}
       {isPublic && !forwarding ? (
         attachmentsTooLarge ? (

@@ -5,7 +5,8 @@ import { persist } from "zustand/middleware";
 import type { CommentKind } from "@/modules/tickets/schemas";
 
 export type TicketTab = { number: number; subject: string };
-export type Draft = { kind: CommentKind; html: string };
+/** `startedAt`: Beginn des Entwurfs (ISO) – für die Kollisionserkennung („Neue Antwort von … seit Sie begonnen haben“). */
+export type Draft = { kind: CommentKind; html: string; startedAt?: string };
 /**
  * Vom Mitarbeiter geänderte Versandangaben einer öffentlichen Antwort. Nicht gesetzte Felder folgen den
  * Vorgaben des Tickets (Ansprechpartner, CC-Liste).
