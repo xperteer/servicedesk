@@ -23,15 +23,17 @@ export const TRIGGER_HINT: Record<AutomationTrigger, string> = {
 
 export const EXECUTION_STATUS_LABEL: Record<AutomationExecutionStatus, string> = { APPLIED: "Ausgeführt", SKIPPED: "Übersprungen", FAILED: "Fehler" };
 
-export const UNIT_LABEL: Record<DurationUnit, { one: string; many: string }> = {
-  MINUTES: { one: "Minute", many: "Minuten" },
-  HOURS: { one: "Stunde", many: "Stunden" },
-  DAYS: { one: "Tag", many: "Tage" },
-  BUSINESS_DAYS: { one: "Werktag", many: "Werktage" },
+/** `many`: Auswahlliste („Werktage“); `dative`: nach „seit“ bzw. „in“ („seit 3 Werktagen“). */
+export const UNIT_LABEL: Record<DurationUnit, { one: string; many: string; dative: string }> = {
+  MINUTES: { one: "Minute", many: "Minuten", dative: "Minuten" },
+  HOURS: { one: "Stunde", many: "Stunden", dative: "Stunden" },
+  DAYS: { one: "Tag", many: "Tage", dative: "Tagen" },
+  BUSINESS_DAYS: { one: "Werktag", many: "Werktage", dative: "Werktagen" },
 };
 
+/** Dauer nach „seit“ bzw. „in“: „seit 1 Tag“, „seit 3 Werktagen“, „in 30 Minuten“. */
 export function durationText(amount: number, unit: DurationUnit): string {
-  return `${amount} ${amount === 1 ? UNIT_LABEL[unit].one : UNIT_LABEL[unit].many}`;
+  return `${amount} ${amount === 1 ? UNIT_LABEL[unit].one : UNIT_LABEL[unit].dative}`;
 }
 
 export const TIME_KIND_LABEL: Record<TimeTrigger["kind"], string> = {
@@ -178,7 +180,7 @@ export const ACTION_LABEL: Record<RuleActionType, string> = {
   SET_STATUS: "Status setzen",
   ADD_NOTE: "Interne Notiz hinzufügen",
   NOTIFY: "Mitarbeiter benachrichtigen",
-  EMAIL_CUSTOMER: "E-Mail an den Kunden (Vorlage)",
+  EMAIL_CUSTOMER: "E-Mail an Kunden (Vorlage)",
 };
 type RuleActionType = RuleAction["type"];
 

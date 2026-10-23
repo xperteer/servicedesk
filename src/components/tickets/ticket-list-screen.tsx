@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, BookmarkPlus, CalendarClock, ChevronLeft, ChevronRight, Inbox, Link2, PanelLeft, Pencil, Plus, RotateCcw, Rows2, Search, Table2, Trash2, UserRound, UserRoundCheck, X } from "lucide-react";
+import { ArrowDown, ArrowUp, BookmarkPlus, CalendarClock, ChevronLeft, ChevronRight, Inbox, Link2, PanelLeft, Pencil, Plus, RotateCcw, Rows2, Search, Table2, Trash2, UserRound, UserRoundCheck, X, Zap } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import * as React from "react";
@@ -35,6 +35,7 @@ import { qk, showError, useBulkUpdate, useCan, useMeta, useTickets, useViews, ty
 import { useWorkspace } from "@/lib/client/store";
 import { BELOW_LG_MEDIA_QUERY, useMediaQuery } from "@/lib/client/viewport";
 import { useBulkTrash, useDeleteTicket, usePurgeTicket, useRestoreTicket, useTrashCount } from "@/lib/client/trash";
+import { useBulkMacro, useMacros } from "@/lib/client/automation";
 import { formatDate, formatDateTime, formatDue, formatRelative } from "@/lib/format";
 import { BILLING_LABEL, PRIORITY_LABEL, PRIORITY_ORDER, STATUS_LABEL, STATUS_ORDER } from "@/lib/labels";
 import type { ListDensity } from "@/lib/ticket-list-density";
@@ -762,6 +763,8 @@ function TrashBulkBar({ ids, onDone }: { ids: string[]; onDone: () => void }) {
 
 function BulkBar({ ids, meta, onDone }: { ids: string[]; meta: MetaDto | undefined; onDone: () => void }) {
   const bulk = useBulkUpdate();
+  const macros = useMacros();
+  const bulkMacro = useBulkMacro();
   const confirm = useConfirm();
   const canDelete = useCan("ticket.delete");
   const remove = useBulkTrash("delete");
@@ -810,6 +813,21 @@ function BulkBar({ ids, meta, onDone }: { ids: string[]; meta: MetaDto | undefin
         onChange={(v) => v && apply({ categoryId: v === "__none__" ? null : v })}
         renderValue={() => <span className="text-ink">Kategorie</span>}
       />
+      {macros.data?.length ? (
+        <Picker
+          variant="inline"
+          label="Makro auf Auswahl anwenden"
+          className="border border-accent/30 bg-surface"
+          options={macros.data.filter((m) => m.actions).map((m) => ({ value: m.id, label: m.name, hint: m.actions?.text ? "Text nur im einzelnen Ticket" : undefined }))}
+          value={null}
+          onChange={(v) => v && bulkMacro.mutate({ macroId: v, ticketIds: ids }, { onSuccess: onDone })}
+          renderValue={() => (
+            <span className="flex items-center gap-1 text-ink">
+              <Zap className="size-3.5" /> Makro
+            </span>
+          )}
+        />
+      ) : null}
       <form
         className="flex items-center gap-1"
         onSubmit={(e) => {

@@ -16,6 +16,9 @@ import { textToHtml } from "../src/lib/html";
 import { createCommentSchema, createTicketSchema, type CommentKind } from "../src/modules/tickets/schemas";
 import { addComment, createTicket, linkTickets, updateTicket } from "../src/modules/tickets/service";
 import { createTimeEntry, setApproval } from "../src/modules/time/service";
+import { createMacro } from "../src/modules/automation/macros";
+import { macroSchema, ruleSchema } from "../src/modules/automation/schemas";
+import { createRule } from "../src/modules/automation/service";
 import { seedBase } from "./seed";
 
 const HOUR = 3_600_000;
@@ -517,6 +520,29 @@ async function main() {
 
   // Beispiel für verknüpfte Tickets: beide Zertifikatsthemen hängen zusammen.
   await linkTickets(ctxOf("admin"), created.get("oftp2_tls")!, created.get("as2_cert")!, "RELATES_TO");
+
+  // Regeln und Makros (docs/AUTOMATIONEN.md): dieselben ausgeschalteten Vorschläge wie die Migration – nur, wenn es
+  // noch keine Regeln gibt – und zwei geteilte Makros.
+  if ((await prisma.automationRule.count()) === 0) {
+    const reminder = await prisma.replyTemplate.upsert({
+      where: { name: "Erinnerung: Rückmeldung ausstehend" },
+      update: {},
+      create: {
+        name: "Erinnerung: Rückmeldung ausstehend",
+        bodyHtml: "<p>Guten Tag,</p><p>wir warten noch auf Ihre Rückmeldung zu diesem Anliegen. Damit wir weiterhelfen können, antworten Sie bitte einfach auf diese E-Mail.</p><p>Hat sich die Angelegenheit inzwischen erledigt, geben Sie uns gern kurz Bescheid – dann schließen wir das Ticket.</p><p>Mit freundlichen Grüßen</p>",
+        sortOrder: 900,
+      },
+    });
+    const admin = ctxOf("admin");
+    await createRule(admin, ruleSchema.parse({ name: "Dringend bei Systemstillstand", description: "Neue Tickets mit „System steht“, „Systemstillstand“ oder „Produktionsstillstand“ im Betreff erhalten die Priorität „Dringend“ und den Tag „stillstand“.", trigger: "TICKET_CREATED", conditions: { all: [{ field: "subject", op: "contains_any", values: ["System steht", "Systemstillstand", "Produktionsstillstand"] }] }, actions: [{ type: "SET_PRIORITY", priority: "URGENT" }, { type: "ADD_TAGS", tags: ["stillstand"] }] }));
+    await createRule(admin, ruleSchema.parse({ name: "Neue Tickets gleichmäßig verteilen", description: "Neue Tickets ohne Bearbeiter gehen an den Mitarbeiter mit den wenigsten offenen Tickets.", trigger: "TICKET_CREATED", conditions: { all: [{ field: "assignee", op: "empty", values: [] }] }, actions: [{ type: "ASSIGN", mode: "LEAST_OPEN", pool: [] }] }));
+    await createRule(admin, ruleSchema.parse({ name: "Erinnerung nach 3 Werktagen „Wartet auf Kunde“", description: "Steht ein Ticket seit 3 Werktagen auf „Wartet auf Kunde“, erhält der Ansprechpartner einmalig eine Erinnerung. Der Versand muss zusätzlich freigegeben werden.", trigger: "TIME_ELAPSED", triggerConfig: { time: { kind: "STATUS_SINCE", status: "PENDING", amount: 3, unit: "BUSINESS_DAYS" } }, actions: [{ type: "EMAIL_CUSTOMER", templateId: reminder.id }, { type: "ADD_TAGS", tags: ["erinnert"] }] }));
+  }
+  if ((await prisma.macro.count()) === 0) {
+    const admin = ctxOf("admin");
+    await createMacro(admin, macroSchema.parse({ name: "Rückfrage: Screenshot erbeten", description: "Antwort-Entwurf mit der Bitte um einen Screenshot, Status „Wartet auf Kunde“", shared: true, actions: { text: { kind: "PUBLIC_REPLY", bodyHtml: "<p>Guten Tag {{contact.name}},</p><p>damit wir das Verhalten nachvollziehen können, senden Sie uns bitte einen Screenshot der Fehlermeldung und eine kurze Beschreibung der Schritte davor.</p>" }, status: "PENDING", addTags: ["rueckfrage"] } }));
+    await createMacro(admin, macroSchema.parse({ name: "Eskalation an Entwicklung", description: "Priorität hoch, Kategorie Entwicklung, interne Notiz als Entwurf", shared: true, actions: { text: { kind: "INTERNAL_NOTE", bodyHtml: "<p>Eskalation an die Entwicklung: </p>" }, priority: "HIGH", setCategory: true, categoryId: categories.find((c) => c.name === "Entwicklung")?.id ?? null, addTags: ["eskalation"] } }));
+  }
 
   // Zeitstempel der Demo-Tickets an den Verlauf angleichen (sonst wären alle „gerade eben“ geändert).
   await prisma.$executeRaw`

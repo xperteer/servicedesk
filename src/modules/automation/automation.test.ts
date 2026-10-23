@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { auditActionLabel, describeAuditEntry } from "@/lib/audit-text";
 import { addWorkdays, containsAny, domainMatches, evaluateConditions, FALLBACK_BUSINESS_HOURS, isWithinBusinessHours, timeTriggerState, type RuleTicket } from "./evaluate";
 import { runEventRules } from "./engine";
 import { describeAction, describeCondition, describeTimeTrigger } from "./labels";
@@ -108,7 +109,8 @@ describe("Regeln: Bedingungen", () => {
     expect(describeCondition({ field: "subject", op: "contains_any", values: ["System steht"] })).toBe("Betreff enthält eines von „System steht“");
     expect(describeCondition({ field: "category", op: "in", values: ["c1"] }, { categories: new Map([["c1", "SAP"]]) })).toBe("Kategorie ist eine von: SAP");
     expect(describeAction({ type: "ASSIGN", mode: "LEAST_OPEN", pool: [] })).toBe("Zuweisen: Gleichmäßig nach offenen Tickets");
-    expect(describeTimeTrigger({ kind: "STATUS_SINCE", status: "PENDING", amount: 3, unit: "BUSINESS_DAYS" })).toBe("Status „Wartet auf Kunde“ seit 3 Werktage");
+    expect(describeTimeTrigger({ kind: "STATUS_SINCE", status: "PENDING", amount: 3, unit: "BUSINESS_DAYS" })).toBe("Status „Wartet auf Kunde“ seit 3 Werktagen");
+    expect(describeTimeTrigger({ kind: "SLA_DUE_IN", amount: 1, unit: "HOURS" })).toBe("SLA-Frist läuft in 1 Stunde ab");
   });
 });
 
@@ -223,5 +225,15 @@ describe("Regeln: zeitbasierte Auslöser", () => {
 describe("Regeln: Schleifenschutz", () => {
   it("Ereignisse, die eine Regel ausgelöst hat, lösen keine Regeln aus (ohne Datenbankzugriff)", async () => {
     await expect(runEventRules("TICKET_UPDATED", { eventId: "e1", ticketId: "t1", fields: ["priority"], causedByRuleId: "r1" })).resolves.toEqual({});
+  });
+});
+
+describe("Regeln und Makros im Audit-Log", () => {
+  it("nennt Regel bzw. Makro als Urheber und beschreibt Freigaben", () => {
+    expect(describeAuditEntry({ action: "ticket.update", changes: { priority: { from: "NORMAL", to: "URGENT" } }, metadata: { source: "rule", ruleId: "r1", ruleName: "Stillstand" } })).toBe("Priorität: Normal → Dringend; durch Regel „Stillstand“");
+    expect(describeAuditEntry({ action: "ticket.update", changes: { status: { from: "OPEN", to: "PENDING" } }, metadata: { source: "macro", macroId: "m1", macroName: "Rückfrage" } })).toBe("Status: Offen → Wartet auf Kunde; mit Makro „Rückfrage“");
+    expect(describeAuditEntry({ action: "rule.update", metadata: { name: "Erinnerung", changed: ["allowCustomerEmail"], allowCustomerEmail: true } })).toBe("„Erinnerung“; E-Mails an Kunden freigegeben");
+    expect(describeAuditEntry({ action: "mail.rule_reminder", metadata: { to: "anna@alpha.example", ruleName: "Erinnerung" } })).toBe("an anna@alpha.example; durch Regel „Erinnerung“");
+    expect(auditActionLabel("macro.apply")).toBe("Makro angewendet");
   });
 });

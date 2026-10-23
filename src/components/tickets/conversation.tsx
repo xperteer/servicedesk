@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, ChevronRight, FileText, Forward, Lock, MailCheck, MessageSquareReply, PhoneIncoming, Reply } from "lucide-react";
+import { Bot, ChevronDown, ChevronRight, FileText, Forward, Lock, MailCheck, MessageSquareReply, PhoneIncoming, Reply, Zap } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
 import { RichTextEditor, type RichTextEditorHandle } from "@/components/common/editor";
@@ -77,8 +77,46 @@ function AcknowledgementMessage({ comment, ticketNumber, canWrite }: { comment: 
   );
 }
 
+/**
+ * Nachricht einer Regel: automatische Erinnerung an den Kunden („Automatisch gesendet (Regel „…“)“, mit Stand des
+ * Versands) oder interne Notiz der Regel.
+ */
+function RuleMessage({ comment, ticketNumber, canWrite }: { comment: CommentDto; ticketNumber: number; canWrite: boolean }) {
+  const mail = comment.mail;
+  const internal = comment.visibility === "INTERNAL";
+  const heading = internal ? `Regel „${comment.rule!.name}“` : `Automatisch gesendet (Regel „${comment.rule!.name}“)`;
+  return (
+    <li className="flex gap-3" data-visibility={comment.visibility} data-rule={comment.rule!.name}>
+      <span className="mt-0.5 flex size-[30px] shrink-0 items-center justify-center rounded-full bg-surface-2 text-ink-2" aria-hidden>
+        <Bot className="size-4" />
+      </span>
+      <article className={cn("min-w-0 flex-1 rounded-lg border px-3.5 py-2.5", internal ? "border-note-line bg-note" : "border-line bg-surface")} aria-label={heading}>
+        <header className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span className="font-semibold wrap-anywhere">{heading}</span>
+          {internal ? (
+            <span className="inline-flex items-center gap-1 text-[12px] font-medium text-note-ink">
+              <Lock className="size-3" /> Interne Notiz
+            </span>
+          ) : (
+            <span className="text-[12px] text-ink-3" title="Von einer Regel ohne Prüfung durch einen Mitarbeiter an den Ansprechpartner gesendet. Zählt nicht als Antwort.">
+              an den Kunden · per E-Mail
+            </span>
+          )}
+          <time className="ml-auto text-[12px] text-ink-3" dateTime={comment.createdAt} title={formatDateTime(comment.createdAt)}>
+            {formatRelative(comment.createdAt)}
+          </time>
+        </header>
+        {!internal && mail?.direction === "OUTBOUND" ? <OutboundMailLine mail={mail} ticketNumber={ticketNumber} canRetry={canWrite} /> : null}
+        {/* Das HTML wurde beim Speichern serverseitig bereinigt (sanitizeRichText). */}
+        <RichHtml html={comment.bodyHtml} />
+      </article>
+    </li>
+  );
+}
+
 function Message({ comment, ticketNumber, canWrite }: { comment: CommentDto; ticketNumber: number; canWrite: boolean }) {
   const mail = comment.mail;
+  if (comment.rule) return <RuleMessage comment={comment} ticketNumber={ticketNumber} canWrite={canWrite} />;
   if (comment.authorType === "SYSTEM" && comment.visibility === "PUBLIC") {
     return <AcknowledgementMessage comment={comment} ticketNumber={ticketNumber} canWrite={canWrite} />;
   }
@@ -195,8 +233,14 @@ function describeEvent(e: EventDto): string[] {
     case "ticket.update": {
       const changes = Object.entries(e.changes ?? {}).map(([field, c]) => `${AUDIT_FIELD_LABEL[field] ?? field}: ${describeValue(field, c.from)} → ${describeValue(field, c.to)}`);
       // Übernahme eines Vorschlags der KI-Analyse durch den Mitarbeiter – als solche erkennbar.
-      return m.source === "ai_suggestion" ? [...changes, "aus KI-Vorschlag übernommen"] : changes;
+      if (m.source === "ai_suggestion") return [...changes, "aus KI-Vorschlag übernommen"];
+      if (m.source === "macro") return [...changes, `mit Makro „${String(m.macroName)}“`];
+      return changes;
     }
+    case "macro.apply":
+      return [`hat das Makro „${String(m.macroName)}“ angewendet (nur Text)`];
+    case "rule.notify":
+      return [`hat ${Number(m.recipients) === 1 ? "einen Mitarbeiter" : `${String(m.recipients)} Mitarbeiter`} benachrichtigt`];
     case "ticket.merge":
       return [m.role === "source" ? `hat dieses Ticket in #${String(m.targetNumber)} zusammengeführt` : `hat #${String(m.sourceNumber)} in dieses Ticket zusammengeführt`];
     case "ticket.link":
@@ -265,7 +309,9 @@ export function Timeline({ timeline, loading, ticketNumber, readOnly = false }: 
   const entries = React.useMemo(() => {
     if (!timeline) return [];
     const all: ({ kind: "comment"; at: string; comment: CommentDto } | { kind: "event"; at: string; event: EventDto })[] = timeline.comments.map((comment) => ({ kind: "comment", at: comment.createdAt, comment }));
-    if (showEvents) all.push(...timeline.events.map((event) => ({ kind: "event" as const, at: event.at, event })));
+    // Was eine Regel getan hat, steht immer im Verlauf – übrige Änderungen nur mit „Änderungen anzeigen“.
+    const events = showEvents ? timeline.events : timeline.events.filter((event) => event.metadata?.source === "rule");
+    all.push(...events.map((event) => ({ kind: "event" as const, at: event.at, event })));
     return all.sort((a, b) => a.at.localeCompare(b.at));
   }, [timeline, showEvents]);
 
@@ -319,8 +365,11 @@ const SUBMIT_AS: TicketStatus[] = ["OPEN", "PENDING", "WAITING_THIRD_PARTY", "ON
 
 export type ComposerHandle = {
   focus: (kind: CommentKind) => void;
-  /** Fügt HTML als Entwurf in eine öffentliche Antwort ein (z. B. Rückfragen der KI-Analyse) – gesendet wird nichts. */
-  insertDraft: (html: string) => void;
+  /**
+   * Fügt HTML als Entwurf ein – in eine öffentliche Antwort (z. B. Rückfragen der KI-Analyse, Text eines Makros) oder
+   * eine interne Notiz. Gesendet wird nichts; abschicken muss der Mitarbeiter selbst.
+   */
+  insertDraft: (html: string, kind?: "PUBLIC_REPLY" | "INTERNAL_NOTE") => void;
 };
 
 /** Menü „Vorlage“ in der Werkzeugleiste: fügt den Text einer Antwortvorlage an der Schreibmarke ein. */
@@ -360,7 +409,7 @@ function TemplateMenu({ templates, onInsert }: { templates: { id: string; name: 
  * interne Notizen sind farblich klar abgesetzt, damit nichts versehentlich an den Kunden geht.
  * Für öffentliche Antworten zeigt er vor dem Senden, ob und an wen eine E-Mail hinausgeht.
  */
-export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto }>(function Composer({ ticket }, ref) {
+export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto; onMacro?: () => void }>(function Composer({ ticket, onMacro }, ref) {
   const closed = ticket.status === "CLOSED";
   const draft = useWorkspace((s) => s.drafts[ticket.number]);
   const setDraft = useWorkspace((s) => s.setDraft);
@@ -434,13 +483,14 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto }>(
       setExpanded(true);
       requestAnimationFrame(() => editorRef.current?.focus());
     },
-    insertDraft: (draftHtml) => {
-      if (closed) return;
-      setKind("PUBLIC_REPLY");
+    insertDraft: (draftHtml, draftKind = "PUBLIC_REPLY") => {
+      // Geschlossene Tickets nehmen nur noch interne Notizen an.
+      if (closed && draftKind !== "INTERNAL_NOTE") return;
+      setKind(draftKind);
       if (collapsed) {
         // Eingeklappt ist der Editor nicht vorhanden: Der Entwurf wird sein Anfangsinhalt.
         setHtml(draftHtml);
-        setDraft(ticket.number, { kind: "PUBLIC_REPLY", html: draftHtml });
+        setDraft(ticket.number, { kind: draftKind, html: draftHtml });
         setExpanded(true);
         return;
       }
@@ -558,6 +608,11 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto }>(
                 <DropdownMenuItem onSelect={() => openAs("FORWARD")}>
                   <Forward /> Weiterleiten
                 </DropdownMenuItem>
+                {onMacro ? (
+                  <DropdownMenuItem onSelect={onMacro}>
+                    <Zap /> Makro anwenden
+                  </DropdownMenuItem>
+                ) : null}
               </DropdownMenuContent>
             </DropdownMenu>
           )}
@@ -688,7 +743,16 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto }>(
           onChange={onChange}
           onSubmit={() => send()}
           minHeight={84}
-          toolbarExtra={isPublic && templates.data?.length ? <TemplateMenu templates={templates.data} onInsert={(templateHtml) => editorRef.current?.insertHtml(templateHtml)} /> : null}
+          toolbarExtra={
+            <>
+              {isPublic && templates.data?.length ? <TemplateMenu templates={templates.data} onInsert={(templateHtml) => editorRef.current?.insertHtml(templateHtml)} /> : null}
+              {onMacro && !closed ? (
+                <button type="button" onClick={onMacro} title="Makro anwenden (M)" aria-label="Makro anwenden (Editor)" className="ml-1 flex h-7 items-center gap-1 rounded px-1.5 text-[12px] text-ink-2 hover:bg-black/5 hover:text-ink dark:hover:bg-white/10 pointer-coarse:h-10">
+                  <Zap className="size-3.5" /> Makro
+                </button>
+              ) : null}
+            </>
+          }
           footer={
             <>
               <AttachButton onFiles={upload} />

@@ -330,7 +330,9 @@ export async function executeRule(rule: ParsedRule, ticketId: string, options: E
         await audit(tx, ctx, { action: "rule.notify", entityType: "ticket", entityId: ticketId, organizationId: ticket.organizationId, ticketId, metadata: { ...auditMetadata, recipients: plan.notify.userIds.length } });
       }
       if (plan.email) {
-        const assignee = ticket.assigneeId ? await tx.user.findUnique({ where: { id: plan.patch.assigneeId ?? ticket.assigneeId }, select: { name: true, email: true, isActive: true } }) : null;
+        // Signatur mit dem Bearbeiter – auch einem, den diese Regel eben zugewiesen hat.
+        const agentId = plan.patch.assigneeId !== undefined ? plan.patch.assigneeId : ticket.assigneeId;
+        const assignee = agentId ? await tx.user.findUnique({ where: { id: agentId }, select: { name: true, email: true, isActive: true } }) : null;
         const result = await queueRuleMail(tx, ctx, {
           rule,
           ticket: { id: ticket.id, number: ticket.number, subject: ticket.subject, organizationId: ticket.organizationId, contactId: ticket.contact?.id ?? null },
@@ -381,7 +383,7 @@ export type EventRuleInput = {
 };
 
 /** Ereignis-Regeln (Outbox-Handler): in Reihenfolge; jede Regel sieht das Ticket nach den Änderungen der vorigen. */
-export async function runEventRules(trigger: Exclude<AutomationTrigger, "TIME_ELAPSED">, event: EventRuleInput, now = new Date()): Promise<Record<string, number>> {
+export async function runEventRules(trigger: Exclude<AutomationTrigger, "TIME_ELAPSED">, event: EventRuleInput, now?: Date): Promise<Record<string, number>> {
   const counts: Record<string, number> = {};
   // Schleifenschutz: Änderungen einer Regel lösen keine Regeln aus.
   if (event.causedByRuleId) return counts;
@@ -395,7 +397,8 @@ export async function runEventRules(trigger: Exclude<AutomationTrigger, "TIME_EL
   }
   for (const rule of rules) {
     if (trigger === "TICKET_UPDATED" && rule.triggerConfig.fields?.length && !rule.triggerConfig.fields.some((f) => event.fields?.includes(f))) continue;
-    const outcome = await executeRule(rule, event.ticketId, { trigger, dedupeKey: `${rule.id}:${event.ticketId}:event:${event.eventId}`, now, text });
+    // Je Regel die aktuelle Zeit: Im Verlauf stehen die Wirkungen der Regeln so in ihrer Reihenfolge.
+    const outcome = await executeRule(rule, event.ticketId, { trigger, dedupeKey: `${rule.id}:${event.ticketId}:event:${event.eventId}`, now: now ?? new Date(), text });
     counts[outcome] = (counts[outcome] ?? 0) + 1;
     if (outcome === "ineligible") break;
   }

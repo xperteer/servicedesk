@@ -152,6 +152,7 @@ export const SHORTCUT_HELP: { group: string; mail?: boolean; items: { keys: stri
       { keys: ["I"], label: "Interne Notiz schreiben" },
       { keys: ["A"], label: "Mir zuweisen" },
       { keys: ["T"], label: "Timer starten oder pausieren" },
+      { keys: ["M"], label: "Makro anwenden" },
       { keys: ["Strg", "Enter"], label: "Nachricht senden" },
     ],
   },

@@ -100,6 +100,16 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   "knowledge.create": "Wissensartikel angelegt",
   "knowledge.update": "Wissensartikel geändert",
   "knowledge.delete": "Wissensartikel gelöscht",
+  "rule.create": "Regel angelegt",
+  "rule.update": "Regel geändert",
+  "rule.delete": "Regel gelöscht",
+  "rule.reorder": "Reihenfolge der Regeln geändert",
+  "rule.notify": "Benachrichtigung durch Regel",
+  "mail.rule_reminder": "Erinnerung durch Regel vorgemerkt",
+  "macro.create": "Makro angelegt",
+  "macro.update": "Makro geändert",
+  "macro.delete": "Makro gelöscht",
+  "macro.apply": "Makro angewendet",
 };
 
 export function auditActionLabel(action: string): string {
@@ -195,12 +205,19 @@ const LEXWARE_METADATA = new Set(["source", "linked", "archived", "lexwareCustom
 /** Angaben zur Übernahme eines KI-Vorschlags (siehe `describeAiSource`). */
 const AI_SUGGESTION_METADATA = new Set(["source", "analysisVersion"]);
 
+/** Angaben zu Regeln und Makros (siehe `describeAutomationSource`). */
+const AUTOMATION_METADATA = new Set(["source", "ruleName", "macroName"]);
+
 /** Metadaten ohne eigene Formulierung: beschriftete Werte, interne Kennungen ausgeblendet. */
 function describePlainMetadata(entry: AuditEntryLike): string[] {
   const lexware = entry.metadata?.source === "lexware";
   const ai = entry.metadata?.source === "ai_suggestion";
+  const automation = entry.metadata?.source === "rule" || entry.metadata?.source === "macro";
   return Object.entries(entry.metadata ?? {})
-    .filter(([key, value]) => value !== null && value !== undefined && typeof value !== "object" && !/Ids?$/.test(key) && !(lexware && LEXWARE_METADATA.has(key)) && !(ai && AI_SUGGESTION_METADATA.has(key)))
+    .filter(
+      ([key, value]) =>
+        value !== null && value !== undefined && typeof value !== "object" && !/Ids?$/.test(key) && !(lexware && LEXWARE_METADATA.has(key)) && !(ai && AI_SUGGESTION_METADATA.has(key)) && !(automation && AUTOMATION_METADATA.has(key)),
+    )
     .map(([key, value]) => `${fieldLabel(key, entry.action)}: ${auditValue(key, value)}`);
 }
 
@@ -219,6 +236,13 @@ const LEXWARE_KEY_CHANGE: Record<string, string> = { set: "API-Schlüssel hinter
 function describeAiSource(m: Record<string, unknown>): string[] {
   if (m.source !== "ai_suggestion") return [];
   return [`aus KI-Vorschlag übernommen${m.analysisVersion ? ` (Analyse ${String(m.analysisVersion)})` : ""}`];
+}
+
+/** Änderung durch eine Regel („durch Regel „…““) bzw. ein Makro („mit Makro „…““). */
+function describeAutomationSource(m: Record<string, unknown>): string[] {
+  if (m.source === "rule") return [`durch Regel „${String(m.ruleName ?? "?")}“`];
+  if (m.source === "macro") return [`mit Makro „${String(m.macroName ?? "?")}“`];
+  return [];
 }
 
 const AI_SECRET_LABEL: Record<string, string> = {
@@ -310,6 +334,7 @@ export function describeAuditEntry(entry: AuditEntryLike): string {
     }
     case "comment.create": {
       parts.push(COMMENT_KIND_LABEL[text("kind")] ?? text("kind"));
+      parts.push(...describeAutomationSource(m));
       const attachments = Number(m.attachments ?? 0);
       if (attachments > 0) parts.push(plural(attachments, "Anhang", "Anhänge"));
       if (Array.isArray(m.mailTo) && m.mailTo.length > 0) {
@@ -438,12 +463,45 @@ export function describeAuditEntry(entry: AuditEntryLike): string {
       parts.push(...describeChanges(entry));
       if (Array.isArray(m.organizationIds)) parts.push(`Kundenzugriff: ${plural(m.organizationIds.length, "Kunde", "Kunden")}`);
       break;
+    case "rule.create":
+    case "rule.delete":
+      parts.push(`„${text("name")}“`);
+      if (m.duplicateOf) parts.push(`Kopie von „${text("duplicateOf")}“`);
+      if (m.isActive !== undefined && entry.action === "rule.create") parts.push(m.isActive ? "eingeschaltet" : "ausgeschaltet");
+      if (m.allowCustomerEmail) parts.push("E-Mails an Kunden freigegeben");
+      if (m.allowAutoSolve) parts.push("„Gelöst“ freigegeben");
+      break;
+    case "rule.update":
+      parts.push(`„${text("name")}“`);
+      if (m.isActive !== undefined) parts.push(m.isActive ? "eingeschaltet" : "ausgeschaltet");
+      if (m.allowCustomerEmail !== undefined) parts.push(m.allowCustomerEmail ? "E-Mails an Kunden freigegeben" : "Freigabe für E-Mails an Kunden entzogen");
+      if (m.allowAutoSolve !== undefined) parts.push(m.allowAutoSolve ? "„Gelöst“ freigegeben" : "Freigabe für „Gelöst“ entzogen");
+      break;
+    case "rule.reorder":
+      parts.push(plural(Number(m.count ?? 0), "Regel", "Regeln"));
+      break;
+    case "rule.notify":
+      parts.push(...describeAutomationSource(m), plural(Number(m.recipients ?? 0), "Empfänger", "Empfänger"));
+      break;
+    case "mail.rule_reminder":
+      parts.push(shorten(`an ${text("to")}`), `durch Regel „${text("ruleName")}“`);
+      break;
+    case "macro.create":
+    case "macro.delete":
+      parts.push(`„${text("name")}“${m.shared ? " (geteilt)" : ""}`);
+      break;
+    case "macro.update":
+      parts.push(`„${text("name")}“`);
+      break;
+    case "macro.apply":
+      parts.push(`„${text("macroName")}“ (nur Text)`);
+      break;
     case "view.create":
       parts.push(`${text("name")}${m.shared ? " (für alle sichtbar)" : ""}`);
       break;
     default:
       // Änderungen an Tickets, Kunden, Verträgen, Zeitbuchungen …; sonst beschriftete Metadaten.
-      parts.push(...describeChanges(entry), ...describePlainMetadata(entry), ...describeLexwareSource(m), ...describeAiSource(m));
+      parts.push(...describeChanges(entry), ...describePlainMetadata(entry), ...describeLexwareSource(m), ...describeAiSource(m), ...describeAutomationSource(m));
   }
   return parts.filter(Boolean).join("; ");
 }

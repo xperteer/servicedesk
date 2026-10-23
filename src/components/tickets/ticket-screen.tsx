@@ -1,6 +1,6 @@
 "use client";
 
-import { BookPlus, CopyPlus, GitMerge, Link2, MoreHorizontal, PanelRight, RotateCcw, SlidersHorizontal, Trash2 } from "lucide-react";
+import { BookPlus, CopyPlus, GitMerge, Link2, MoreHorizontal, PanelRight, RotateCcw, SlidersHorizontal, Trash2, Zap } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import * as React from "react";
@@ -13,6 +13,7 @@ import { Dialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMe
 import { ApiError } from "@/lib/client/api";
 import { useHotkeys } from "@/lib/client/hotkeys";
 import { useKnowledgeDraft } from "@/lib/client/ai";
+import { MACRO_EVENT, useApplyMacro, type MacroApplyDto, type MacroEventDetail } from "@/lib/client/automation";
 import { useTicketMail } from "@/lib/client/mail";
 import { useCan, useMeta, useTicket, useTimeline, useUpdateTicket, type TicketDto } from "@/lib/client/queries";
 import { useWorkspace } from "@/lib/client/store";
@@ -23,6 +24,7 @@ import { cn } from "@/lib/utils";
 import { AnalysisPanel, SimilarPanel } from "./ai-panel";
 import { Composer, Timeline, type ComposerHandle } from "./conversation";
 import { CustomerPanel } from "./customer-panel";
+import { MacroPicker } from "./macro-picker";
 import { LinkDialog, MergeDialog } from "./ticket-dialogs";
 import { TicketProperties } from "./ticket-properties";
 import { TimePanel, type TimePanelHandle } from "./time-panel";
@@ -198,6 +200,8 @@ export function TicketScreen({ number }: { number: number }) {
   const compact = useMediaQuery(BELOW_LG_MEDIA_QUERY);
   const phone = useMediaQuery(PHONE_MEDIA_QUERY);
   const [detailsOpen, setDetailsOpen] = React.useState(false);
+  const [macroOpen, setMacroOpen] = React.useState(false);
+  const applyMacro = useApplyMacro(number);
 
   const data = ticket.data;
   React.useEffect(() => {
@@ -211,8 +215,42 @@ export function TicketScreen({ number }: { number: number }) {
     if (notFound) closeTab(number);
   }, [notFound, closeTab, number]);
 
+  /** Makro anwenden: Felder sind danach gespeichert; ein Text kommt als Entwurf in den Editor. „Rückgängig“ im Hinweis. */
+  const runMacro = React.useCallback(
+    (macroId: string) => {
+      applyMacro.mutate(macroId, {
+        onSuccess: (result: MacroApplyDto) => {
+          if (result.draft) {
+            setDetailsOpen(false);
+            composerRef.current?.insertDraft(result.draft.html, result.draft.kind);
+          }
+          const parts = [...result.summary, ...(result.draft ? [result.draft.kind === "PUBLIC_REPLY" ? "Antwort als Entwurf eingefügt – bitte prüfen und selbst senden" : "Notiz als Entwurf eingefügt"] : [])];
+          toast.success(`Makro „${result.macro.name}“ angewendet`, {
+            description: [parts.join(" · ") || "Keine Änderung nötig", result.undo && !result.undoComplete ? "„Neu“ lässt sich nicht wiederherstellen." : ""].filter(Boolean).join(" "),
+            duration: 10_000,
+            action: result.undo ? { label: "Rückgängig", onClick: () => update.mutate(result.undo!, { onSuccess: () => toast.success("Änderungen des Makros zurückgenommen") }) } : undefined,
+          });
+        },
+      });
+    },
+    [applyMacro, update],
+  );
+
+  // Befehlspalette: „Makro anwenden …“ bzw. ein bestimmtes Makro für dieses Ticket.
+  React.useEffect(() => {
+    const onMacro = (e: Event) => {
+      const detail = (e as CustomEvent<MacroEventDetail>).detail;
+      if (detail.ticketNumber !== number) return;
+      if (detail.macroId) runMacro(detail.macroId);
+      else setMacroOpen(true);
+    };
+    window.addEventListener(MACRO_EVENT, onMacro);
+    return () => window.removeEventListener(MACRO_EVENT, onMacro);
+  }, [number, runMacro]);
+
   useHotkeys(
     {
+      m: () => data && data.status !== "CLOSED" && setMacroOpen(true),
       r: () => composerRef.current?.focus("PUBLIC_REPLY"),
       i: () => composerRef.current?.focus("INTERNAL_NOTE"),
       a: () => data && data.status !== "CLOSED" && meta.data && data.assignee?.id !== meta.data.me.id && update.mutate({ assigneeId: meta.data.me.id }),
@@ -280,8 +318,13 @@ export function TicketScreen({ number }: { number: number }) {
               Abrechnung <BillingBadge status={data.billingStatus} />
             </span>
           ) : null}
+          {!deleted && !closed ? (
+            <Button variant="secondary" size="sm" className="max-sm:ml-auto" onClick={() => setMacroOpen(true)} aria-haspopup="dialog" aria-label="Makro anwenden" title="Makro anwenden (M)" disabled={applyMacro.isPending}>
+              <Zap /> <span className="max-[380px]:sr-only">Makro</span>
+            </Button>
+          ) : null}
           {compact ? (
-            <Button variant="secondary" size="sm" className="max-sm:ml-auto" onClick={() => setDetailsOpen(true)} aria-haspopup="dialog">
+            <Button variant="secondary" size="sm" className={cn(deleted || closed ? "max-sm:ml-auto" : undefined)} onClick={() => setDetailsOpen(true)} aria-haspopup="dialog">
               <SlidersHorizontal /> Details
             </Button>
           ) : (
@@ -364,7 +407,7 @@ export function TicketScreen({ number }: { number: number }) {
         // Smartphone und Tablet: nur Verlauf und Editor; alles Weitere im Blatt „Details“.
         <section className="flex min-h-0 flex-1 flex-col" aria-label="Unterhaltung">
           <Timeline timeline={timeline.data} loading={timeline.isLoading} ticketNumber={data.number} readOnly={deleted} />
-          {deleted ? null : <Composer ref={composerRef} ticket={data} />}
+          {deleted ? null : <Composer ref={composerRef} ticket={data} onMacro={() => setMacroOpen(true)} />}
         </section>
       ) : (
         /* Der äußere Rahmen ist Bezug für die ausklappbare rechte Spalte – unabhängig von der Höhe der Kopfzeile. */
@@ -378,7 +421,7 @@ export function TicketScreen({ number }: { number: number }) {
             {/* Mitte: Verlauf und Editor */}
             <section className="flex min-w-0 flex-1 flex-col" aria-label="Unterhaltung">
               <Timeline timeline={timeline.data} loading={timeline.isLoading} ticketNumber={data.number} readOnly={deleted} />
-              {deleted ? null : <Composer ref={composerRef} ticket={data} />}
+              {deleted ? null : <Composer ref={composerRef} ticket={data} onMacro={() => setMacroOpen(true)} />}
             </section>
           </div>
 
@@ -422,6 +465,7 @@ export function TicketScreen({ number }: { number: number }) {
         </Dialog>
       ) : null}
 
+      {deleted ? null : <MacroPicker open={macroOpen} onOpenChange={setMacroOpen} onPick={(m) => runMacro(m.id)} disabled={closed} />}
       <LinkDialog ticket={data} open={linkOpen} onOpenChange={setLinkOpen} />
       <MergeDialog ticket={data} open={mergeOpen} onOpenChange={setMergeOpen} />
     </div>

@@ -3,7 +3,7 @@
 import { Mail, Phone } from "lucide-react";
 import Link from "next/link";
 import * as React from "react";
-import { StatusBadge } from "@/components/common/badges";
+import { StatusBadge, VipBadge } from "@/components/common/badges";
 import { OrgLogo } from "@/components/common/org-logo";
 import { Avatar } from "@/components/ui/misc";
 import { useOrganization, useTickets, type TicketDto } from "@/lib/client/queries";
@@ -55,6 +55,7 @@ export function CustomerPanel({ ticket }: { ticket: TicketDto }) {
               {ticket.organization.name}
             </Link>
             {ticket.organization.customerNumber ? <span className="ml-2 text-[12px] text-ink-3">{ticket.organization.customerNumber}</span> : null}
+            {ticket.organization.isVip ? <VipBadge className="ml-2" /> : null}
           </div>
         </div>
 

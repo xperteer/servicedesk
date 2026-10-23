@@ -2,14 +2,15 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { Command } from "cmdk";
-import { BookOpen, Building2, Clock, Inbox, Mail, Plus, Search, Settings2, Sparkles, UserRound } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { BookOpen, Building2, Clock, Inbox, Mail, Plus, Search, Settings2, Sparkles, UserRound, Zap } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import * as React from "react";
 import { StatusBadge } from "@/components/common/badges";
 import { Snippet } from "@/components/common/snippet";
 import { Spinner } from "@/components/ui/misc";
 import { apiFetch } from "@/lib/client/api";
+import { MACRO_EVENT, useMacros, type MacroEventDetail } from "@/lib/client/automation";
 import type { SearchDto } from "@/lib/client/queries";
 import { useWorkspace } from "@/lib/client/store";
 import { cn } from "@/lib/utils";
@@ -34,7 +35,11 @@ const heading = "[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:pt-2 [
  */
 export function CommandPalette({ open, onOpenChange, isAdmin, showMail, semanticAvailable }: { open: boolean; onOpenChange: (open: boolean) => void; isAdmin: boolean; showMail: boolean; semanticAvailable: boolean }) {
   const router = useRouter();
+  const pathname = usePathname();
   const tabs = useWorkspace((s) => s.tabs);
+  // In einer Ticketansicht: Makros für dieses Ticket.
+  const ticketNumber = /^\/tickets\/(\d+)$/.exec(pathname ?? "")?.[1];
+  const macros = useMacros({ enabled: open && Boolean(ticketNumber) });
   const [query, setQuery] = React.useState("");
   const [semanticChoice, setSemanticChoice] = React.useState(false);
   const semantic = semanticChoice && semanticAvailable;
@@ -67,8 +72,15 @@ export function CommandPalette({ open, onOpenChange, isAdmin, showMail, semantic
     ...(isAdmin ? [{ label: "Verwaltung", href: "/admin", icon: Settings2 }] : []),
   ].filter((a) => !query.trim() || a.label.toLowerCase().includes(query.trim().toLowerCase()));
 
+  const q = query.trim().toLowerCase();
+  const macroItems = ticketNumber ? (macros.data ?? []).filter((m) => m.actions && (!q || `makro ${m.name.toLowerCase()}`.includes(q))).slice(0, q ? 8 : 5) : [];
+  const runMacro = (macroId: string | null) => {
+    close();
+    window.dispatchEvent(new CustomEvent<MacroEventDetail>(MACRO_EVENT, { detail: { ticketNumber: Number(ticketNumber), macroId } }));
+  };
+
   const result = enabled ? search.data : undefined;
-  const nothing = enabled && !search.isFetching && result && result.tickets.length + result.organizations.length + result.contacts.length + result.articles.length === 0 && actions.length === 0;
+  const nothing = enabled && !search.isFetching && result && result.tickets.length + result.organizations.length + result.contacts.length + result.articles.length === 0 && actions.length === 0 && macroItems.length === 0;
 
   return (
     <DialogPrimitive.Root open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
@@ -164,6 +176,19 @@ export function CommandPalette({ open, onOpenChange, isAdmin, showMail, semantic
                       <span className="truncate">{t.subject}</span>
                     </Command.Item>
                   ))}
+                </Command.Group>
+              ) : null}
+
+              {ticketNumber && (macroItems.length > 0 || !q || "makro anwenden".includes(q)) ? (
+                <Command.Group heading={`Makros für #${ticketNumber}`} className={heading}>
+                  {macroItems.map((m) => (
+                    <Command.Item key={m.id} value={`macro-${m.id}`} onSelect={() => runMacro(m.id)} className={item}>
+                      <Zap /> <span className="truncate">Makro: {m.name}</span>
+                    </Command.Item>
+                  ))}
+                  <Command.Item value="macro-picker" onSelect={() => runMacro(null)} className={item}>
+                    <Zap /> Makro anwenden …
+                  </Command.Item>
                 </Command.Group>
               ) : null}
 

@@ -1,4 +1,4 @@
-import { AlarmClock, CirclePause, TriangleAlert } from "lucide-react";
+import { AlarmClock, CirclePause, Star, TriangleAlert } from "lucide-react";
 import type { BillingStatus, TicketPriority, TicketStatus, TimeEntryStatus } from "@/generated/prisma/enums";
 import { formatDue } from "@/lib/format";
 import { BILLING_LABEL, PRIORITY_LABEL, STATUS_LABEL, TIME_STATUS_LABEL } from "@/lib/labels";
@@ -105,6 +105,15 @@ export function TagChip({ name, onRemove }: { name: string; onRemove?: () => voi
           ×
         </button>
       ) : null}
+    </span>
+  );
+}
+
+/** Kennzeichen „VIP“ (Kunde mit Vorrang – Bedingung „VIP-Kunde“ in Regeln). */
+export function VipBadge({ className }: { className?: string }) {
+  return (
+    <span className={cn("inline-flex items-center gap-0.5 rounded bg-warn-soft px-1.5 py-0.5 align-middle text-[11px] font-semibold text-warn", className)} title="VIP-Kunde">
+      <Star className="size-3 fill-current" aria-hidden /> VIP
     </span>
   );
 }

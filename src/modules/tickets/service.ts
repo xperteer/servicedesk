@@ -215,7 +215,7 @@ export async function getTicket(ctx: Ctx, ref: string) {
   const t = await prisma.ticket.findFirst({
     where: { AND: [ticketRefWhere(ref), orgScopeWhere(ctx)] },
     include: {
-      organization: { select: { id: true, name: true, customerNumber: true, phone: true, technicalNotes: true, notes: true, ...logoUrlSelect } },
+      organization: { select: { id: true, name: true, customerNumber: true, phone: true, technicalNotes: true, notes: true, isVip: true, ...logoUrlSelect } },
       contact: { select: { id: true, firstName: true, lastName: true, email: true, phone: true, mobile: true, position: true } },
       assignee: { select: { id: true, name: true, email: true } },
       createdBy: { select: { id: true, name: true } },
@@ -267,6 +267,8 @@ export async function getTicket(ctx: Ctx, ref: string) {
       phone: t.organization.phone,
       technicalNotes: t.organization.technicalNotes,
       notes: t.organization.notes,
+      /** VIP-Kunde (Kennzeichen; Bedingung in Regeln). */
+      isVip: t.organization.isVip,
       logoUrl: organizationLogoUrl(t.organization),
     },
     contact: t.contact ? { ...t.contact, name: contactName(t.contact)! } : null,

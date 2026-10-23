@@ -62,20 +62,21 @@ export type TriggerConfig = z.infer<typeof triggerConfigSchema>;
 // ───────────────────────────── Bedingungen ─────────────────────────────
 
 const inOps = z.enum(["in", "not_in"]);
+const NO_VALUES = "Bitte für jede Bedingung mindestens einen Wert angeben.";
 
 export const conditionSchema = z.discriminatedUnion("field", [
-  z.object({ field: z.literal("organization"), op: inOps, values: z.array(id).min(1).max(200) }),
+  z.object({ field: z.literal("organization"), op: inOps, values: z.array(id).min(1, NO_VALUES).max(200) }),
   /** Adresse des Ansprechpartners: genau diese Adressen bzw. Domains; „missing“ = kein Ansprechpartner mit Adresse. */
   z.object({ field: z.literal("contactEmail"), op: z.enum(["equals_any", "domain_any", "missing"]), values: z.array(z.string().trim().toLowerCase().min(1).max(254)).max(100).default([]) }),
-  z.object({ field: z.literal("subject"), op: z.enum(["contains_any", "contains_none"]), values: z.array(phrase).min(1).max(50) }),
+  z.object({ field: z.literal("subject"), op: z.enum(["contains_any", "contains_none"]), values: z.array(phrase).min(1, NO_VALUES).max(50) }),
   /** Text der auslösenden Kundennachricht bzw. der Anfrage. */
-  z.object({ field: z.literal("text"), op: z.enum(["contains_any", "contains_none"]), values: z.array(phrase).min(1).max(50) }),
-  z.object({ field: z.literal("channel"), op: inOps, values: z.array(z.enum(TicketChannel)).min(1) }),
-  z.object({ field: z.literal("status"), op: inOps, values: z.array(z.enum(TicketStatus)).min(1) }),
-  z.object({ field: z.literal("priority"), op: inOps, values: z.array(z.enum(TicketPriority)).min(1) }),
+  z.object({ field: z.literal("text"), op: z.enum(["contains_any", "contains_none"]), values: z.array(phrase).min(1, NO_VALUES).max(50) }),
+  z.object({ field: z.literal("channel"), op: inOps, values: z.array(z.enum(TicketChannel)).min(1, NO_VALUES) }),
+  z.object({ field: z.literal("status"), op: inOps, values: z.array(z.enum(TicketStatus)).min(1, NO_VALUES) }),
+  z.object({ field: z.literal("priority"), op: inOps, values: z.array(z.enum(TicketPriority)).min(1, NO_VALUES) }),
   /** Kategorie-IDs sowie der Sonderwert „none“ (ohne Kategorie). */
-  z.object({ field: z.literal("category"), op: inOps, values: z.array(id).min(1).max(100) }),
-  z.object({ field: z.literal("tags"), op: z.enum(["has_any", "has_all", "has_none"]), values: z.array(tagName).min(1).max(30) }),
+  z.object({ field: z.literal("category"), op: inOps, values: z.array(id).min(1, NO_VALUES).max(100) }),
+  z.object({ field: z.literal("tags"), op: z.enum(["has_any", "has_all", "has_none"]), values: z.array(tagName).min(1, NO_VALUES).max(30) }),
   z.object({ field: z.literal("assignee"), op: z.enum(["set", "empty", "in", "not_in"]), values: z.array(id).max(100).default([]) }),
   /** Supportvertrag: vorhanden, keiner, oder vorhanden mit einer dieser SLA-Richtlinien („Typ“). */
   z.object({ field: z.literal("contract"), op: z.enum(["exists", "none", "sla_in"]), values: z.array(id).max(50).default([]) }),
@@ -102,19 +103,19 @@ export const RULE_STATUSES = ["OPEN", "PENDING", "WAITING_THIRD_PARTY", "ON_HOLD
 export const ruleActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("SET_PRIORITY"), priority: z.enum(TicketPriority) }),
   z.object({ type: z.literal("SET_CATEGORY"), categoryId: id.nullable() }),
-  z.object({ type: z.literal("ADD_TAGS"), tags: z.array(tagName).min(1).max(10) }),
-  z.object({ type: z.literal("REMOVE_TAGS"), tags: z.array(tagName).min(1).max(10) }),
+  z.object({ type: z.literal("ADD_TAGS"), tags: z.array(tagName).min(1, "Bitte mindestens einen Tag angeben.").max(10) }),
+  z.object({ type: z.literal("REMOVE_TAGS"), tags: z.array(tagName).min(1, "Bitte mindestens einen Tag angeben.").max(10) }),
   /**
    * Bearbeiter: eine Person, reihum („Round-Robin“) oder gleichmäßig nach offenen Tickets – jeweils unter den aktiven
    * Mitarbeitern mit Zugriff auf den Kunden (`pool` schränkt auf bestimmte ein, leer = alle); oder Zuweisung entfernen.
    */
   z.object({ type: z.literal("ASSIGN"), mode: z.enum(["USER", "ROUND_ROBIN", "LEAST_OPEN", "UNASSIGN"]), userId: id.optional(), pool: z.array(id).max(50).default([]) }),
   z.object({ type: z.literal("SET_STATUS"), status: z.enum(RULE_STATUSES) }),
-  z.object({ type: z.literal("ADD_NOTE"), bodyHtml: html.min(1) }),
+  z.object({ type: z.literal("ADD_NOTE"), bodyHtml: html.min(1, "Bitte den Text der Notiz angeben.") }),
   /** In-App-Benachrichtigung: an den Bearbeiter (ohne Bearbeiter: Administratoren) oder an bestimmte Mitarbeiter. */
   z.object({ type: z.literal("NOTIFY"), recipients: z.enum(["ASSIGNEE", "USERS"]), userIds: z.array(id).max(50).default([]), message: z.string().trim().max(200).default("") }),
   /** E-Mail an den Ansprechpartner des Tickets aus einer Antwortvorlage – nur zeitbasiert und nur mit Freigabe. */
-  z.object({ type: z.literal("EMAIL_CUSTOMER"), templateId: id }),
+  z.object({ type: z.literal("EMAIL_CUSTOMER"), templateId: z.string().min(1, "Bitte eine Antwortvorlage wählen.").max(64) }),
 ]);
 export type RuleAction = z.infer<typeof ruleActionSchema>;
 export type RuleActionType = RuleAction["type"];

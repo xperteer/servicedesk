@@ -24,6 +24,8 @@ import type { AuditLogList, UserItem } from "@/modules/users/service";
 import { AiTab } from "./ai-admin";
 import { LexwareTab } from "./lexware-admin";
 import { MailTab } from "./mail-admin";
+import { RulesTab } from "./rules-admin";
+import { MacroManager } from "@/components/tickets/macro-picker";
 import { bodyRow, headRow, Panel, th, useAdminList, useSave } from "./shared";
 
 const euro = (cents: number | null | undefined) => (cents == null ? "" : (cents / 100).toFixed(2).replace(".", ","));
@@ -473,6 +475,8 @@ function AuditTab() {
           <option value="ai.">KI</option>
           <option value="knowledge.">Wissensartikel</option>
           <option value="reply_template.">Antwortvorlagen</option>
+          <option value="rule.">Regeln</option>
+          <option value="macro.">Makros</option>
           <option value="organization.">Kunden</option>
           <option value="contract.">Verträge</option>
           <option value="user.">Benutzer</option>
@@ -515,6 +519,18 @@ function AuditTab() {
   );
 }
 
+// ───────────────────────────── Makros ─────────────────────────────
+
+function MacrosTab() {
+  return (
+    <Panel title="Makros" description="Geteilte Makros stehen allen Mitarbeitern im Ticket zur Verfügung (Schaltfläche „Makro“, Taste M). Persönliche Makros pflegt jeder selbst über die Makro-Auswahl.">
+      <div className="p-4 max-sm:p-3">
+        <MacroManager />
+      </div>
+    </Panel>
+  );
+}
+
 // ───────────────────────────── Bildschirm ─────────────────────────────
 
 const TABS = [
@@ -522,6 +538,8 @@ const TABS = [
   { key: "categories", label: "Kategorien", component: CategoriesTab },
   { key: "service-types", label: "Leistungsarten", component: ServiceTypesTab },
   { key: "sla", label: "SLA-Richtlinien", component: SlaTab },
+  { key: "rules", label: "Regeln", component: RulesTab },
+  { key: "macros", label: "Makros", component: MacrosTab },
   { key: "mail", label: "E-Mail", component: MailTab },
   { key: "lexware", label: "Lexware Office", component: LexwareTab },
   { key: "ai", label: "KI", component: AiTab },

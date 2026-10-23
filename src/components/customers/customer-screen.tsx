@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import * as React from "react";
 import { toast } from "sonner";
-import { PriorityMark, StatusBadge } from "@/components/common/badges";
+import { PriorityMark, StatusBadge, VipBadge } from "@/components/common/badges";
 import { OrgLogo } from "@/components/common/org-logo";
 import { QuotaBar } from "@/components/tickets/customer-panel";
 import { Button } from "@/components/ui/button";
@@ -19,15 +19,6 @@ import { cn } from "@/lib/utils";
 import { AiPolicyPanel } from "./ai-policy-panel";
 import { ContactDialog, ContractDialog, invalidateCustomers, OrganizationDialog } from "./customer-dialogs";
 import { LogoPanel } from "./logo-panel";
-
-/** Kennzeichen „VIP“ (Kunde mit Vorrang – Bedingung „VIP-Kunde“ in Regeln). */
-export function VipBadge({ className }: { className?: string }) {
-  return (
-    <span className={cn("inline-flex items-center gap-0.5 rounded bg-warn-soft px-1.5 py-0.5 text-[11px] font-semibold text-warn", className)} title="VIP-Kunde">
-      <Star className="size-3 fill-current" aria-hidden /> VIP
-    </span>
-  );
-}
 
 /** Schalter „VIP-Kunde“ auf der Kundenseite – protokolliert wie jede Änderung am Kunden. */
 function VipToggle({ organizationId, isVip }: { organizationId: string; isVip: boolean }) {
