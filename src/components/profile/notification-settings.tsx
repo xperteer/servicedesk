@@ -196,9 +196,9 @@ export function NotificationSettings() {
             <label className="flex items-center gap-2">
               <Checkbox checked={form.quietHoursEnabled} onChange={(e) => setForm({ ...form, quietHoursEnabled: e.target.checked })} /> Täglich von
             </label>
-            <Input type="time" aria-label="Ruhezeit von" value={toTime(form.quietStartMinutes)} onChange={(e) => setForm({ ...form, quietStartMinutes: fromTime(e.target.value) })} disabled={!form.quietHoursEnabled} className="w-28" />
+            <Input type="time" aria-label="Ruhezeit von" value={toTime(form.quietStartMinutes)} onChange={(e) => setForm({ ...form, quietStartMinutes: fromTime(e.target.value) })} disabled={!form.quietHoursEnabled} className="w-32 pointer-coarse:w-36" />
             <span>bis</span>
-            <Input type="time" aria-label="Ruhezeit bis" value={toTime(form.quietEndMinutes)} onChange={(e) => setForm({ ...form, quietEndMinutes: fromTime(e.target.value) })} disabled={!form.quietHoursEnabled} className="w-28" />
+            <Input type="time" aria-label="Ruhezeit bis" value={toTime(form.quietEndMinutes)} onChange={(e) => setForm({ ...form, quietEndMinutes: fromTime(e.target.value) })} disabled={!form.quietHoursEnabled} className="w-32 pointer-coarse:w-36" />
             <span className="text-[12px] text-ink-3">Uhr ({form.timezone})</span>
           </div>
           <label className="flex items-center gap-2">
@@ -214,9 +214,10 @@ export function NotificationSettings() {
         </div>
       </Section>
 
-      <div className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center justify-end gap-2 bg-canvas/95 px-1 py-2 backdrop-blur">
+      {/* Erst mit Änderungen sichtbar – auf dem Smartphone verdeckt die Leiste sonst dauerhaft Inhalt. */}
+      <div className={cn("sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center justify-end gap-2 bg-canvas/95 px-1 py-2 backdrop-blur", !dirty && !save.error && "hidden")}>
         <ErrorNote error={save.error} className="mr-auto" />
-        {dirty ? <span className="text-[12px] text-ink-3">Ungespeicherte Änderungen</span> : null}
+        {dirty ? <span className="text-[12px] text-ink-3 max-sm:hidden">Ungespeicherte Änderungen</span> : null}
         <Button variant="ghost" disabled={!dirty || save.isPending} onClick={() => setForm(null)}>
           Verwerfen
         </Button>

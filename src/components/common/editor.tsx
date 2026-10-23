@@ -1,5 +1,6 @@
 "use client";
 
+import { shift } from "@floating-ui/dom";
 import Mention from "@tiptap/extension-mention";
 import { Placeholder } from "@tiptap/extensions";
 import { EditorContent, ReactRenderer, useEditor, type Editor } from "@tiptap/react";
@@ -96,6 +97,8 @@ function mentionExtension(source: MentionSource) {
     HTMLAttributes: { class: "mention" },
     suggestion: {
       char: "@",
+      // Auf schmalen Bildschirmen innerhalb des Fensters bleiben (die Schreibmarke steht oft am Rand).
+      floatingUi: { strategy: "fixed", middleware: [shift({ padding: 8 })] },
       // Nur, wenn Erwähnungen möglich sind (interne Notiz) – sonst ist „@“ ein gewöhnliches Zeichen.
       allow: () => getCandidates() !== null,
       items: ({ query }) => filterMentionCandidates(getCandidates() ?? [], query),

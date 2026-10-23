@@ -29,7 +29,9 @@ export type DeliverMail = {
 
 export type SentMail = { id: string; to: string[]; cc: string[]; subject: string; bodyHtml: string; attachments: { name: string; size: number; contentType: string }[]; internetMessageId: string };
 
-type JobName = "outbox.dispatch" | "mail.sync" | "mail.send";
+type JobName = "outbox.dispatch" | "mail.sync" | "mail.send" | "notifications.deliver" | "replies.scheduled";
+
+export type DirectMail = { to: string[]; subject: string; bodyHtml: string; saveToSentItems: boolean };
 
 export const mail = {
   address: E2E.mailbox,
@@ -50,6 +52,9 @@ export const mail = {
     const counts = await mail.runJob("mail.sync");
     return { ...delivered, counts };
   },
+
+  /** Benachrichtigungen an Mitarbeiter, die über `sendMail` gesendet wurden. */
+  directMails: () => control<DirectMail[]>("GET", "/direct-mails"),
 
   /** Lässt vorgemerkte E-Mails sofort senden, statt auf den Zeitplan der Outbox zu warten. */
   async flushOutbound() {

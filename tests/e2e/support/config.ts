@@ -1,9 +1,16 @@
-import { randomBytes } from "node:crypto";
+import { createECDH, randomBytes } from "node:crypto";
 import { FakeGraph } from "../../support/fake-graph";
 
 // Schlüssel für gespeicherte Zugangsdaten: je Testlauf neu erzeugt (kein fester Wert) und über die Umgebung an alle
 // Prozesse weitergereicht – Webserver und Worker müssen denselben verwenden.
 process.env.E2E_SETTINGS_ENCRYPTION_KEY ??= randomBytes(32).toString("base64");
+// VAPID-Schlüsselpaar für Web Push: ebenfalls je Testlauf neu und für Webserver und Worker gleich.
+if (!process.env.E2E_VAPID_PUBLIC_KEY || !process.env.E2E_VAPID_PRIVATE_KEY) {
+  const ecdh = createECDH("prime256v1");
+  ecdh.generateKeys();
+  process.env.E2E_VAPID_PUBLIC_KEY = ecdh.getPublicKey().toString("base64url");
+  process.env.E2E_VAPID_PRIVATE_KEY = Buffer.concat([Buffer.alloc(32 - ecdh.getPrivateKey().length), ecdh.getPrivateKey()]).toString("base64url");
+}
 
 /**
  * Gemeinsame Einstellungen der End-to-End-Umgebung: Ports, Datenbank, Redis und die Zugangsdaten des
@@ -66,5 +73,8 @@ export function appEnv(): Record<string, string> {
     // KI: Sprachmodell gegen den Nachbau; den Azure-Endpunkt tragen die Tests in der Verwaltung ein.
     AI_ANTHROPIC_BASE_URL: `http://127.0.0.1:${E2E.aiPort}`,
     AI_BEDROCK_BASE_URL: `http://127.0.0.1:${E2E.aiPort}`,
+    WEB_PUSH_VAPID_PUBLIC_KEY: process.env.E2E_VAPID_PUBLIC_KEY!,
+    WEB_PUSH_VAPID_PRIVATE_KEY: process.env.E2E_VAPID_PRIVATE_KEY!,
+    WEB_PUSH_SUBJECT: "mailto:it@xperteer.example",
   };
 }

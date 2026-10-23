@@ -23,7 +23,7 @@ import { FakeAi } from "../../support/fake-ai";
 import { FakeLexware, type FakeContact } from "../../support/fake-lexware";
 import { appEnv, E2E, mailEnv } from "./config";
 
-const JOB_NAMES = new Set(["outbox.dispatch", "mail.sync", "mail.send", "followups.process", "due-dates.process", "sla.scan", "tickets.auto-close", "housekeeping", "ai.embeddings"]);
+const JOB_NAMES = new Set(["outbox.dispatch", "mail.sync", "mail.send", "followups.process", "due-dates.process", "sla.scan", "tickets.auto-close", "housekeeping", "ai.embeddings", "notifications.deliver", "replies.scheduled", "sla.recompute"]);
 
 type DeliverBody = Omit<DeliverInput, "attachments" | "receivedAt"> & {
   receivedAt?: string;
@@ -164,6 +164,8 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     return send(res, 200, { ok: true });
   }
   if (route === "GET /sent") return send(res, 200, fake.sent);
+  // Benachrichtigungen an Mitarbeiter (sendMail, ohne Entwurf).
+  if (route === "GET /direct-mails") return send(res, 200, fake.directMails);
 
   if (route === "POST /lexware/contacts") {
     const body = await readJson<{ contacts: FakeContact[] }>(req);

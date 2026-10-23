@@ -454,8 +454,9 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto; on
 
   // ── E-Mail-Versand (nur öffentliche Antworten) ──
   const mailInfo = useTicketMail(ticket.number, !closed);
-  // @Erwähnungen nur in internen Notizen: Mitarbeiter mit Zugriff auf den Kunden.
-  const mentionable = useMentionable(ticket.number, internal);
+  // @Erwähnungen nur in internen Notizen: Mitarbeiter mit Zugriff auf den Kunden – vorab geladen, damit die Auswahl
+  // nach „@“ sofort vollständig ist.
+  const mentionable = useMentionable(ticket.number, true);
   const templates = useReplyTemplates(!closed);
   const info = mailInfo.data;
   const mailEnabled = info?.enabled ?? false;
