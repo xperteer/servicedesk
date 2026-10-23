@@ -105,6 +105,10 @@ ensure_settings_key_in_env() {
   info "SETTINGS_ENCRYPTION_KEY ergänzt"
 }
 
+# Web Push: VAPID-Schlüsselpaar erzeugen und behalten (web_push_env_lines, ensure_web_push_keys_in_env).
+# shellcheck source=infra/host/lib/web-push-keys.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/web-push-keys.sh"
+
 # ───────────────────────────── Zurückrollen ─────────────────────────────
 
 # Zustand dieses Laufs: Was wurde bereits verändert und muss bei einem Fehlschlag zurückgenommen werden?
@@ -386,6 +390,8 @@ read_config() {
   PORTAL_HOSTNAME="$(cfg PORTAL_HOSTNAME)"
   PORTAL_ENTRA_CLIENT_ID="$(cfg PORTAL_ENTRA_CLIENT_ID)"
   NEW_PORTAL_CLIENT_SECRET="$(cfg PORTAL_ENTRA_CLIENT_SECRET)"
+  # Web Push: das Schlüsselpaar erzeugt das Skript selbst; optional der Kontakt für die Push-Dienste.
+  WEB_PUSH_SUBJECT="$(cfg WEB_PUSH_SUBJECT)"
 
   [[ "$APP_HOSTNAME" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || die "APP_HOSTNAME fehlt oder ist kein gültiger Hostname (Kleinbuchstaben, ohne https:// und ohne Pfad)."
   [[ "$TLS_MODE" == "auto" || "$TLS_MODE" == "internal" ]] || die "TLS_MODE muss „auto“ (öffentliches Zertifikat) oder „internal“ (eigene Zertifizierungsstelle des Hosts) sein."
@@ -412,6 +418,7 @@ read_config() {
   check_plain BACKUP_URL "$BACKUP_URL"
   check_plain BACKUP_SAS "$BACKUP_SAS"
   check_plain BACKUP_PREFIX "$BACKUP_PREFIX"
+  web_push_check_subject "$WEB_PUSH_SUBJECT"
   if [[ -n "$BACKUP_URL" || -n "$BACKUP_SAS" ]]; then
     [[ "$BACKUP_URL" == https://* && -n "$BACKUP_SAS" ]] || die "BACKUP_URL (https://…) und BACKUP_SAS müssen gemeinsam angegeben werden."
   fi
@@ -712,8 +719,10 @@ ensure_redis() {
 
 write_env_files() {
   step "Einstellungen"
-  local tmp key
+  local tmp key push_lines
   key="$(settings_key)"
+  # Vorab (nicht in der Gruppe unten): Ein Fehler beim Erzeugen bricht die Installation ab, statt eine halbe Datei zu schreiben.
+  push_lines="$(web_push_env_lines "$WEB_PUSH_SUBJECT")"
   tmp="$(mktemp "$ETC_DIR/.env.XXXXXX")"
   {
     echo "# Von infra/host/install.sh erzeugt – Änderungen über die Konfigurationsdatei der Installation."
@@ -737,6 +746,8 @@ write_env_files() {
     echo "NEXT_TELEMETRY_DISABLED=1"
     # Verschlüsselt in der Oberfläche hinterlegte Zugangsdaten (Lexware Office); auf dem Host erzeugt und behalten.
     echo "SETTINGS_ENCRYPTION_KEY=${key}"
+    # Web Push (Benachrichtigungen auf Smartphone und PC): Schlüsselpaar auf dem Host erzeugt und behalten.
+    printf '%s\n' "$push_lines"
     # E-Mail-Anbindung: nur mit Postfach. Ohne diese Zeilen ist sie ausgeschaltet – und ein früher hinterlegter
     # Clientschlüssel einer eigenen App-Registrierung für das Postfach verlässt damit den Host.
     if [[ -n "$MAIL_MAILBOX" ]]; then
@@ -1039,6 +1050,7 @@ if [[ "$KEEP_CONFIG" != "1" ]]; then
   write_env_files
 else
   ensure_settings_key_in_env
+  ensure_web_push_keys_in_env
 fi
 migrate_database
 step "Systemdienste und Hilfsprogramme"

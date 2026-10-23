@@ -89,6 +89,9 @@ export type DeliverInput = {
   isDraft?: boolean;
 };
 
+/** Über `sendMail` gesendete E-Mail (Benachrichtigungen an Mitarbeiter) – kein Entwurf, keine Kopie im Postfach. */
+export type DirectMail = { to: string[]; subject: string; bodyHtml: string; headers: Header[]; saveToSentItems: boolean };
+
 export type SentMail = { id: string; to: string[]; cc: string[]; bcc: string[]; subject: string; bodyHtml: string; attachments: { name: string; size: number; contentType: string }[]; headers: Header[]; internetMessageId: string; conversationId: string; inReplyTo: string | null; replyToId: string | null };
 
 type FailureRule = {
@@ -129,6 +132,8 @@ export class FakeGraph {
 
   readonly messages = new Map<string, FakeMessage>();
   readonly sent: SentMail[] = [];
+  /** Über `sendMail` gesendet (Benachrichtigungen an Mitarbeiter). */
+  readonly directMails: DirectMail[] = [];
   readonly requests: RequestLog[] = [];
   tokenRequests = 0;
   /** Nach dem Senden so viele Abrufe mit 404 beantworten. */
@@ -414,6 +419,16 @@ export class FakeGraph {
       return respond(200, { value: [...this.messages.values()].filter((x) => x.folder === "inbox").slice(0, top).map((x) => ({ id: x.id })) });
     }
     if (rest === "/messages" && method === "POST") return respond(201, this.view(this.createDraft(body), null));
+    if (rest === "/sendMail" && method === "POST") {
+      // sendMail: Nachricht in einem Schritt senden; mit saveToSentItems = false ohne Kopie im Postfach.
+      const message = (body.message ?? {}) as { subject?: string; body?: Body; toRecipients?: Recipient[]; ccRecipients?: Recipient[]; internetMessageHeaders?: Header[] };
+      const to = (message.toRecipients ?? []).map((r) => r.emailAddress.address);
+      if (to.length === 0 || to.some((a) => a.endsWith("@invalid.example"))) return this.error(res, 400, "ErrorInvalidRecipients", "At least one recipient isn't valid.");
+      const headers = message.internetMessageHeaders ?? [];
+      if (headers.some((h) => !/^x-/i.test(h.name))) return this.error(res, 400, "InvalidInternetMessageHeader", "The internet message header name should start with 'x-' or 'X-'.");
+      this.directMails.push({ to, subject: String(message.subject ?? ""), bodyHtml: String(message.body?.content ?? ""), headers, saveToSentItems: body.saveToSentItems !== false });
+      return respond(202);
+    }
 
     if ((m = /^\/messages\/([^/]+)(\/.*)?$/.exec(rest))) {
       const message = this.messages.get(m[1]!);

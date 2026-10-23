@@ -731,6 +731,28 @@ export class GraphMailClient {
     await this.call("Entwurf senden", "POST", this.messageUrl(id, "/send"), { retry: "throttle-429", timeoutMs: 60_000 });
   }
 
+  /**
+   * Sendet eine einfache E-Mail aus dem Postfach in einem Schritt (`sendMail`, Mail.Send) – ohne Entwurf und ohne Kopie in
+   * „Gesendete Elemente“. Nur für Benachrichtigungen an Mitarbeiter (modules/notifications/staff-mail.ts), nie für
+   * Antworten an Kunden: Diese laufen über die wiederaufsetzbare Zustandsmaschine in outbound.ts.
+   * Wie `sendDraft` ohne Wiederholung bei unklarem Ausgang; nur eine Drosselung (429) wird abgewartet.
+   */
+  async sendMail(content: { to: string; subject: string; bodyHtml: string }, marker: string, extraHeaders: readonly GraphHeader[] = []): Promise<void> {
+    await this.call("E-Mail senden", "POST", `${this.userBase}/sendMail`, {
+      json: {
+        message: {
+          subject: content.subject,
+          body: { contentType: "HTML", content: content.bodyHtml },
+          toRecipients: [recipient({ address: content.to })],
+          internetMessageHeaders: [{ name: SERVICEDESK_HEADER, value: marker }, ...extraHeaders],
+        },
+        saveToSentItems: false,
+      },
+      retry: "throttle-429",
+      mailboxScope: true,
+    });
+  }
+
   /** Löscht eine Nachricht (nur für eigene, nie gesendete Entwürfe verwendet). Benötigt Mail.ReadWrite. */
   async deleteMessage(id: string): Promise<void> {
     await this.json("Entwurf löschen", "DELETE", this.messageUrl(id));

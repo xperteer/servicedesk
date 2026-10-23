@@ -35,6 +35,10 @@ x-app-environment: &app-environment
   MAIL_MAX_ATTACHMENTS_MB: ${MAIL_MAX_ATTACHMENTS_MB:-20}
   # Verschlüsselung gespeicherter Zugangsdaten (API-Schlüssel für Lexware Office), siehe docs/LEXWARE.md.
   SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:-}
+  # Web Push (Benachrichtigungen auf Smartphone und PC): leer = ausgeschaltet, siehe docs/BENACHRICHTIGUNGEN.md.
+  WEB_PUSH_VAPID_PUBLIC_KEY: ${WEB_PUSH_VAPID_PUBLIC_KEY:-}
+  WEB_PUSH_VAPID_PRIVATE_KEY: ${WEB_PUSH_VAPID_PRIVATE_KEY:-}
+  WEB_PUSH_SUBJECT: ${WEB_PUSH_SUBJECT:-}
 
 services:
   db:

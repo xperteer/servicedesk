@@ -17,6 +17,9 @@ function contentSecurityPolicy(nonce: string, portal: boolean): string {
     "object-src 'none'",
     portal ? "base-uri 'none'" : "base-uri 'self'",
     "form-action 'self'",
+    // Service Worker nur für Web Push (public/sw.js) und das Web-App-Manifest – beide vom eigenen Server.
+    "worker-src 'self'",
+    "manifest-src 'self'",
     "frame-ancestors 'none'",
   ].join("; ");
 }
@@ -86,6 +89,7 @@ export function proxy(req: NextRequest) {
 export const config = {
   // Alles außer API, Next-internen Pfaden und statischen Dateien – auch Prefetch-Anfragen, damit sie auf dem Host des
   // Portals dieselbe Umschreibung erfahren wie der eigentliche Seitenaufruf.
-  // Das Web-App-Manifest lädt der Browser ohne Cookies – es darf nicht zur Anmeldung umgeleitet werden.
-  matcher: ["/((?!api/|_next/|favicon.ico|.*\\.(?:png|svg|ico|txt|woff2|webp|webmanifest)$).*)"],
+  // Das Web-App-Manifest lädt der Browser ohne Cookies – es darf nicht zur Anmeldung umgeleitet werden; ebenso der
+  // Service Worker für Web Push (sw.js), dessen Aktualisierung der Browser selbständig prüft.
+  matcher: ["/((?!api/|_next/|favicon.ico|sw\\.js$|.*\\.(?:png|svg|ico|txt|woff2|webp|webmanifest)$).*)"],
 };

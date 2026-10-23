@@ -104,6 +104,29 @@ const schema = z.object({
   PORTAL_SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(24 * 7).default(4),
   /** Spätestens nach so vielen Stunden ist im Kundenportal eine erneute Anmeldung nötig. */
   PORTAL_SESSION_MAX_HOURS: z.coerce.number().int().min(1).max(24 * 30).default(24),
+
+  // ── Web Push (docs/BENACHRICHTIGUNGEN.md) ──
+  /**
+   * VAPID-Schlüsselpaar, mit dem sich der Server bei den Push-Diensten der Browser ausweist (P-256, Base64url ohne
+   * Auffüllung: öffentlich 65 Byte, privat 32 Byte). Erzeugen: `npx web-push generate-vapid-keys` – die Host-Installation
+   * erzeugt und behält es selbst. Nicht wechseln: Alle Geräte müssten sich neu anmelden. Leer = Web Push ausgeschaltet.
+   */
+  WEB_PUSH_VAPID_PUBLIC_KEY: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_-]{86,87}=?$/, "öffentlicher VAPID-Schlüssel (65 Byte, Base64url)")
+    .optional(),
+  WEB_PUSH_VAPID_PRIVATE_KEY: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_-]{43}=?$/, "privater VAPID-Schlüssel (32 Byte, Base64url)")
+    .optional(),
+  /** Kontakt für die Betreiber der Push-Dienste: `mailto:…` oder eine https-Adresse. Standard: mailto: des Support-Postfachs. */
+  WEB_PUSH_SUBJECT: z
+    .string()
+    .trim()
+    .regex(/^(mailto:\S+@\S+|https:\/\/\S+)$/, "mailto:adresse oder https://…")
+    .optional(),
 });
 
 /** Schlüssel aus SETTINGS_ENCRYPTION_KEY (Base64 oder Hex) – `null`, wenn er nicht genau 32 Byte ergibt. */
@@ -125,6 +148,9 @@ export type MailConfig = {
   graphBaseUrl: string;
   loginBaseUrl: string;
 };
+
+/** Aufgelöste Konfiguration von Web Push (nur vorhanden, wenn das VAPID-Schlüsselpaar gesetzt ist). */
+export type WebPushConfig = { publicKey: string; privateKey: string; subject: string };
 
 /** Aufgelöste Konfiguration des Kundenportals. */
 export type PortalConfig = {
@@ -151,6 +177,8 @@ export type Env = Omit<z.infer<typeof schema>, "APP_ENV" | "INITIAL_ADMIN_EMAILS
   /** null = E-Mail-Anbindung ausgeschaltet (das System verhält sich wie ohne Phase 2). */
   mail: MailConfig | null;
   portal: PortalConfig;
+  /** null = Web Push ausgeschaltet (Benachrichtigungen dann nur in der Anwendung und per E-Mail). */
+  webPush: WebPushConfig | null;
 };
 
 /**
@@ -267,6 +295,19 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
     };
   }
 
+  let webPush: WebPushConfig | null = null;
+  const publicKey = raw.WEB_PUSH_VAPID_PUBLIC_KEY?.replace(/=+$/, "");
+  const privateKey = raw.WEB_PUSH_VAPID_PRIVATE_KEY?.replace(/=+$/, "");
+  if (Boolean(publicKey) !== Boolean(privateKey)) {
+    throw new Error("WEB_PUSH_VAPID_PUBLIC_KEY und WEB_PUSH_VAPID_PRIVATE_KEY müssen gemeinsam gesetzt sein (oder beide leer: Web Push ausgeschaltet).");
+  }
+  if (publicKey && privateKey) {
+    if (Buffer.from(publicKey, "base64url").length !== 65 || Buffer.from(publicKey, "base64url")[0] !== 4) throw new Error("WEB_PUSH_VAPID_PUBLIC_KEY ist kein öffentlicher P-256-Schlüssel (65 Byte, beginnt mit 0x04).");
+    if (Buffer.from(privateKey, "base64url").length !== 32) throw new Error("WEB_PUSH_VAPID_PRIVATE_KEY ist kein privater P-256-Schlüssel (32 Byte).");
+    const subject = raw.WEB_PUSH_SUBJECT ?? (raw.MAIL_MAILBOX ? `mailto:${raw.MAIL_MAILBOX.trim().toLowerCase()}` : `mailto:servicedesk@${new URL(raw.APP_URL).hostname}`);
+    webPush = { publicKey, privateKey, subject };
+  }
+
   return {
     ...raw,
     APP_ENV,
@@ -278,6 +319,7 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
     devLoginEnabled: raw.AUTH_DEV_LOGIN,
     mail,
     portal: resolvePortal(raw, APP_ENV),
+    webPush,
     LEXWARE_API_BASE_URL: raw.LEXWARE_API_BASE_URL.replace(/\/+$/, ""),
     AI_ANTHROPIC_BASE_URL: raw.AI_ANTHROPIC_BASE_URL.replace(/\/+$/, ""),
     AI_BEDROCK_BASE_URL: raw.AI_BEDROCK_BASE_URL?.replace(/\/+$/, ""),

@@ -13,9 +13,13 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   reactStrictMode: true,
   // Server-seitige Pakete, die nicht gebündelt werden sollen.
-  serverExternalPackages: ["pino", "pino-pretty", "bullmq", "pg"],
+  serverExternalPackages: ["pino", "pino-pretty", "bullmq", "pg", "web-push"],
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    return [
+      { source: "/:path*", headers: securityHeaders },
+      // Service Worker (nur Web Push): immer frisch prüfen, damit eine neue Version sofort gilt.
+      { source: "/sw.js", headers: [{ key: "Cache-Control", value: "no-cache, no-store, must-revalidate" }, { key: "Service-Worker-Allowed", value: "/" }] },
+    ];
   },
 };
 

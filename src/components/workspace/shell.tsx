@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpen, Building2, Clock, Inbox, Keyboard, LogOut, Mail, Menu, Monitor, Moon, Plus, Search, Settings2, Sun, X } from "lucide-react";
+import { BellRing, BookOpen, Building2, Clock, Inbox, Keyboard, LogOut, Mail, Menu, Monitor, Moon, Plus, Search, Settings2, Sun, X } from "lucide-react";
 import { BrandMark } from "@/components/common/brand";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DropdownMenu, DropdownMenuContent, DropdownMenuI
 import { apiFetch } from "@/lib/client/api";
 import { SHORTCUT_HELP, useHotkeys } from "@/lib/client/hotkeys";
 import { mailAttentionCount, showMailInbox, useMailStatus } from "@/lib/client/mail";
+import { disablePush } from "@/lib/client/push";
 import { useMeta } from "@/lib/client/queries";
 import { useWorkspace } from "@/lib/client/store";
 import { useVisualViewportHeight } from "@/lib/client/viewport";
@@ -131,6 +132,7 @@ function MoreSheet({ open, onOpenChange, user, isAdmin, pathname, onLogout }: { 
   const links = [
     { href: "/time", label: "Zeiterfassung", icon: Clock },
     ...(isAdmin ? [{ href: "/admin", label: "Verwaltung", icon: Settings2 }] : []),
+    { href: "/profile", label: "Mein Profil · Benachrichtigungen", icon: BellRing },
   ];
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -259,6 +261,8 @@ export function Shell({ user, children }: { user: SessionUser; children: React.R
   });
 
   async function logout() {
+    // Push auf diesem Gerät abmelden: Nach dem Abmelden (z. B. gemeinsam genutzter Rechner) kommen keine Nachrichten mehr.
+    await disablePush().catch(() => undefined);
     await apiFetch("/api/auth/logout", { method: "POST" });
     resetWorkspace();
     // Bewusst ein vollständiger Seitenwechsel: verwirft sämtlichen clientseitigen Zustand der Sitzung.
@@ -308,6 +312,10 @@ export function Shell({ user, children }: { user: SessionUser; children: React.R
                   {user.email} – {ROLE_LABEL[user.role]}
                 </p>
               </div>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => router.push("/profile")}>
+                <BellRing /> Mein Profil · Benachrichtigungen
+              </DropdownMenuItem>
               <DropdownMenuSeparator />
               <ThemeMenuItems />
               <DropdownMenuSeparator />
@@ -390,7 +398,7 @@ export function Shell({ user, children }: { user: SessionUser; children: React.R
           {mailVisible ? <BottomNavLink href="/mail" label="E-Mail" icon={Mail} active={pathname.startsWith("/mail")} badge={mailAttention} /> : null}
           <BottomNavLink href="/customers" label="Kunden" icon={Building2} active={pathname.startsWith("/customers")} />
           <BottomNavLink href="/knowledge" label="Wissen" icon={BookOpen} active={pathname.startsWith("/knowledge")} />
-          <BottomNavLink label="Mehr" icon={Menu} active={moreOpen || pathname.startsWith("/time") || pathname.startsWith("/admin")} onClick={() => setMoreOpen(true)} />
+          <BottomNavLink label="Mehr" icon={Menu} active={moreOpen || pathname.startsWith("/time") || pathname.startsWith("/admin") || pathname.startsWith("/profile")} onClick={() => setMoreOpen(true)} />
         </nav>
       </div>
 

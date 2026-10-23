@@ -16,6 +16,7 @@ import { processLogoQueue } from "@/modules/logos/service";
 import type { DomainEvent, DomainEventType } from "@/modules/events/outbox";
 import { syncMailbox } from "@/modules/mail/inbound";
 import { sendMailForComment, sendQueuedMail } from "@/modules/mail/outbound";
+import { processNotificationDeliveries } from "@/modules/notifications/deliver";
 import { notify } from "@/modules/notifications/service";
 import { systemUpdateTicket } from "@/modules/tickets/service";
 import { processSlaRecompute } from "@/modules/tickets/holiday-service";
@@ -217,7 +218,8 @@ export async function housekeeping(now = new Date()): Promise<Record<string, num
     deleteExpiredSessions(now),
     deleteExpiredPortalSessions(now),
     prisma.outboxEvent.deleteMany({ where: { processedAt: { lt: outboxCutoff } } }),
-    prisma.notification.deleteMany({ where: { readAt: { lt: notificationCutoff } } }),
+    // Gelesene sowie nie in der Glocke gezeigte (nur Push/E-Mail bzw. Erledigt-Marke), bereits zugestellte Benachrichtigungen.
+    prisma.notification.deleteMany({ where: { OR: [{ readAt: { lt: notificationCutoff } }, { inApp: false, deliverAfter: null, createdAt: { lt: notificationCutoff } }] } }),
     failStaleAnalyses(now),
   ]);
   return { attachments, sessions, portalSessions, outbox: outbox.count, notifications: notifications.count, staleAnalyses };
@@ -238,6 +240,8 @@ export async function scheduledEmbeddings(): Promise<Record<string, number>> {
 
 export const JOBS = {
   "outbox.dispatch": { everyMs: 5_000, run: () => dispatchOutbox() },
+  // Benachrichtigungen per Web Push und E-Mail an Mitarbeiter zustellen (Zugriff und Ruhezeit werden hier geprüft).
+  "notifications.deliver": { everyMs: 10_000, run: () => processNotificationDeliveries() },
   // E-Mail: Ohne konfiguriertes Postfach (MAIL_MAILBOX) tun beide Jobs nichts.
   "mail.sync": {
     get everyMs() {
