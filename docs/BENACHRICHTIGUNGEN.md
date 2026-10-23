@@ -28,6 +28,8 @@ Jede Benachrichtigung entsteht wie bisher in der Anwendung (Glocke oben rechts).
 | Geplante Antwort pausiert bzw. nicht gesendet (Abschnitt 5) | Verfasser | In-App, Push |
 | E-Mail ohne Kundenzuordnung, E-Mail nicht zugestellt | wie bisher ([MAIL.md](MAIL.md)) | In-App |
 | Benachrichtigung durch eine Regel | wie in der Regel eingestellt ([AUTOMATIONEN.md](AUTOMATIONEN.md)) | In-App |
+| Kunde ist unzufrieden (`SURVEY_UNSATISFIED`) – Bewertung „Unzufrieden“ in der Zufriedenheitsumfrage | Bearbeiter, sonst Administratoren; je Umfrage einmal ([AUSWERTUNG.md](AUSWERTUNG.md), Abschnitt 2) | In-App, Push |
+| Supportkontingent fast verbraucht bzw. aufgebraucht (`QUOTA_WARNING`) | Administratoren und Bearbeiter offener Tickets des Vertrags; je Periode und Schwelle einmal; Ziel ist die Kundenseite ([AUSWERTUNG.md](AUSWERTUNG.md), Abschnitt 3) | In-App |
 
 E-Mails gibt es nur, wenn man sie selbst einschaltet. Wer „In-App“ abwählt, sieht die Meldung nicht mehr in der Glocke (sie wird trotzdem als erledigt festgehalten, damit z. B. die SLA-Überwachung nicht jede Minute neu meldet). Die Vorgaben stehen in `src/modules/notifications/preferences.ts`; gespeichert wird nur, was der Mitarbeiter selbst einstellt (`UserNotificationSettings`).
 

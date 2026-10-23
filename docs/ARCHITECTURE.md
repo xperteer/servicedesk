@@ -1,6 +1,6 @@
 # Architektur
 
-Stand: Phase 3 (Helpdesk-Kern, E-Mail-Anbindung über Microsoft Graph, KI-Kern). Dieses Dokument beschreibt, wie die Anwendung aufgebaut ist, welche Regeln wo durchgesetzt werden und an welchen Stellen die Phasen 4–5 andocken. Die E-Mail-Anbindung hat einen eigenen Abschnitt (9); ihre Einrichtung und ihr Betrieb stehen in [MAIL.md](MAIL.md). Die KI-Funktionen beschreibt Abschnitt 13, Einrichtung und Datenschutz [AI.md](AI.md); das Kundenportal Abschnitt 14, Einrichtung und Betrieb [PORTAL.md](PORTAL.md); Regeln und Makros Abschnitt 15, ausführlich [AUTOMATIONEN.md](AUTOMATIONEN.md); Benachrichtigungen per Web Push und E-Mail, @Erwähnungen, Anwesenheit, Feiertage und „Später senden“ Abschnitt 16, ausführlich [BENACHRICHTIGUNGEN.md](BENACHRICHTIGUNGEN.md).
+Stand: Phase 3 (Helpdesk-Kern, E-Mail-Anbindung über Microsoft Graph, KI-Kern). Dieses Dokument beschreibt, wie die Anwendung aufgebaut ist, welche Regeln wo durchgesetzt werden und an welchen Stellen die Phasen 4–5 andocken. Die E-Mail-Anbindung hat einen eigenen Abschnitt (9); ihre Einrichtung und ihr Betrieb stehen in [MAIL.md](MAIL.md). Die KI-Funktionen beschreibt Abschnitt 13, Einrichtung und Datenschutz [AI.md](AI.md); das Kundenportal Abschnitt 14, Einrichtung und Betrieb [PORTAL.md](PORTAL.md); Regeln und Makros Abschnitt 15, ausführlich [AUTOMATIONEN.md](AUTOMATIONEN.md); Benachrichtigungen per Web Push und E-Mail, @Erwähnungen, Anwesenheit, Feiertage und „Später senden“ Abschnitt 16, ausführlich [BENACHRICHTIGUNGEN.md](BENACHRICHTIGUNGEN.md); Auswertung, Zufriedenheitsumfrage, Kontingent-Warnung und Antwortzeit-Versprechen Abschnitt 17, ausführlich [AUSWERTUNG.md](AUSWERTUNG.md).
 
 ## 1. Überblick
 
@@ -40,7 +40,7 @@ Jede Service-Funktion erhält als erstes Argument einen `Ctx` (`src/lib/context.
 | `logos` | Kundenlogos: Suche auf der Website der Kunden-Domain (SSRF-geschützt), Prüfung am Inhalt, Ablage, Hochladen, Entfernen (Abschnitt 10) | `net.ts`, `image.ts`, `fetch.ts`, `service.ts` |
 | `contracts` | Supportverträge und Sätze | `service.ts` |
 | `catalog` | Kategorien, Leistungsarten, SLA-Richtlinien, Stammdaten für Formulare | `service.ts` |
-| `time` | Timer, Zeitbuchungen, Rundung, Sätze, Kontingente, Freigabe, CSV-Export | `service.ts`, `rounding.ts`, `quota.ts`, `csv.ts` |
+| `time` | Timer, Zeitbuchungen, Rundung, Sätze, Kontingente und Kontingent-Warnung, Freigabe, CSV-Export | `service.ts`, `rounding.ts`, `quota.ts`, `quota-alerts.ts`, `csv.ts` |
 | `attachments` | Upload, Typ-Erkennung, Auslieferung, Dateiablage | `service.ts`, `storage.ts` |
 | `search` | Suchindex, Volltextsuche, hybride Suche mit Embeddings, ähnliche Tickets | `service.ts`, `hybrid.ts`, `similar.ts` |
 | `audit` | Unveränderliches Änderungsprotokoll | `audit.ts` |
@@ -54,6 +54,8 @@ Jede Service-Funktion erhält als erstes Argument einen `Ctx` (`src/lib/context.
 | `knowledge` | Wissensartikel und KI-Entwurf aus einem Ticket (Abschnitt 13) | `service.ts`, `draft.ts` |
 | `automation` | Regeln (Auslöser, Bedingungen, Aktionen; Ereignisse und Zeitjob), Ausführungsprotokoll, Testen, Makros (Abschnitt 15) | `schemas.ts`, `evaluate.ts`, `plan.ts`, `engine.ts`, `service.ts`, `macros.ts` |
 | `portal` | Kundenportal: Anmeldung mit Geschäftskonten (mehrere Mandanten), Zuordnung zu Ansprechpartnern, eigene Sitzungen, Sichtbarkeit, Tickets und Wissen aus Kundensicht (Abschnitt 14) | `entra.ts`, `login.ts`, `session.ts`, `api.ts`, `service.ts` |
+| `reports` | Auswertung: Zeiträume, Kennzahlen in SQL im Kundenumfang, Geschäftsminuten je Ticket, CSV-Export (Abschnitt 17) | `period.ts`, `service.ts`, `metrics.ts`, `csv.ts` |
+| `survey` | Zufriedenheitsumfrage: Regeln, signierte Links, Text, Vormerken, Antworten (Abschnitt 17) | `policy.ts`, `token.ts`, `template.ts`, `service.ts`, `view.ts` |
 | `worker` | Hintergrundjobs | `jobs.ts`, `main.ts` |
 
 Eingabeschemata (Zod) liegen je Modul in `schemas.ts` und werden von API, Services und Oberfläche gemeinsam verwendet.
@@ -85,7 +87,7 @@ erDiagram
   User ||--o{ UserOrganizationAccess : Kundenzugriff
 ```
 
-Querschnittstabellen: `AuditLog`, `OutboxEvent`, `Notification`, `SearchDocument`, `TicketView`, `LexwareSettings` (Abschnitt 12), die Tabellen der KI `AiSettings`, `AiModelPrice`, `AiCall`, `TicketAnalysis`, `AiFeedback` und `KnowledgeArticle` (Abschnitt 13), `AutomationRule`, `AutomationRuleExecution` und `Macro` (Abschnitt 15), `UserNotificationSettings`, `PushSubscription`, `HolidaySettings`, `CustomHoliday` und `ScheduledReply` (Abschnitt 16). Die Tabellen der E-Mail-Anbindung (`Mailbox`, `MailMessage`, `MailSyncState`, `ReplyTemplate`) zeigt Abschnitt 9.
+Querschnittstabellen: `AuditLog`, `OutboxEvent`, `Notification`, `SearchDocument`, `TicketView`, `LexwareSettings` (Abschnitt 12), die Tabellen der KI `AiSettings`, `AiModelPrice`, `AiCall`, `TicketAnalysis`, `AiFeedback` und `KnowledgeArticle` (Abschnitt 13), `AutomationRule`, `AutomationRuleExecution` und `Macro` (Abschnitt 15), `UserNotificationSettings`, `PushSubscription`, `HolidaySettings`, `CustomHoliday` und `ScheduledReply` (Abschnitt 16), `SatisfactionSurvey`, `SurveySettings` und `QuotaAlert` (Abschnitt 17). Die Tabellen der E-Mail-Anbindung (`Mailbox`, `MailMessage`, `MailSyncState`, `ReplyTemplate`) zeigt Abschnitt 9.
 
 Geldbeträge werden in Cent, Zeiten in Minuten gespeichert. Zeitbuchungen halten den zum Buchungszeitpunkt gültigen Stundensatz als Momentaufnahme fest, damit spätere Vertragsänderungen bereits gebuchte Leistungen nicht verändern.
 
@@ -114,7 +116,7 @@ Fachliche Kernregeln sind doppelt abgesichert: in der Service-Schicht (mit verst
 | Nachrichten einer Regel stammen immer vom System | `addRuleComment` | CHECK `Comment_rule_is_system` |
 | Eine geplante Antwort ist bis zum Senden keine Nachricht; gesendet hat sie einen Zeitpunkt, nie „Neu“/„Geschlossen“ als Folgestatus | `scheduled.ts` (eigene Tabelle, Senden über den Nachrichtenkern) | CHECK `ScheduledReply_sent_at`, `ScheduledReply_set_status`, `ScheduledReply_email_recipients` |
 
-Trigger, CHECK-Constraints und partielle Indizes stehen in der Migration `20261012170100_integrity_and_search`, die der E-Mail-Anbindung in `20261013160000_mail`, die des Papierkorbs in `20261015120000_ticket_trash`, die der KI in `20261017090000_ai_core`, die der Weiterleitung an Dritte in `20261018090000_forward`, die des Kundenportals in `20261019090000_customer_portal`, die der Regeln in `20261023090000_automationen`, die der Benachrichtigungen und Feiertage in `20261023200000_benachrichtigungen` – weil sie sich im Prisma-Schema nicht ausdrücken lassen.
+Trigger, CHECK-Constraints und partielle Indizes stehen in der Migration `20261012170100_integrity_and_search`, die der E-Mail-Anbindung in `20261013160000_mail`, die des Papierkorbs in `20261015120000_ticket_trash`, die der KI in `20261017090000_ai_core`, die der Weiterleitung an Dritte in `20261018090000_forward`, die des Kundenportals in `20261019090000_customer_portal`, die der Regeln in `20261023090000_automationen`, die der Benachrichtigungen und Feiertage in `20261023200000_benachrichtigungen`, die der Auswertung und Zufriedenheitsumfrage in `20261024090000_auswertung` – weil sie sich im Prisma-Schema nicht ausdrücken lassen.
 
 ### Ticketstatus
 
@@ -181,7 +183,7 @@ Fachliche Ereignisse (`ticket.created`, `ticket.updated`, `ticket.assigned`, `ti
 
 | Job | Intervall | Wirkung |
 |---|---|---|
-| `outbox.dispatch` | 5 s | Ereignisse an Handler verteilen: Benachrichtigung bei Zuweisung; E-Mail zu einer eben gespeicherten öffentlichen Antwort sofort senden; KI-Analyse eines neuen Tickets vormerken; Regeln zu „Ticket erstellt“, „Ticket aktualisiert“ und Kundennachrichten ausführen (nicht zu Ereignissen, die eine Regel ausgelöst hat; Abschnitt 15) |
+| `outbox.dispatch` | 5 s | Ereignisse an Handler verteilen: Benachrichtigung bei Zuweisung; E-Mail zu einer eben gespeicherten öffentlichen Antwort sofort senden; KI-Analyse eines neuen Tickets vormerken; Zufriedenheitsumfrage bei „Gelöst“ vormerken (Abschnitt 17); Regeln zu „Ticket erstellt“, „Ticket aktualisiert“ und Kundennachrichten ausführen (nicht zu Ereignissen, die eine Regel ausgelöst hat; Abschnitt 15) |
 | `notifications.deliver` | 10 s | Benachrichtigungen per Web Push und E-Mail an Mitarbeiter zustellen – mit Prüfung von Zugriff und Ruhezeit beim Senden (Abschnitt 16) |
 | `replies.scheduled` | 30 s | „Später senden“: fällige geplante Antworten im Namen des Verfassers senden bzw. pausieren (Abschnitt 16) |
 | `sla.recompute` | 1 min | Nach Änderungen am Feiertagskalender die SLA-Fristen offener Tickets neu berechnen |
@@ -197,6 +199,8 @@ Fachliche Ereignisse (`ticket.created`, `ticket.updated`, `ticket.assigned`, `ti
 | `tickets.purge-trash` | 1 h | Tickets, die länger als `TICKET_TRASH_RETENTION_DAYS` (Standard 30) im Papierkorb liegen, endgültig löschen (Abschnitt 11) |
 | `logos.fetch` | 2 min | Kundenlogos suchen: angeforderte Suchen (neue Domain) und – höchstens alle 7 Tage – Kunden ohne Logo; je Lauf höchstens 5 Kunden und 20 s (Abschnitt 10) |
 | `lexware.sync` | 1 h | Kunden und Ansprechpartner aus Lexware Office übernehmen (Abschnitt 12); ausgeschaltet oder ohne API-Schlüssel ohne Wirkung |
+| `reports.metrics` | 5 min | Erstreaktions- und Lösungszeit in Geschäftsminuten am Ticket nachtragen (Abschnitt 17) |
+| `quota.alerts` | 15 min | Kontingent-Warnung bei 80 % und 100 % – je Vertrag, Periode und Schwelle einmal (Abschnitt 17) |
 | `housekeeping` | 1 h | Verwaiste Uploads, abgelaufene Sitzungen, alte Outbox-Einträge und gelesene Benachrichtigungen entfernen; hängen gebliebene KI-Analysen als fehlgeschlagen markieren |
 
 Alle Jobs sind idempotent und als einfache Funktionen testbar (`src/worker/jobs.ts`). Die Web-Anwendung benötigt Redis nur für die Anwesenheitsanzeige im Ticket – ohne Redis entfällt nur diese Anzeige; fällt der Worker aus, bleiben Ereignisse in der Outbox liegen und werden nachgeholt. Redis enthält nur die Zeitpläne: Gehen sie verloren (Neustart ohne Persistenz), legt der Worker sie bei seiner minütlichen Prüfung neu an (`src/worker/schedulers.ts`); ein in den Einstellungen geändertes Intervall übernimmt er dabei.
@@ -258,12 +262,12 @@ Ursprünglicher Plan:
 
 ### Phase 5 – Business Integration
 
-- Reporting auf `TimeEntry`, `ExportBatch`, `SupportContract` (Aufwände je Kunde, Kontingente, Produktivität je Leistungsart).
+- Reporting auf `TimeEntry`, `ExportBatch`, `SupportContract` (Aufwände je Kunde, Kontingente, Produktivität je Leistungsart) – **umgesetzt** als Auswertung (Abschnitt 17): Aufwand je Kunde und Leistungsart, Kontingente der laufenden Periode mit Warnung, dazu Kennzahlen zu Tickets und Zufriedenheit. Offen: Auswertung über `ExportBatch` (abgerechnete Beträge).
 - SAP Business One: Schnittstelle `BillingExporter` mit zwei Implementierungen – CSV (vorhanden) und Service Layer. `Organization.customerNumber` (CardCode) und `ServiceType.code` (Artikelnummer) sind dafür bereits vorgesehen.
 
 ### Messbarer KI-Nutzen (Abschnitt 20 der Anforderung)
 
-Phase 1 erhebt die **Vergleichsbasis des manuellen Arbeitens**: Bearbeitungszeit je Ticket (Zeitbuchungen), Zeit bis zur ersten Antwort und bis zur Lösung, Anzahl der Statuswechsel und Nachrichten (Audit-Log). Die KI-Phasen ergänzen je Vorschlag Annahme, Überarbeitung und Bewertung (`AiFeedback`) sowie Kosten je Aufruf. Das Dashboard vergleicht dann Tickets mit und ohne KI-Unterstützung auf denselben Kennzahlen.
+Phase 1 erhebt die **Vergleichsbasis des manuellen Arbeitens**: Bearbeitungszeit je Ticket (Zeitbuchungen), Zeit bis zur ersten Antwort und bis zur Lösung, Anzahl der Statuswechsel und Nachrichten (Audit-Log). Die KI-Phasen ergänzen je Vorschlag Annahme, Überarbeitung und Bewertung (`AiFeedback`) sowie Kosten je Aufruf. Die Auswertung (Abschnitt 17, Karte „KI-Nutzen“) vergleicht Tickets mit und ohne übernommene Analyse bei Erstreaktions- und Lösungszeit (Median in Geschäftszeit) und zeigt Analysen, Übernahmen und Rückmeldungen. Noch nicht: Bearbeitungszeit (Zeitbuchungen) je Gruppe und Kosten je gespartem Aufwand.
 
 ## 9. E-Mail-Anbindung (Phase 2)
 
@@ -698,4 +702,48 @@ Kundennachricht ──────────► addCommentCore pausiert geplan
 | Anwesenheit ist keine Arbeitszeit und wird nicht gespeichert | `presence/service.ts` (nur Redis mit Ablauf, kein Audit) | – |
 | Geplante Antwort: unsichtbar bis zum Senden, nie nach einer Kundennachricht automatisch, nie zweimal | eigene Tabelle; `pauseScheduledRepliesForCustomerMessage` in der Transaktion der Kundennachricht und erneut im Job; atomare Übernahme `SCHEDULED → SENDING` | CHECKs `ScheduledReply_*`, eindeutige `commentId` |
 | Feiertagskalender genau einmal, Bundesland gültig | `holiday-service.ts` | CHECK `HolidaySettings_singleton`, `HolidaySettings_state` |
+
+## 17. Auswertung, Zufriedenheitsumfrage, Kontingent-Warnung und Antwortzeit-Versprechen
+
+Bedienung, Definitionen der Kennzahlen und Datenschutz: [AUSWERTUNG.md](AUSWERTUNG.md); Endpunkte: [API.md](API.md), Abschnitt „Auswertung und Zufriedenheitsumfrage“.
+
+```
+GET /reports ──► reports/service.ts ──► ~16 SQL-Abfragen (Prisma.$queryRaw, parametrisiert)
+                   Kundenumfang ∩ Filter in jeder WHERE-Bedingung · percentile_cont für Median/P90
+                   Ticket.firstResponseBusinessMinutes / resolutionBusinessMinutes ◄── Job reports.metrics (tickets/sla.ts)
+
+Status → Gelöst ──► Outbox ticket.status_changed ──► queueSurveyForSolvedTicket (Zeilensperre, Bedingungen)
+                     └─ SatisfactionSurvey + Comment (PUBLIC, SYSTEM) + MailMessage (isSurvey, Platzhalter statt Token)
+mail.send ──► surveyMailBodyForSend: HMAC-Token einsetzen ──► Graph
+Kunde ──GET /umfrage/<Token> (nur lesen)──► Seite ──POST /api/portal/umfrage/<Token>──► respondCore (Sperre, Fenster, Audit, ggf. notify)
+Portal „Problem gelöst“ ──► createPortalSurvey in derselben Transaktion
+
+Job quota.alerts ──► quotaUsages (eine Abfrage für alle Verträge) ──► QuotaAlert (eindeutig) ──► notify QUOTA_WARNING
+```
+
+### Regeln und wo sie durchgesetzt werden
+
+| Regel | Service | Datenbank |
+|---|---|---|
+| Auswertung nur im Kundenumfang | `effectiveOrganizationIds` (Filter ∩ Umfang) in jeder Abfrage | – |
+| Höchstens eine Umfrage je Ticket | Prüfung in der Transaktion (Zeilensperre auf das Ticket) | Unique-Index `SatisfactionSurvey_ticketId_key` |
+| Eine Umfrage ist offen oder vollständig beantwortet; Kommentar nur mit Bewertung, ≤ 2000 Zeichen | `respondCore` | CHECKs `SatisfactionSurvey_response_complete`, `_feedback_length`, `_expiry_after_send` |
+| Nur Umfragen per E-Mail haben eine Nachricht im Verlauf | `queueSurveyForSolvedTicket` | CHECK `SatisfactionSurvey_comment_only_email` |
+| Der Aufruf eines Links ändert nichts | GET-Routen und Seite lesen nur | – |
+| Kein gültiger Link in der Datenbank | Token erst beim Versand (`injectSurveyToken`) | – |
+| Eine Umfrage-E-Mail ist ausgehend, weder Bestätigung noch Weiterleitung; sie gehört zu einer öffentlichen Nachricht | `insertOutboundMessage` | CHECK `MailMessage_survey_is_outbound`, Trigger `MailMessage_guard` |
+| „Unzufrieden“ meldet je Umfrage und Empfänger einmal | `dedupeKey` | Unique-Index `Notification_dedupeKey_key` |
+| Kontingent-Warnung je Vertrag, Periode und Schwelle einmal | `createManyAndReturn … skipDuplicates` | Unique-Index `QuotaAlert_contractId_periodStart_threshold_key`, CHECK `QuotaAlert_threshold` |
+| Benachrichtigungen zu einem Kunden nur im Kundenumfang | `listNotifications`, `deliverOne` | – |
+| Kennzahlen am Ticket sind keine Änderung des Tickets | Job schreibt per SQL ohne `updatedAt` | CHECK `Ticket_metrics_non_negative` |
+
+### Entscheidungen
+
+| Entscheidung | Begründung |
+|---|---|
+| Geschäftsminuten am Ticket speichern statt in SQL berechnen | Feiertage (Ostern, Bundesländer) und Geschäftszeiten je Richtlinie stehen in TypeScript (`tickets/sla.ts`); dieselbe Logik wie die Fristen, dann Median/P90 in SQL über indizierte Spalten |
+| Offener Bestand aus `createdAt`/`solvedAt` rekonstruieren | Keine Tageswerte-Tabelle nötig; Wiederöffnungen verschieben die Lösung – dokumentierte Näherung |
+| Recharts nur für zwei Verlaufsdiagramme, sonst HTML | Balkenlisten, Heatmap und Kontingente sind als HTML zugänglicher und leichter; die Farben (`--chart-1`, `--chart-2`) sind für Farbfehlsicht und Kontrast in hell und dunkel geprüft |
+| Signiertes Token statt gespeichertem Zufallswert | Mitarbeiter sehen in Verlauf und „Original anzeigen“ keinen gültigen Link; der Schlüssel liegt in `SurveySettings` (zufällig, verlässt den Server nie) |
+| Umfrage im Worker statt in der Transaktion des Lösens | Ein Weg für alle Auslöser (Mitarbeiter, Regel, Portal, Massenaktion); das Lösen bleibt schnell und scheitert nie an der E-Mail |
 

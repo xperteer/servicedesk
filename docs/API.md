@@ -671,7 +671,7 @@ Eigene Schnittstelle unter `/api/portal` – nur auf dem Host des Portals (`PORT
 | `GET /api/portal/me` | `{ name, email, organizationName, seesAllCompanyTickets }` |
 | `GET /api/portal/tickets?status=open\|done\|all&q=&page=` | Liste: `items[]` mit `number`, `subject`, `status` (`received`, `in_progress`, `waiting_for_you`, `solved`, `closed`), `createdAt`, `lastActivityAt`, `openedBy` (nur mit „alle Tickets der Firma“), dazu `total`, `page`, `pageSize` (25), `counts` (`open`, `waitingForYou`, `done`). Suche über Betreff oder Nummer |
 | `POST /api/portal/tickets` | Neues Ticket, `multipart/form-data`: `subject` (3–200), `description` (Klartext, bis 20.000 Zeichen), `priority` (optional `LOW`…`URGENT` – Dringlichkeit laut Kunde), `files` (bis 10, zusammen ≤ `MAX_UPLOAD_MB`). 201 `{ number }` |
-| `GET /api/portal/tickets/:number` | Ticket mit `messages[]` (`from`: `customer`/`support`, `authorName`, `own`, `bodyHtml`, `createdAt`, `attachments[]`), `canReply`, `canMarkSolved`, `requestedPriority`; zusammengeführt: `{ mergedInto: <Nummer> }` |
+| `GET /api/portal/tickets/:number` | Ticket mit `messages[]` (`from`: `customer`/`support`, `authorName`, `own`, `bodyHtml`, `createdAt`, `attachments[]`), `canReply`, `canMarkSolved`, `requestedPriority`, `expectedResponse`, `survey` (siehe [Auswertung und Zufriedenheitsumfrage](#auswertung-und-zufriedenheitsumfrage)); zusammengeführt: `{ mergedInto: <Nummer> }` |
 | `POST /api/portal/tickets/:number/replies` | Antwort, `multipart/form-data`: `message`, `files`. Öffnet gelöste und wartende Tickets wieder; geschlossen: 409 |
 | `POST /api/portal/tickets/:number/solve` | „Problem gelöst“ → Status „Gelöst“; bereits erledigt: 409 |
 | `GET /api/portal/attachments/:id[?inline=1]` | Anhang einer sichtbaren Nachricht (Download; Rasterbilder mit `inline=1` eingebettet) |
@@ -705,6 +705,28 @@ Fachliche Beschreibung: [BENACHRICHTIGUNGEN.md](BENACHRICHTIGUNGEN.md). Schemata
 `GET /tickets/:id/timeline` → `scheduled[]`: `{ id, status: SCHEDULED | SENDING | PAUSED | FAILED, statusReason, sendAt, plannedAt, author: { id, name }, mine, bodyHtml, email: { to, cc } | null, setStatus, attachments[] }`. SLA-Richtlinien (`/admin/sla-policies`) nehmen zusätzlich `observeHolidays` (Vorgabe `true`).
 
 Neue Benachrichtigungsarten: `MENTION`, `SCHEDULED_REPLY_PAUSED`, `SCHEDULED_REPLY_FAILED`, `TEST`. `GET /notifications` liefert nur Benachrichtigungen, die der Benutzer in der Anwendung sehen will (`inApp`).
+
+## Auswertung und Zufriedenheitsumfrage
+
+Fachliche Beschreibung und Definitionen der Kennzahlen: [AUSWERTUNG.md](AUSWERTUNG.md). Schemata: `src/modules/reports/schemas.ts` (`reportQuerySchema`), `src/modules/survey/schemas.ts` (`surveyResponseSchema`, `surveySettingsSchema`).
+
+| Methode und Pfad | Zweck | Berechtigung |
+|---|---|---|
+| `GET /reports?period=&from=&to=&organizationId=&assignee=&categoryId=&channel=` | Auswertung im Kundenumfang des Benutzers. `period`: `7d`, `30d` (Vorgabe), `90d`, `month`, `quarter`, `year`, `custom` (dann `from`/`to` als `JJJJ-MM-TT`, höchstens drei Jahre; sonst 400). Listen wiederholt oder kommagetrennt; `assignee`/`categoryId` kennen `none`. Antwort: `period` (`from`, `to`, `fromDay`, `toDay`, `days`, `bucket`, `label`, `previousFrom`, `previousTo`), `kpis` (`created`, `solved`, `openNow`, `reopened`, `reopenRate`, `firstResponse`/`resolution` mit `median`, `p90`, `count` in Geschäftsminuten, `sla.firstResponse`/`sla.resolution` mit `met`, `breached`, `rate`, `csat` mit `sent`, `responded`, `satisfied`, `neutral`, `unsatisfied`, `satisfiedShare`, `responseRate`, `effort` mit `totalMinutes`, `billableMinutes`, `nonBillableMinutes`), `previous` (Vergleichswerte), `series[]` (`key`, `label`, `created`, `solved`, `backlog`), `heatmap` (7 × 24, Montag zuerst), `categories[]`, `channels[]`, `assignees[]`, `customers[]`, `effortByCustomer[]`, `effortByServiceType[]`, `surveys[]` (bis 200 Bewertungen mit Kommentar), `ai` (`null` ohne Analysen), `quotas[]` | `report.read` (Administratoren und Agenten) |
+| `GET /reports/export?table=…&<Filter wie oben>` | CSV-Datei einer Tabelle: `series`, `customers`, `effort`, `categories`, `channels`, `assignees`, `surveys`, `quotas`. Audit `report.export` | `report.read` |
+| `GET /admin/survey` | Einstellungen der Zufriedenheitsumfrage: `enabled`, `intervalDays`, `bodyHtml`, `defaultBodyHtml`, `placeholders`, `mailEnabled`, `validDays` (30), `changeDays` (7), `excludedOrganizations[]`, `example` (`values`, `subject`, `footerHtml`) | `survey.manage` (Administratoren) |
+| `PATCH /admin/survey` | `{ enabled?, intervalDays? (1–365), bodyHtml? }` – Einschalten ohne Text übernimmt den Vorschlag; unbekannte Platzhalter 400. Audit `survey.settings_update` | `survey.manage` |
+
+**Öffentliche Umfrage** (ohne Anmeldung, unter `/api/portal` – also nur auf dem Host des Portals bzw. ohne eigenen Host neben `/api/v1`):
+
+| Methode und Pfad | Zweck |
+|---|---|
+| `GET /api/portal/umfrage/:token` | Zustand der Umfrage **ohne jede Änderung**: `{ state: "open" \| "changeable" \| "final" \| "expired", changeableUntil, expiresAt, rating, feedback, respondedAt, ticket: { reference, subject } }` bzw. `{ state: "invalid" }` |
+| `POST /api/portal/umfrage/:token` | `{ rating: "SATISFIED" \| "NEUTRAL" \| "UNSATISFIED", feedback? }` speichern bzw. ändern (7 Tage). Antwort wie `GET`. Ungültiges Token 404, abgelaufen oder Änderungsfrist vorbei 409, fremder Ursprung 403, mehr als 30 je IP und 10 Minuten 429 |
+| `GET /api/portal/tickets/:number/survey` | Portal-Sitzung: `{ survey }` – die Umfrage zum Ticket, sofern sie an den angemeldeten Ansprechpartner ging (sonst `null`) |
+| `POST /api/portal/tickets/:number/survey` | Portal-Sitzung: Bewertung speichern bzw. ändern (wie oben); sonst 404 |
+
+Im Arbeitsbereich zusätzlich: `GET /tickets/:id` liefert `survey` (`channel`, `sentAt`, `expiresAt`, `rating`, `feedback`, `respondedAt`, `changed` – nur intern) und `reopenCount`; der Verlauf kennt die Aktion `survey.respond`; Nachrichten mit `mail.survey: true` sind die Umfrage-E-Mail; `GET /mail/outbox` und `GET /mail/messages/:id` tragen `survey`. `GET /tickets` versteht im Filter zusätzlich `channel[]`, `solvedFrom`, `solvedTo` und `reopened` (Drill-down der Auswertung). `GET/PATCH /organizations/:id` kennen `surveyOptOut`. `GET /api/portal/tickets/:number` liefert `survey` und `expectedResponse` (`{ dueAt, firstResponse, businessHours }` solange keine Antwort des Supports vorliegt, sonst `null`); die Nachricht der Umfrage-E-Mail fehlt dort in `messages`. Benachrichtigungsarten `SURVEY_UNSATISFIED` und `QUOTA_WARNING`; Benachrichtigungen ohne Ticket zu einem Kunden tragen in `GET /notifications` `organizationId` (Ziel: Kundenseite).
 
 ## Sonstiges
 

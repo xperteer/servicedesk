@@ -18,10 +18,11 @@ Service-Management-Plattform für die xperteer GmbH. Dieses Repository enthält 
 | Kunden | Kunden, Ansprechpartner, Systemlandschaft, Supportverträge mit Sätzen, Kontingenten und Rundungsregeln; Kundenlogo in Ticketansicht, Ticketliste und Kundenseite – automatisch von der Website der Kunden-Domain geholt (nie über Dienste Dritter) oder hochgeladen |
 | SLA | Richtlinien mit Geschäftszeiten, Reaktions- und Lösungsfristen je Priorität, Pause bei „Wartet auf Kunde“, „Wartet auf Dritte“ und „Zurückgestellt“; **Feiertage** (Verwaltung → SLA → Feiertage): gesetzliche Feiertage bundesweit und je Bundesland – im Code berechnet, auch die von Ostern abhängigen – plus eigene freie Tage (ganztägig, einmalig oder jährlich); an Feiertagen ruht die Uhr, Änderungen berechnen die Fristen offener Tickets neu |
 | Benachrichtigungen und Zusammenarbeit | **Mein Profil → Benachrichtigungen:** je Anlass (Zuweisung, Kundenantwort, Erwähnung, SLA, neues Ticket, Regel, Weiterleitung …) In-App, **Web Push** (installierte App auf dem Smartphone – iPhone ab iOS 16.4 nur vom Home-Bildschirm – und Browser am PC) und **E-Mail** (aus dem Support-Postfach, getrennt vom Versand an Kunden); Ruhezeit mit Ausnahme für Dringendes, Geräteliste, Testbenachrichtigung; Zustellung im Worker mit Prüfung des Zugriffs beim Senden, Inhalt nur Anlass, Ticketnummer und Betreff. **@Erwähnungen** in internen Notizen (Auswahl der Mitarbeiter mit Zugriff, Chips im Verlauf, Benachrichtigung). **Anwesenheit:** „Alex sieht sich das Ticket an“ / „… schreibt eine Antwort …“ (kurzlebig in Redis, keine Arbeitszeit) und Rückfrage vor dem Senden, wenn ein Kollege inzwischen geantwortet hat. **Später senden:** Antwort „morgen 8:00“, „Montag 8:00“ oder zu einem gewählten Zeitpunkt – bis dahin für den Kunden unsichtbar, pausiert bei Antwort des Kunden – siehe [docs/BENACHRICHTIGUNGEN.md](docs/BENACHRICHTIGUNGEN.md) |
+| Auswertung | **Auswertung** (Navigation, für Administratoren und Agenten im eigenen Kundenumfang): Zeitraum 7/30/90 Tage, Monat, Quartal, Jahr oder frei; Filter Kunde, Bearbeiter, Kategorie, Kanal; neue/gelöste/offene Tickets mit Vergleich zum Vorzeitraum, Verlauf und offener Bestand, Erstreaktions- und Lösungszeit (Median, P90) in Geschäftszeit, SLA-Quote, Wiederöffnungsquote, Zufriedenheit, gebuchte Zeit (abrechenbar/nicht) je Kunde und Leistungsart, Top-Kunden, Tickets je Kategorie und Kanal, Eingang nach Wochentag × Stunde, KI-Nutzen, Kontingente; Drill-down in die Ticketliste, CSV-Export jeder Tabelle (protokolliert) – alles in SQL. **Zufriedenheitsumfrage** nach dem Lösen (Standard aus): E-Mail mit 😊/😐/☹️, öffentliche Seite mit signiertem Link (ein Klick speichert nichts), 7 Tage änderbar, Benachrichtigung bei „Unzufrieden“, auch im Kundenportal. **Kontingent-Warnung** bei 80 % und 100 % je Periode. **Antwortzeit-Versprechen** in Eingangsbestätigung und Portal – siehe [docs/AUSWERTUNG.md](docs/AUSWERTUNG.md) |
 | Zeiterfassung | Start/Stopp-Timer, manuelle Buchungen, Leistungsarten, individuelle Sätze, Kontingentverbrauch, Freigabe, CSV-Export mit Prüfsumme |
 | Workspace | Schmale Navigation, Ticket-Tabs, dreispaltige Ticketansicht, Editor, globale Suche (Strg+K), Tastaturkürzel, Kontextmenüs, Hell/Dunkel, responsiv; Ticketliste wahlweise als Tabelle oder zweizeilig (Schalter „Tabelle \| Zweizeilig“: Kundenlogo groß links über beide Zeilen, Nummer, Betreff, Status, Priorität und Frist in Zeile 1, Kunde, Ansprechpartner, Bearbeiter, Kategorie, Tags, letzte Aktivität und „Neue Nachricht“ in Zeile 2 – mit Auswahl, Massenaktionen, Kontextmenü, Tastatur und Sortierauswahl; die Wahl merkt sich der Browser je Benutzer, ohne eigene Wahl zeigen schmale Bildschirme zweizeilig) |
 | Sicherheit | Entra-ID-Anmeldung, Rollen, Kundentrennung, Audit-Log, CSP, sichere Dateiverarbeitung |
-| Hintergrund | Worker für Benachrichtigungen per Web Push und E-Mail, geplante Antworten, Neuberechnung der SLA-Fristen nach Feiertagsänderungen, Regeln (Ereignisse und zeitbasiert), E-Mail-Abruf und -Versand, Kundenabgleich mit Lexware Office, KI-Analysen und KI-Suchindex, Wiedervorlagen, Fälligkeiten, SLA-Überwachung, automatisches Schließen, Leeren des Papierkorbs, Logosuche, Aufräumen |
+| Hintergrund | Worker für Zufriedenheitsumfragen, Kennzahlen der Auswertung, Kontingent-Warnungen, Benachrichtigungen per Web Push und E-Mail, geplante Antworten, Neuberechnung der SLA-Fristen nach Feiertagsänderungen, Regeln (Ereignisse und zeitbasiert), E-Mail-Abruf und -Versand, Kundenabgleich mit Lexware Office, KI-Analysen und KI-Suchindex, Wiedervorlagen, Fälligkeiten, SLA-Überwachung, automatisches Schließen, Leeren des Papierkorbs, Logosuche, Aufräumen |
 
 Noch **nicht** enthalten (spätere Phasen): Copilot mit Antwortentwürfen und agentische Funktionen mit Freigabe (Phase 4), Reporting und SAP-Business-One-Schnittstelle (Phase 5). Die Oberfläche enthält dafür bewusst keine Platzhalter-Schaltflächen.
 
@@ -44,7 +45,7 @@ cp .env.example .env                                  # Vorgaben passen für die
 docker compose -f docker-compose.dev.yml up -d        # PostgreSQL (pgvector) und Redis
 npm install
 npm run db:deploy                                     # Migrationen anwenden
-npm run db:seed:demo                                  # Basis-Stammdaten + fiktive Demo-Daten
+npm run db:seed:demo                                  # Basis-Stammdaten + fiktive Demo-Daten (mit 90 Tagen Verlauf für die Auswertung)
 npm run dev                                           # http://localhost:3000
 npm run worker:dev                                    # zweites Terminal: Hintergrundjobs
 ```
@@ -142,7 +143,7 @@ Die Integrations- und E2E-Tests verwenden eigene Datenbanken (`servicedesk_test`
 prisma/
   schema.prisma              Datenmodell
   migrations/                SQL-Migrationen (inkl. Trigger und Constraints)
-  seed.ts / seed-demo.ts     Basis-Stammdaten / Demo-Daten
+  seed.ts / seed-demo.ts     Basis-Stammdaten / Demo-Daten (seed-demo-history.ts: Verlauf für die Auswertung)
 src/
   app/                       Next.js: Seiten und REST-API (/api/v1, /api/auth); Kundenportal unter portal/ und api/portal/
   components/                Oberfläche (workspace, tickets, mail, customers, time, admin, ui)
@@ -160,12 +161,12 @@ tests/
 infra/host/                  Installation auf einem Host ohne Docker (Ubuntu 24.04): Skript, Dienste, Sicherung
 infra/azure/                 Bereitstellung in Azure (Azure CLI) mit Trockenlauf-Tests
 public/sw.js                 Service Worker nur für Web Push (kein Zwischenspeicher)
-docs/                        Architektur, Betrieb (Docker, Host, Azure), E-Mail-Anbindung, Lexware Office, KI, Regeln und Makros, Benachrichtigungen, API
+docs/                        Architektur, Betrieb (Docker, Host, Azure), E-Mail-Anbindung, Lexware Office, KI, Regeln und Makros, Benachrichtigungen, Auswertung, API
 ```
 
 ## Tastaturkürzel
 
-`Strg+K` oder `/` Suche · `N` neues Ticket · `G T` / `G K` / `G W` / `G Z` Tickets, Kunden, Wissen, Zeiterfassung · `[` `]` Ticket-Tab wechseln · `Alt+W` Tab schließen · `J` `K` `Enter` `X` in der Liste · `R` Antwort · `I` interne Notiz · `A` mir zuweisen · `T` Timer · `M` Makro · `Strg+Enter` senden · `?` Übersicht
+`Strg+K` oder `/` Suche · `N` neues Ticket · `G T` / `G K` / `G W` / `G Z` / `G A` Tickets, Kunden, Wissen, Zeiterfassung, Auswertung · `[` `]` Ticket-Tab wechseln · `Alt+W` Tab schließen · `J` `K` `Enter` `X` in der Liste · `R` Antwort · `I` interne Notiz · `A` mir zuweisen · `T` Timer · `M` Makro · `Strg+Enter` senden · `?` Übersicht
 
 ## Stand der Prüfung
 
