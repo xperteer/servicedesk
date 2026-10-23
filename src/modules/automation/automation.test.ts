@@ -3,7 +3,7 @@ import { addWorkdays, containsAny, domainMatches, evaluateConditions, FALLBACK_B
 import { runEventRules } from "./engine";
 import { describeAction, describeCondition, describeTimeTrigger } from "./labels";
 import { pickLeastOpen, pickRoundRobin, planFieldChanges, renderPlaceholdersHtml, renderPlaceholdersText } from "./plan";
-import { macroActionsSchema, ruleIssues, ruleSchema, type Conditions, type RuleAction } from "./schemas";
+import { macroActionsSchema, ruleIssues, ruleSchema, type Condition, type Conditions, type RuleAction } from "./schemas";
 
 const at = (iso: string) => new Date(iso);
 
@@ -58,9 +58,9 @@ describe("Regeln: Bedingungen", () => {
   });
 
   it("verknüpft „alle“ mit UND und „mindestens eine“ mit ODER", () => {
-    const urgent = { field: "priority", op: "in", values: ["URGENT"] } as const;
-    const email = { field: "channel", op: "in", values: ["EMAIL"] } as const;
-    const open = { field: "status", op: "in", values: ["OPEN"] } as const;
+    const urgent: Condition = { field: "priority", op: "in", values: ["URGENT"] };
+    const email: Condition = { field: "channel", op: "in", values: ["EMAIL"] };
+    const open: Condition = { field: "status", op: "in", values: ["OPEN"] };
     expect(evaluate({ all: [email, open] }).matched).toBe(true);
     expect(evaluate({ all: [email, urgent] }).matched).toBe(false);
     expect(evaluate({ any: [urgent, email] }).matched).toBe(true);
