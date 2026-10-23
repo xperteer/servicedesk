@@ -176,7 +176,8 @@ export async function applyMacro(ctx: Ctx, ticketRef: string, macroId: string, n
 
     const changed = Object.keys(patch).length ? (await updateTicket(ctx, ticket.id, patch, now, { db: tx, auditMetadata })).changed : [];
     // Ein Makro ohne Feldänderung (nur Text) hinterlässt trotzdem genau einen Eintrag – wer was wann angewendet hat.
-    if (changed.length === 0) await audit(tx, ctx, { action: "macro.apply", entityType: "ticket", entityId: ticket.id, organizationId: ticket.organizationId, ticketId: ticket.id, metadata: { ...auditMetadata, changes: 0 } });
+    // In der Massenanwendung (ohne Text) bleibt ein Makro ohne Änderung ohne Eintrag – es ist nichts geschehen.
+    if (changed.length === 0 && options.withText !== false) await audit(tx, ctx, { action: "macro.apply", entityType: "ticket", entityId: ticket.id, organizationId: ticket.organizationId, ticketId: ticket.id, metadata: { ...auditMetadata, changes: 0 } });
 
     const undo: MacroUndo = {};
     let undoComplete = true;
