@@ -1,10 +1,11 @@
-# KI-Funktionen (Phase 3)
+# KI-Funktionen (Phase 3 und Copilot)
 
-Phase 3 ergänzt den ServiceDesk um drei Bausteine:
+Phase 3 ergänzt den ServiceDesk um drei Bausteine, der Copilot um einen vierten:
 
 1. **KI-Gateway** (`src/modules/ai`): der einzige Weg zu einem KI-Anbieter – mit Hauptschalter, Datenschutzregel je Kunde, Monatsbudget, Protokoll jedes Aufrufs und Kostenübersicht. Das Sprachmodell (Claude) ist wahlweise über **Amazon Bedrock in der EU** oder die **Anthropic API (USA)** angebunden, Embeddings über **Azure OpenAI in einer EU-Region**.
 2. **Ticket-Analyse**: Für neue Tickets (und auf Knopfdruck) erstellt Claude eine Ersteinschätzung – Zusammenfassung, Kategorie, Priorität, Dringlichkeit, erkannte Angaben, Rückfragen an den Kunden, mögliche Ursachen –, jeweils mit Begründung und Quellen.
 3. **Wissenssuche**: Wissensartikel, ein KI-Suchindex (pgvector) und eine hybride Suche aus Volltext und inhaltlicher Ähnlichkeit – in der Ticketansicht („Ähnliche Tickets & Wissen“) und in der globalen Suche („Semantisch“).
+4. **Copilot** im Antwort-Editor: „Entwurf mit KI“ schreibt einen Antwortentwurf (Ton, Sprache, optionaler Wunsch) mit Angabe der Grundlage; „Umschreiben“ formuliert markierten Text um (Abschnitt 3.3).
 
 **Die KI macht ausschließlich Vorschläge.** Sie sendet keine E-Mails, bucht keine Zeiten, schließt keine Tickets, erstellt keine Rechnungen und ändert nichts an Kundensystemen. Wirksam wird nur, was ein Mitarbeiter ausdrücklich übernimmt – über dieselben Funktionen wie bei einer Änderung von Hand, mit Eintrag im Audit-Log. Alles, was die KI liefert, ist in der Oberfläche als „KI-Vorschlag“ gekennzeichnet und intern, bis ein Mitarbeiter es verwendet.
 
@@ -108,12 +109,38 @@ Analysiert wird nicht, solange die KI ausgeschaltet ist, das Budget erreicht ist
 
 Hybride Suche: Volltext-Rang und Vektor-Rang (Kosinus-Abstand, Treffer mit Abstand über 0,65 gelten als unähnlich) werden mit **Reciprocal Rank Fusion** (k = 60) zusammengeführt (`src/modules/search/hybrid.ts`). Beide Abfragen tragen denselben Berechtigungsfilter im SQL.
 
+### 3.3 Copilot: Antwortentwurf und Umschreiben
+
+```
+„Entwurf mit KI“ (Werkzeugleiste der öffentlichen Antwort oder Panel „KI-Analyse“)
+   Optionen: Ton (sachlich · freundlich · kurz), Sprache (automatisch = Sprache der jüngsten Kundennachricht · Deutsch · Englisch),
+             Anweisung (optional, z. B. „Lösung über Benutzer entsperren erklären“)
+   ──► POST /tickets/:id/copilot/draft (Webprozess, antwortet nach dem Aufruf)
+        1. Zulässigkeit: Hauptschalter, KI-Regel des Kunden, Budget (Gateway) – sonst 409, kein Aufruf
+        2. Ratenbegrenzung (20 Entwürfe je Benutzer in 10 Minuten) und je Benutzer eine Anfrage zur Zeit
+        3. Kontext: öffentlicher Verlauf DIESES Tickets, die jüngste erfolgreiche Analyse (Zusammenfassung, Rückfragen,
+           mögliche Ursachen), bis zu 3 gelöste Tickets DESSELBEN Kunden + 3 freigegebene Artikel (dieselbe Suche wie die Analyse)
+        4. Prompt mit Daten in Blöcken mit zufälliger Kennung; die Anweisung des Mitarbeiters in einem eigenen Block
+        5. Claude mit erzwungenem Werkzeugaufruf „antwort_entwurf“ → Zod → Quellen gegen das Angebotene prüfen → HTML bereinigen
+   ──► Entwurf in den Editor: ein leerer Editor wird gefüllt, vorhandener Text erst nach Rückfrage ersetzt
+        (sonst bleibt er stehen, und der Entwurf lässt sich unter dem Text einfügen)
+```
+
+- **Ergebnis** (`draftHtml`, `usedSources [{type, id, title}]`, `confidence`, `openQuestions`): Der Entwurf ist einfaches HTML – nur Absätze, Listen und Hervorhebungen; **Links, Bilder und Attribute entfernt** der Server (ein manipuliertes Ticket könnte sonst eine fremde Adresse in die Antwort bringen). Quellen, die nicht angeboten wurden oder nicht zur Art passen, entfallen; Titel stammen aus der Datenbank. Unter dem Editor steht **„Grundlage: Artikel „…“, Ticket #…“** mit Links, darunter **„Vor dem Senden prüfen“** (offene Punkte für den Mitarbeiter, deutsch) und die Rückmeldung **👍/👎** (`AiFeedback`, je Benutzer und Entwurf eine).
+- **Nie gesendet:** Der Entwurf landet ausschließlich im Editor. Er wird nicht gespeichert – `AiDraft` hält nur fest, dass es ihn gab (Ticket, Benutzer, Ton, Sprache, ob mit Anweisung, Modell, Aufruf, Quellen, Sicherheit, Zahl der offenen Punkte), für Rückmeldung und Auswertung. Gesendet wird erst, wenn der Mitarbeiter die Antwort selbst abschickt – mit der Signatur, die der Versand anfügt (der Entwurf enthält bewusst keine Grußformel und keine Signatur).
+- **Sprache:** „automatisch“ nimmt die vermutete Sprache der jüngsten Kundennachricht (ohne sie die Anfrage), sonst die Sprache des Ansprechpartners bzw. Kunden ([MAIL.md](MAIL.md), Abschnitt 6.10); die Auswahl zeigt, was „automatisch“ wählen würde.
+- **„Umschreiben“** (Menü in der Werkzeugleiste): markierten Text **kürzer**, **freundlicher**, **formeller** oder **ins Englische** – `POST /tickets/:id/copilot/rewrite`, erzwungener Werkzeugaufruf „text_umschreiben“, ersetzt nur die Markierung (reiner Text). 40 Umformulierungen je Benutzer in 10 Minuten.
+- **Nur für öffentliche Antworten:** In internen Notizen gibt es weder Entwurf noch Umschreiben – ihr Text ginge sonst an den Anbieter.
+- **Gesperrt** (Schaltfläche ausgegraut, Grund als Hinweis): KI ausgeschaltet (dann erscheint der Copilot gar nicht), Kunde ausgeschlossen, Budget erreicht, nicht eingerichtet, geschlossenes Ticket oder ohne Schreibrecht. Fehler des Anbieters erscheinen im Optionsfenster.
+
 ## 4. Was an die Anbieter geht – und was nicht
 
 | Anlass | Ziel | Übermittelt | Nie übermittelt |
 |---|---|---|---|
 | Ticket-Analyse | Sprachmodell | Betreff, Eingangskanal, Anlagezeitpunkt; öffentliche Nachrichten (Anfrage, Kundennachrichten, öffentliche Antworten) – bereinigt, max. 12 000 Zeichen; Liste der Kategorien (ID, Name); Kontext: Anfrage und letzte Antwort von bis zu 3 gelösten Tickets **desselben Kunden** und Auszüge freigegebener Wissensartikel | interne Notizen, Anhänge (auch nicht ihr Inhalt), Name und Daten des Kunden und der Ansprechpartner aus den Stammdaten, Zeiten, Verträge, Inhalte anderer Kunden |
 | Wissensentwurf | Sprachmodell | Betreff und öffentliche Nachrichten des Tickets (bereinigt) | wie oben |
+| Copilot: Entwurf | Sprachmodell | Betreff und öffentliche Nachrichten des Tickets (bereinigt, max. 12 000 Zeichen); Zusammenfassung, Rückfragen und Ursachen der jüngsten Analyse; Kontext wie bei der Analyse (derselbe Kunde, freigegebene Artikel); die Anweisung des Mitarbeiters (max. 500 Zeichen) | wie bei der Analyse – auch keine Signatur und kein Name des Mitarbeiters |
+| Copilot: Umschreiben | Sprachmodell | der markierte Text aus dem Editor (max. 8 000 Zeichen) | alles andere aus dem Ticket |
 | Suchindex | Azure OpenAI | je Ticket: Betreff und öffentliche Nachrichten (bereinigt, max. 6 000 Zeichen); je Wissensartikel: Titel, Schlagwörter, Text | interne Notizen, Anhänge, Tickets im Papierkorb, alles von Kunden mit „KI-Verarbeitung ausgeschaltet“ |
 | Semantische Suche | Azure OpenAI | der eingegebene Suchtext | – |
 | Verbindungstest | beide | feste Testzeichenkette („Antworte nur mit dem Wort OK.“ bzw. „Verbindungstest“) | Kundendaten |
@@ -153,8 +180,8 @@ Inhalte aus Tickets und E-Mails sind nicht vertrauenswürdig. Deshalb (`src/modu
 
 Jeder Aufruf steht in `AiCall`: Anbieter, Modell, Zweck, Kunde, Ticket, auslösender Benutzer, Eingabe- und Ausgabe-Token, Dauer, Status, Fehlermeldung, Kosten – **ohne Prompt und Antwort**. Die Kosten ergeben sich aus den hinterlegten Preisen (Zehntausendstel der Währung je 1 Mio. Token; gespeichert in Millionstel der Währung). Ohne Preis: „unbekannt“ (nie 0).
 
-- **Kostenübersicht** (Verwaltung → KI): je Monat Aufrufe, Token und Kosten, aufgeteilt nach Zweck, Modell und den Kunden mit den meisten Kosten, dazu der Verlauf der letzten 12 Monate. Monate gelten in deutscher Zeit.
-- **Monatsbudget** (optional): Erreichen die bekannten Kosten des laufenden Monats das Budget, **ruhen alle KI-Aufrufe** – automatische und manuelle Analysen, Wissensentwürfe, Suchindex, semantische Suche (die Suche fällt auf Volltext zurück). Die Verwaltung zeigt einen Hinweis; das Analyse-Panel nennt den Grund. Der Aufruf, der das Budget überschreitet, wird noch zu Ende geführt. Kosten ohne Preis und Kosten in einer anderen Währung zählen nicht mit. Verbindungstests sind ausgenommen (feste Testzeichenkette, Bruchteile eines Cents).
+- **Kostenübersicht** (Verwaltung → KI): je Monat Aufrufe, Token und Kosten, aufgeteilt nach Zweck (Ticket-Analyse, Wissensartikel-Entwurf, „Copilot: Antwortentwurf“, „Copilot: Umschreiben“, Suchindex, semantische Suche, Verbindungstest), Modell und den Kunden mit den meisten Kosten, dazu der Verlauf der letzten 12 Monate. Monate gelten in deutscher Zeit.
+- **Monatsbudget** (optional): Erreichen die bekannten Kosten des laufenden Monats das Budget, **ruhen alle KI-Aufrufe** – automatische und manuelle Analysen, Wissensentwürfe, Copilot, Suchindex, semantische Suche (die Suche fällt auf Volltext zurück). Die Verwaltung zeigt einen Hinweis; das Analyse-Panel nennt den Grund. Der Aufruf, der das Budget überschreitet, wird noch zu Ende geführt. Kosten ohne Preis und Kosten in einer anderen Währung zählen nicht mit. Verbindungstests sind ausgenommen (feste Testzeichenkette, Bruchteile eines Cents).
 - Die Anbieter rechnen selbst ab; maßgeblich ist deren Rechnung. Ein Ausgabenlimit beim Anbieter (AWS Budgets, Anthropic Console, Azure Cost Management) ist eine sinnvolle zweite Grenze.
 
 ## 6. Betrieb
@@ -181,12 +208,13 @@ Umgebungsvariablen: `AI_TIMEOUT_SECONDS`; nur für Tests `AI_ANTHROPIC_BASE_URL`
 | `AiModelPrice` | Preise je Anbieter und Modell |
 | `AiCall` | jeder Aufruf ohne Inhalte; Kunde und Ticket ohne Fremdschlüssel (die Kostenübersicht stimmt auch nach dem endgültigen Löschen eines Tickets) |
 | `TicketAnalysis` | je Lauf eine Version: Status, Auslöser, Modell, geprüftes Ergebnis (JSON), Quellen, Fehler, übernommene Vorschläge |
-| `AiFeedback` | Rückmeldung je Analyse und Benutzer |
+| `AiFeedback` | Rückmeldung je Analyse **oder** Copilot-Entwurf und Benutzer (CHECK: genau eines von beiden) |
+| `AiDraft` | je Copilot-Entwurf: Ticket, Benutzer, Ton, Sprache, mit Anweisung ja/nein, Anbieter, Modell, Aufruf, verwendete Quellen, Sicherheit, Zahl der offenen Punkte – **ohne den Text** |
 | `KnowledgeArticle` | Wissensartikel (Nummer, Titel, bereinigtes HTML und Text, Status, Kunde oder allgemein, Schlagwörter, Autor, Ursprungsticket, KI-Entwurf ja/nein) |
 | `Organization.aiProcessing` | KI-Regel je Kunde (`ALLOWED`, `DISABLED`) |
 | `SearchDocument.embedding` | `vector(1536)` mit HNSW-Index (Kosinus); dazu `embeddingModel`, `embeddingHash`, `embeddedAt`, `embeddingDirty`; neuer Quelltyp `KNOWLEDGE_ARTICLE` |
 
-Migration: `20261017090000_ai_core` (mit `CREATE EXTENSION IF NOT EXISTS vector`, HNSW-Index, CHECK-Constraints und den beiden Datenschutz-Triggern). Beim endgültigen Löschen eines Tickets entfallen seine Analysen; Wissensartikel verlieren nur den Verweis auf das Ursprungsticket.
+Migration: `20261017090000_ai_core` (mit `CREATE EXTENSION IF NOT EXISTS vector`, HNSW-Index, CHECK-Constraints und den beiden Datenschutz-Triggern); Copilot: `20261025090000_copilot_sprachen` (`AiDraft`, `AiFeedback.draftId`, Zwecke `COPILOT_DRAFT` und `COPILOT_REWRITE`). Beim endgültigen Löschen eines Tickets entfallen seine Analysen; Wissensartikel verlieren nur den Verweis auf das Ursprungsticket.
 
 ## 8. Datenschutz (DSGVO)
 
@@ -199,7 +227,7 @@ Migration: `20261017090000_ai_core` (mit `CREATE EXTENSION IF NOT EXISTS vector`
 
 ## 9. Stand der Prüfung
 
-Automatisiert getestet (Vitest, Playwright) – **ausschließlich gegen Nachbildungen** der drei Anbieter (`tests/support/fake-ai.ts`), über die echten SDKs, damit das Anfrageformat mitgeprüft wird (Anthropic: `x-api-key`, `anthropic-version`; Bedrock: Pfad `/model/<Profil>/invoke`, `anthropic_version: bedrock-2023-05-31`, AWS-Signatur V4 mit Zugriffsschlüssel und Region im Credential-Scope; Azure: Pfad mit Deployment, `api-version`, `api-key`, Base64-Embeddings). Geprüft sind u. a.: Analyse bei neuen Tickets, Zod-Prüfung, Prompt-Injection, Übernehmen mit Audit, Rückmeldungen, Wiederholung bei 429, Fehler des Anbieters, Hauptschalter, Budget, Kunde ausgeschlossen (null Aufrufe, Datenbank-Trigger), Kundentrennung im Kontext und in der Suche, Aufbau und Aktualisierung des Suchindex, Kostenübersicht, Zugangsdaten nie in Antworten oder im Audit-Log.
+Automatisiert getestet (Vitest, Playwright) – **ausschließlich gegen Nachbildungen** der drei Anbieter (`tests/support/fake-ai.ts`), über die echten SDKs, damit das Anfrageformat mitgeprüft wird (Anthropic: `x-api-key`, `anthropic-version`; Bedrock: Pfad `/model/<Profil>/invoke`, `anthropic_version: bedrock-2023-05-31`, AWS-Signatur V4 mit Zugriffsschlüssel und Region im Credential-Scope; Azure: Pfad mit Deployment, `api-version`, `api-key`, Base64-Embeddings). Geprüft sind u. a.: Analyse bei neuen Tickets, Zod-Prüfung, Prompt-Injection, Übernehmen mit Audit, Rückmeldungen, Wiederholung bei 429, Fehler des Anbieters, Hauptschalter, Budget, Kunde ausgeschlossen (null Aufrufe, Datenbank-Trigger), Kundentrennung im Kontext und in der Suche, Aufbau und Aktualisierung des Suchindex, Kostenübersicht, Zugangsdaten nie in Antworten oder im Audit-Log; für den Copilot: Datenblöcke im Prompt, keine internen Notizen und keine fremden Kunden im Kontext, Sperren (aus, Budget, Kunde ausgeschlossen – null Aufrufe), Zod-Prüfung und Bereinigung des Entwurfs, nur angebotene Quellen, Ratenbegrenzung, Rückmeldung, Umschreiben und – im Browser – Entwurf mit Grundlage im Editor (`tests/integration/copilot.test.ts`, `tests/e2e/copilot.spec.ts`). Nicht geprüft ist die **Qualität der Entwürfe** mit einem echten Modell.
 
 **Nicht geprüft** – in der Entwicklungsumgebung gab es keinen Internetzugang und keine Zugangsdaten:
 

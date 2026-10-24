@@ -255,6 +255,9 @@ Ursprünglicher Plan:
 
 ### Phase 4 – Agentische Funktionen
 
+- **Copilot (umgesetzt):** „Entwurf mit KI“ und „Umschreiben“ im Antwort-Editor (`src/modules/ai/copilot.ts`) laufen über dasselbe Gateway wie die Analyse (Sperren, Budget, Protokoll, Zwecke `COPILOT_DRAFT`/`COPILOT_REWRITE`) und nutzen deren Kontextsuche. Ergebnis ist ausschließlich Text im Editor – gesendet wird über den gewohnten Weg einer Antwort. Einzelheiten: [AI.md](AI.md), Abschnitt 3.3.
+- **Sprachen (umgesetzt):** Die Kundenkommunikation kennt Deutsch und Englisch (`src/lib/language.ts`, `src/modules/mail/language.ts`); das Kundenportal hat ein eigenes Wörterbuch (`src/lib/i18n/portal.ts`). Die Oberfläche der Mitarbeiter bleibt deutsch ([MAIL.md](MAIL.md), Abschnitt 6.10).
+
 - **Tool-Registry**: Jedes Werkzeug ist ein dünner Wrapper um eine vorhandene Service-Funktion mit Zod-Schema, benötigter Berechtigung und Risikoklasse. Der Agent erhält einen eigenen `Ctx` (`actorType = AGENT_AI`) mit dem Kundenumfang des auslösenden Tickets.
 - **Freigabepflicht**: Werkzeuge der Klasse „wirksam nach außen oder kaufmännisch“ (E-Mail senden, Zeit buchen, Ticket schließen, Export, Änderungen an Kundensystemen) erzeugen nur einen Vorschlag (`AgentProposal`), den ein Mensch freigibt. Die Regeln aus Abschnitt 3 gelten auch für den Agenten, weil sie in Service und Datenbank liegen.
 - Proaktiver ServiceDesk: weitere Worker-Jobs (Häufungen je Kunde, wiederkehrende Fehler, fehlende Zeitbuchungen) schreiben Empfehlungen; die Auswertung über mehrere Tickets nutzt Suchindex und Audit-Log.

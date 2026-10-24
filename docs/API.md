@@ -43,9 +43,9 @@ Tickets im Papierkorb erscheinen nur mit `filter.trash = true`. `GET /tickets/:i
 
 | Methode und Pfad | Zweck | Berechtigung |
 |---|---|---|
-| `GET/POST /organizations`, `GET/PATCH /organizations/:id` | Kunden. `defaultHourlyRateCents` ändert nur, wer `contract.write` hat; Anlegen sowie `customerNumber` und `domains` nur mit Zugriff auf alle Kunden | `customer.read` / `customer.write` |
+| `GET/POST /organizations`, `GET/PATCH /organizations/:id` | Kunden. `defaultHourlyRateCents` ändert nur, wer `contract.write` hat; Anlegen sowie `customerNumber` und `domains` nur mit Zugriff auf alle Kunden. `defaultLanguage: "DE" \| "EN"` – Standardsprache der Kundenkommunikation; `GET` liefert sie und je Ansprechpartner `language` | `customer.read` / `customer.write` |
 | `GET /organizations/:id/options` | Aktive Ansprechpartner und aktuell gültige Verträge für Auswahlfelder | `customer.read` |
-| `POST /organizations/:id/contacts`, `PATCH /contacts/:id` | Ansprechpartner. Seit Phase 2 bestimmt `email`, welchem Kunden eingehende E-Mails zugeordnet werden: Benutzer mit eingeschränktem Kundenumfang können keine Adresse hinterlegen, die bereits Ansprechpartner oder Domain eines anderen Kunden ist (403) | `customer.write` |
+| `POST /organizations/:id/contacts`, `PATCH /contacts/:id` | Ansprechpartner. Seit Phase 2 bestimmt `email`, welchem Kunden eingehende E-Mails zugeordnet werden: Benutzer mit eingeschränktem Kundenumfang können keine Adresse hinterlegen, die bereits Ansprechpartner oder Domain eines anderen Kunden ist (403). `language: "DE" \| "EN" \| null` – Sprache für E-Mails und Kundenportal (`null` = Standardsprache des Kunden) | `customer.write` |
 | `POST /organizations/:id/contracts`, `PUT /contracts/:id` | Supportverträge (vollständiger Ersatz inkl. Sätze) | `contract.write` |
 | `GET /organizations/:id/logo` | Logo des Kunden (Bilddatei aus der eigenen Ablage) | `customer.read` |
 | `POST /organizations/:id/logo` | Logo hochladen (`multipart/form-data`, Feld `file`) | `customer.write` |
@@ -179,11 +179,22 @@ Die eigenen Berechtigungen stehen wie bisher in `GET /meta` unter `me.permission
   defaultTo: MailAddress[];      // Vorschlag für „An“: Ansprechpartner des Tickets, sonst Absender der jüngsten Kunden-E-Mail (0 oder 1 Eintrag)
   ccEmails: string[];            // Vorschlag für „CC“: Ticket.ccEmails ohne Postfach und ohne defaultTo
   suggestions: MailAddress[];    // Auswahl für die Eingabefelder: aktive Ansprechpartner des Kunden, danach Adressen aus dem E-Mail-Verlauf
-  signaturePreviewHtml: string;  // Signatur mit den Angaben des angemeldeten Benutzers ("" = keine Signatur)
-  subjectPreview: string;        // Betreff, den die E-Mail tragen wird, z. B. "AW: Druckproblem [SD-1042]"
+  signaturePreviewHtml: string;  // Signatur mit den Angaben des angemeldeten Benutzers ("" = keine Signatur) – in der Sprache von language.current
+  subjectPreview: string;        // Betreff, den die E-Mail an defaultTo tragen wird, z. B. "AW: Druckproblem [SD-1042]" bzw. "RE: …"
+  language: {                    // Sprache der E-Mail (MAIL.md, Abschnitt 6.10)
+    current: "DE" | "EN";        // für defaultTo
+    fallback: "DE" | "EN";       // für Empfänger, die kein Ansprechpartner des Kunden sind: Sprache des Ansprechpartners des Tickets
+    source: "contact" | "organization" | "default";
+    byAddress: Record<string, "DE" | "EN">;   // Sprache je Adresse der aktiven Ansprechpartner des Kunden
+    previews: Record<"DE" | "EN", { subject: string; signatureHtml: string }>;
+    detected: "DE" | "EN" | null;  // vermutete Sprache der jüngsten Kundennachricht (Hinweis), null = unklar
+    contactId: string | null;      // Ansprechpartner des Tickets
+  };
   limits: { to: number; cc: number; attachmentsMb: number };   // derzeit 10, 20 und MAIL_MAX_ATTACHMENTS_MB (Standard 20)
 }
 ```
+
+Beim Senden bestimmt der Server die Sprache selbst (erster Empfänger unter „An“, der Ansprechpartner des Kunden ist, sonst der Ansprechpartner des Tickets) – Präfix `AW:`/`RE:`, Signatur und Portal-Hinweis folgen ihr. `GET /tickets/:id/forward` liefert zusätzlich `language` (Sprache des Kunden des Tickets; Präfix `WG:`/`FW:`).
 
 **`POST /tickets/:id/comments`** – der Anfragekörper kennt zusätzlich:
 
@@ -403,9 +414,9 @@ Adressen werden klein geschrieben; ungültige Adresse oder das Support-Postfach:
 
 | Methode und Pfad | Anfrage | Antwort |
 |---|---|---|
-| `GET /reply-templates` | – | `{ id: string, name: string, bodyHtml: string }[]` – nur aktive, sortiert nach `sortOrder`, dann Name |
-| `GET /admin/reply-templates` | – | `{ id, name, bodyHtml, isActive: boolean, sortOrder: number, createdAt, updatedAt, createdBy: { id, name } \| null }[]` |
-| `POST /admin/reply-templates` | `{ name: string (2–120), bodyHtml: string (1–100.000), isActive?: boolean, sortOrder?: number (0–10.000) }` | 201 `{ id }` |
+| `GET /reply-templates` | – | `{ id: string, name: string, bodyHtml: string, bodyHtmlEn: string \| null }[]` – nur aktive, sortiert nach `sortOrder`, dann Name |
+| `GET /admin/reply-templates` | – | `{ id, name, bodyHtml, bodyHtmlEn, isActive: boolean, sortOrder: number, createdAt, updatedAt, createdBy: { id, name } \| null }[]` |
+| `POST /admin/reply-templates` | `{ name: string (2–120), bodyHtml: string (1–100.000), bodyHtmlEn?: string \| null, isActive?: boolean, sortOrder?: number (0–10.000) }` – `bodyHtmlEn`: englische Fassung (leer = keine) | 201 `{ id }` |
 | `PATCH /admin/reply-templates/:id` | beliebige Teilmenge derselben Felder | `{ id }` |
 | `DELETE /admin/reply-templates/:id` | – | 204 |
 
@@ -436,7 +447,7 @@ Adressen werden klein geschrieben; ungültige Adresse oder das Support-Postfach:
 }
 ```
 
-`PATCH` nimmt eine beliebige Teilmenge von `{ displayName: string | null (höchstens 120), signatureHtml: string | null (höchstens 20.000), isActive: boolean, acknowledgementEnabled: boolean, acknowledgementHtml: string | null (höchstens 20.000) }`. Signatur und Bestätigungstext werden bereinigt (Bilder in der Signatur entfallen); leer oder `null` entfernt sie. Unbekannte Platzhalter im Bestätigungstext: 400 `validation`. Einschalten ohne gespeicherten oder mitgesendeten Text sowie Entfernen des Textes bei eingeschalteter Bestätigung: 400 `validation`. Ohne eingerichtete Anbindung: 409 `mail_disabled`.
+`PATCH` nimmt eine beliebige Teilmenge von `{ displayName: string | null (höchstens 120), signatureHtml: string | null (höchstens 20.000), signatureHtmlEn: string | null, isActive: boolean, acknowledgementEnabled: boolean, acknowledgementHtml: string | null (höchstens 20.000), acknowledgementHtmlEn: string | null }` – `…En` sind die optionalen englischen Fassungen (die Antwort enthält sie als `signatureHtmlEn`, `acknowledgement.bodyHtmlEn`, `acknowledgement.defaultBodyHtmlEn` und `acknowledgement.exampleEn`). Signatur und Bestätigungstext werden bereinigt (Bilder in der Signatur entfallen); leer oder `null` entfernt sie. Unbekannte Platzhalter im Bestätigungstext: 400 `validation`. Einschalten ohne gespeicherten oder mitgesendeten Text sowie Entfernen des Textes bei eingeschalteter Bestätigung: 400 `validation`. Ohne eingerichtete Anbindung: 409 `mail_disabled`.
 
 Die Eingangsbestätigung erscheint im Verlauf (`GET /tickets/:id/timeline`) als Nachricht mit `authorType: "SYSTEM"`, `visibility: "PUBLIC"` und einem `mail`-Objekt der Richtung `OUTBOUND` mit `acknowledgement: true`. Dasselbe Feld `acknowledgement` tragen die Einträge von `GET /mail/outbox` und `GET /mail/messages/:id`; bei allen anderen E-Mails ist es `false`.
 
@@ -544,6 +555,17 @@ Ticket-Analyse, Wissensartikel, hybride Suche und Verwaltung der KI-Anbieter. Ei
 | `POST /tickets/:id/analysis/:analysisId/apply` | `{ field: "category" \| "priority" \| "questions" }` – Kategorie bzw. Priorität über die normale Ticketänderung übernehmen (Audit-Eintrag `ticket.update` mit `metadata.source = "ai_suggestion"`, `analysisId`, `analysisVersion`); `questions` ändert nichts am Ticket und vermerkt nur die Übernahme. Antwort `{ changed: string[] }` | `ticket.write` |
 | `PUT /tickets/:id/analysis/:analysisId/feedback` | `{ rating: "UP" \| "DOWN", comment?: string }` – je Benutzer eine Rückmeldung | `ticket.read` |
 | `POST /tickets/:id/knowledge-draft` | Wissensartikel-Entwurf mit KI aus dem Ticket; antwortet nach dem Aufruf mit `{ id, number }` des neuen Entwurfs | `knowledge.write` |
+
+### Copilot
+
+| Methode und Pfad | Zweck | Berechtigung |
+|---|---|---|
+| `GET /tickets/:id/copilot` | `{ availability, canUse, autoLanguage }` – ob „Entwurf mit KI“ jetzt möglich ist (sonst `availability.code`/`message` wie bei der Analyse), ob der Benutzer ihn nutzen darf (Schreibrecht, Ticket offen, nicht im Papierkorb) und welche Sprache „automatisch“ wählt. Ruft keinen KI-Anbieter auf | `ticket.read` |
+| `POST /tickets/:id/copilot/draft` | `{ tone?: "FACTUAL" \| "FRIENDLY" \| "SHORT", language?: "AUTO" \| "DE" \| "EN", instruction?: string (≤ 500) }` → `{ id, draftHtml, usedSources: { type: "ticket" \| "article", id, number, title }[], confidence, openQuestions: string[], language, tone }`. Speichert nur `AiDraft` (ohne Text), sendet nichts | `ticket.write` |
+| `POST /tickets/:id/copilot/rewrite` | `{ text: string (1–8000), mode: "SHORTER" \| "FRIENDLIER" \| "FORMAL" \| "ENGLISH" }` → `{ text }` (reiner Text) | `ticket.write` |
+| `PUT /tickets/:id/copilot/drafts/:draftId/feedback` | `{ rating: "UP" \| "DOWN", comment?: string }` – je Benutzer eine Rückmeldung (`AiFeedback.draftId`) | `ticket.read` |
+
+Fehler: `409 ai_blocked` (wie oben, **ohne** Aufruf des Anbieters), `409 conflict` (geschlossenes Ticket), `400 validation` (kein öffentlicher Verlauf, ungültige Eingabe), `429 rate_limited` (20 Entwürfe bzw. 40 Umformulierungen je Benutzer in 10 Minuten; je Benutzer eine Anfrage zur Zeit), `502 ai_provider_error` (Anbieter, Zeitlimit oder eine Antwort, die nicht dem Schema entspricht). Kosten unter den Zwecken `COPILOT_DRAFT` und `COPILOT_REWRITE`.
 
 **`GET /tickets/:id/analysis`**:
 
@@ -669,9 +691,9 @@ Eigene Schnittstelle unter `/api/portal` – nur auf dem Host des Portals (`PORT
 | `POST /api/portal/auth/logout` | Abmelden |
 | `POST /api/portal/auth/dev-login` | Nur Entwicklung und Tests (`AUTH_DEV_LOGIN`): `{ email, objectId?, tenantId? }` – dieselbe Zuordnung ohne Microsoft; sonst 404 |
 | `GET /api/portal/me` | `{ name, email, organizationName, seesAllCompanyTickets }` |
-| `GET /api/portal/tickets?status=open\|done\|all&q=&page=` | Liste: `items[]` mit `number`, `subject`, `status` (`received`, `in_progress`, `waiting_for_you`, `solved`, `closed`), `createdAt`, `lastActivityAt`, `openedBy` (nur mit „alle Tickets der Firma“), dazu `total`, `page`, `pageSize` (25), `counts` (`open`, `waitingForYou`, `done`). Suche über Betreff oder Nummer |
+| `GET /api/portal/tickets?status=open\|done\|all&q=&page=` | Liste: `items[]` mit `number`, `subject`, `status` (`received`, `in_progress`, `waiting_for_you`, `solved`, `closed`), `createdAt`, `lastActivityAt`, `openedBy` (nur mit „alle Tickets der Firma“), `openedByYou`, dazu `total`, `page`, `pageSize` (25), `counts` (`open`, `waitingForYou`, `done`). Suche über Betreff oder Nummer |
 | `POST /api/portal/tickets` | Neues Ticket, `multipart/form-data`: `subject` (3–200), `description` (Klartext, bis 20.000 Zeichen), `priority` (optional `LOW`…`URGENT` – Dringlichkeit laut Kunde), `files` (bis 10, zusammen ≤ `MAX_UPLOAD_MB`). 201 `{ number }` |
-| `GET /api/portal/tickets/:number` | Ticket mit `messages[]` (`from`: `customer`/`support`, `authorName`, `own`, `bodyHtml`, `createdAt`, `attachments[]`), `canReply`, `canMarkSolved`, `requestedPriority`, `expectedResponse`, `survey` (siehe [Auswertung und Zufriedenheitsumfrage](#auswertung-und-zufriedenheitsumfrage)); zusammengeführt: `{ mergedInto: <Nummer> }` |
+| `GET /api/portal/tickets/:number` | Ticket mit `messages[]` (`from`: `customer`/`support`, `authorName`, `own`, `bodyHtml`, `createdAt`, `attachments[]`), `canReply`, `canMarkSolved`, `requestedPriority`, `openedByYou`, `expectedResponse` (Texte in der Sprache des Portals: Cookie `sd_portal_lang`, sonst Sprache des Ansprechpartners), `survey` (siehe [Auswertung und Zufriedenheitsumfrage](#auswertung-und-zufriedenheitsumfrage)); zusammengeführt: `{ mergedInto: <Nummer> }` |
 | `POST /api/portal/tickets/:number/replies` | Antwort, `multipart/form-data`: `message`, `files`. Öffnet gelöste und wartende Tickets wieder; geschlossen: 409 |
 | `POST /api/portal/tickets/:number/solve` | „Problem gelöst“ → Status „Gelöst“; bereits erledigt: 409 |
 | `GET /api/portal/attachments/:id[?inline=1]` | Anhang einer sichtbaren Nachricht (Download; Rasterbilder mit `inline=1` eingebettet) |
@@ -714,8 +736,8 @@ Fachliche Beschreibung und Definitionen der Kennzahlen: [AUSWERTUNG.md](AUSWERTU
 |---|---|---|
 | `GET /reports?period=&from=&to=&organizationId=&assignee=&categoryId=&channel=` | Auswertung im Kundenumfang des Benutzers. `period`: `7d`, `30d` (Vorgabe), `90d`, `month`, `quarter`, `year`, `custom` (dann `from`/`to` als `JJJJ-MM-TT`, höchstens drei Jahre; sonst 400). Listen wiederholt oder kommagetrennt; `assignee`/`categoryId` kennen `none`. Antwort: `period` (`from`, `to`, `fromDay`, `toDay`, `days`, `bucket`, `label`, `previousFrom`, `previousTo`), `kpis` (`created`, `solved`, `openNow`, `reopened`, `reopenRate`, `firstResponse`/`resolution` mit `median`, `p90`, `count` in Geschäftsminuten, `sla.firstResponse`/`sla.resolution` mit `met`, `breached`, `rate`, `csat` mit `sent`, `responded`, `satisfied`, `neutral`, `unsatisfied`, `satisfiedShare`, `responseRate`, `effort` mit `totalMinutes`, `billableMinutes`, `nonBillableMinutes`), `previous` (Vergleichswerte), `series[]` (`key`, `label`, `created`, `solved`, `backlog`), `heatmap` (7 × 24, Montag zuerst), `categories[]`, `channels[]`, `assignees[]`, `customers[]`, `effortByCustomer[]`, `effortByServiceType[]`, `surveys[]` (bis 200 Bewertungen mit Kommentar), `ai` (`null` ohne Analysen), `quotas[]` | `report.read` (Administratoren und Agenten) |
 | `GET /reports/export?table=…&<Filter wie oben>` | CSV-Datei einer Tabelle: `series`, `customers`, `effort`, `categories`, `channels`, `assignees`, `surveys`, `quotas`. Audit `report.export` | `report.read` |
-| `GET /admin/survey` | Einstellungen der Zufriedenheitsumfrage: `enabled`, `intervalDays`, `bodyHtml`, `defaultBodyHtml`, `placeholders`, `mailEnabled`, `validDays` (30), `changeDays` (7), `excludedOrganizations[]`, `example` (`values`, `subject`, `footerHtml`) | `survey.manage` (Administratoren) |
-| `PATCH /admin/survey` | `{ enabled?, intervalDays? (1–365), bodyHtml? }` – Einschalten ohne Text übernimmt den Vorschlag; unbekannte Platzhalter 400. Audit `survey.settings_update` | `survey.manage` |
+| `GET /admin/survey` | Einstellungen der Zufriedenheitsumfrage: `enabled`, `intervalDays`, `bodyHtml`, `defaultBodyHtml`, `placeholders`, `mailEnabled`, `validDays` (30), `changeDays` (7), `excludedOrganizations[]`, `example` (`values`, `subject`, `footerHtml`), dazu `bodyHtmlEn`, `defaultBodyHtmlEn` und `exampleEn` (englische Fassung) | `survey.manage` (Administratoren) |
+| `PATCH /admin/survey` | `{ enabled?, intervalDays? (1–365), bodyHtml?, bodyHtmlEn? }` (`bodyHtmlEn`: englische Fassung, leer = keine) – Einschalten ohne Text übernimmt den Vorschlag; unbekannte Platzhalter 400. Audit `survey.settings_update` | `survey.manage` |
 
 **Öffentliche Umfrage** (ohne Anmeldung, unter `/api/portal` – also nur auf dem Host des Portals bzw. ohne eigenen Host neben `/api/v1`):
 
