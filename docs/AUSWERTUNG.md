@@ -89,6 +89,8 @@ Sobald ein Ticket den Status **„Gelöst“** erhält – durch einen Mitarbeit
 
 Die E-Mail geht über den gewohnten Versand ([MAIL.md](MAIL.md), Abschnitt 6.9): als Antwort im Verlauf des Tickets, Betreff „Wie zufrieden waren Sie? – <Betreff> [SD-…]“, mit Signatur (im Namen des Bearbeiters), Kopfzeile `X-Auto-Response-Suppress: All` und dem Hinweis „Diese E-Mail wurde automatisch gesendet“. Im Ticket steht sie als **„Zufriedenheitsumfrage gesendet“** (öffentliche Nachricht des Systems, zählt nicht als Antwort, nicht im Suchindex); im Kundenportal erscheint sie nicht als Nachricht.
 
+**Englisch:** Für Ansprechpartner mit der Sprache Englisch (bzw. Kunden mit Standardsprache Englisch) geht die englische Fassung des Einleitungstextes hinaus – mit „How satisfied were you? – …“, „Satisfied / Neutral / Dissatisfied“ und „This email was sent automatically …“; die öffentliche Seite erscheint dann ebenfalls englisch. Ohne englische Fassung bleibt die ganze Umfrage deutsch ([MAIL.md](MAIL.md), Abschnitt 6.10).
+
 ### 2.3 Der Link und die Seite
 
 Die E-Mail enthält drei Links: 😊 Zufrieden, 😐 Neutral, ☹️ Unzufrieden. Sie führen auf die öffentliche Seite **`/umfrage/<Token>`** des Kundenportals (eigener Host bzw. `<APP_URL>/portal/umfrage/…`), die ohne Anmeldung erreichbar ist.

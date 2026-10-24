@@ -101,7 +101,7 @@ Der Wunsch: „Steht ein Ticket 3 Werktage auf ‚Wartet auf Kunde‘, erinnere 
 7. **Derselbe Versandweg** wie Antworten der Mitarbeiter (MAIL.md): Vormerken in der Transaktion, Versand im Worker, Betreff mit Ticketkennung, Signatur des Postfachs (`{{agent.name}}` = Bearbeiter, ohne Bearbeiter der Anzeigename des Postfachs), Hinweis auf das Kundenportal, `X-Auto-Response-Suppress: All`.
 8. **Sichtbar:** im Verlauf als öffentliche Nachricht „Automatisch gesendet (Regel „…“)“ mit dem Stand des Versands („Gesendet“, „Erneut senden“), im Kundenportal wie andere öffentliche Nachrichten, im Audit-Log als `mail.rule_reminder`. Die Erinnerung zählt nicht als Antwort: Erste Reaktion, letzte Antwort, Status und Bearbeiter bleiben unverändert.
 
-Text: eine Antwortvorlage (Verwaltung → E-Mail → Antwortvorlagen) mit den Platzhaltern `{{ticket.number}}` (z. B. „SD-1042“), `{{ticket.subject}}`, `{{contact.name}}`, `{{agent.name}}`.
+Text: eine Antwortvorlage (Verwaltung → E-Mail → Antwortvorlagen) mit den Platzhaltern `{{ticket.number}}` (z. B. „SD-1042“), `{{ticket.subject}}`, `{{contact.name}}`, `{{agent.name}}`. Ist der Ansprechpartner (bzw. sein Kunde) auf Englisch gestellt und hat die Vorlage eine englische Fassung, geht diese hinaus – mit `RE:` im Betreff und englischer Signatur; sonst die deutsche Fassung samt `AW:` ([MAIL.md](MAIL.md), Abschnitt 6.10). Das Protokoll der Regel nennt „englisch“.
 
 ## 5. Vorschläge
 
