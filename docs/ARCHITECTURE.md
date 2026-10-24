@@ -239,7 +239,7 @@ Die E-Mail-Anbindung ist als Modul `mail` umgesetzt und in Abschnitt 9 beschrieb
 
 Umgesetzt wie geplant als Module `ai` und `knowledge` (Abschnitt 13, [AI.md](AI.md)) – mit diesen Abweichungen bzw. Konkretisierungen:
 
-- **Anbieter frei wählbar:** Claude über Amazon Bedrock (EU-Inferenzprofil) oder die Anthropic API; Embeddings über Azure OpenAI in einer EU-Region. Preise pflegen Administratoren selbst (keine eingebaute Preisliste), dazu ein optionales Monatsbudget, das alle KI-Aufrufe anhält.
+- **Anbieter frei wählbar:** Claude über Amazon Bedrock (EU-Inferenzprofil) oder die Anthropic API oder ein GPT-Modell über Azure OpenAI (Chat-Deployment „Data Zone Standard“ EU, v1-API); Embeddings über Azure OpenAI in einer EU-Region. Preise pflegen Administratoren selbst (keine eingebaute Preisliste), dazu ein optionales Monatsbudget, das alle KI-Aufrufe anhält.
 - **Analyse nicht im Outbox-Handler:** `ticket.created` merkt die Analyse nur vor; ausgeführt wird sie in einer eigenen Schleife des Workers, damit ein langsamer KI-Aufruf weder die Outbox noch den E-Mail-Versand aufhält.
 - **Kontext nur vom selben Kunden:** Die Analyse erhält ähnliche gelöste Tickets ausschließlich desselben Kunden und freigegebene Wissensartikel (allgemein oder des Kunden); die Ähnlichkeitssuche in der Oberfläche darf alle Kunden im Kundenumfang des Benutzers zeigen.
 - **Embedding je Ticket statt je Nachricht:** Tickets als Ganzes (Betreff und öffentliche Nachrichten, ohne interne Notizen) und Wissensartikel; Nachrichten einzeln nur im Volltext. `KnowledgeSource`, Dokumente, PDF und Logdateien folgen später.
@@ -554,7 +554,7 @@ Die KI-Funktionen sind ein Zusatz: Ohne eingeschaltete KI verhält sich die Anwe
 
 | Datei | Aufgabe |
 |---|---|
-| `ai/providers.ts` | Adapter über die offiziellen SDKs: `@anthropic-ai/bedrock-sdk` (Bedrock, AWS-Signatur V4), `@anthropic-ai/sdk` (Anthropic API), `openai` (AzureOpenAI); erzwungener Werkzeugaufruf; Wiederholungen mit Backoff; deutsche Fehlermeldungen |
+| `ai/providers.ts` | Adapter über die offiziellen SDKs: `@anthropic-ai/bedrock-sdk` (Bedrock, AWS-Signatur V4), `@anthropic-ai/sdk` (Anthropic API), `openai` (AzureOpenAI für Embeddings, Standard-Client gegen die v1-API für das Chat-Deployment, Abbildung in `azure-chat.ts`); erzwungener Werkzeugaufruf bzw. erzwungene Funktion; Wiederholungen mit Backoff; deutsche Fehlermeldungen |
 | `ai/gateway.ts` | Einziger Weg zu einem Anbieter: Zulässigkeit prüfen, Parallelität begrenzen (2 je Prozess), jeden Aufruf in `AiCall` protokollieren (ohne Inhalte), Kosten berechnen |
 | `ai/policy.ts` | Zulässigkeit: Hauptschalter → KI-Regel des Kunden → Einrichtung → Monatsbudget |
 | `ai/settings.ts`, `ai/admin.ts` | Einstellungen mit verschlüsselten Zugangsdaten, Verbindungstest, Preise, Kostenübersicht, Index neu aufbauen, KI-Regel je Kunde |
@@ -583,7 +583,7 @@ Die KI-Funktionen sind ein Zusatz: Ohne eingeschaltete KI verhält sich die Anwe
 | Entscheidung | Begründung |
 |---|---|
 | Erzwungener Werkzeugaufruf statt freiem JSON im Text | Die Anbieter liefern dann strukturiertes JSON nach dem Schema; Zod prüft es trotzdem vollständig. |
-| Gleiche Messages-API für Bedrock und Anthropic | Ein Codepfad, zwei Wege; der Anbieter ist eine Einstellung, keine Codeänderung. |
+| Gleiche Messages-API für Bedrock und Anthropic; Azure OpenAI auf dasselbe Ergebnis abgebildet | Ein Codepfad für Claude, ein schmaler Adapter für Chat Completions (erzwungene Funktion statt Werkzeug); der Anbieter ist eine Einstellung, keine Codeänderung. |
 | Analyse-Schleife neben BullMQ | Der Worker verarbeitet Jobs nacheinander; ein 30–90 s langer KI-Aufruf darf den E-Mail-Versand nicht aufhalten. Übernahme atomar mit `FOR UPDATE SKIP LOCKED`. |
 | Embedding je Ticket, gespeichert am Ticket-Eintrag des Suchindex | Die Ähnlichkeitssuche braucht dann bei einem Seitenaufruf keinen Aufruf beim Anbieter; der Index wird inkrementell gepflegt (vorgemerkt beim Speichern, SHA-256 gegen doppelte Übermittlung). |
 | Keine internen Notizen an KI-Anbieter | Datensparsamkeit; interne Notizen enthalten oft Zugangsdaten. |

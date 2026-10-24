@@ -628,7 +628,7 @@ Alle Routen verlangen `ai.manage` (nur Administratoren).
 | `GET /admin/ai/costs?month=JJJJ-MM` | Kostenübersicht |
 | `POST /admin/ai/reindex` | Suchindex neu aufbauen (alle Tickets und Artikel vormerken) → `{ marked, index }` |
 
-**`PATCH /admin/ai`** nimmt (alle Felder optional): `enabled`, `autoAnalysis`, `llmProvider: "BEDROCK" | "ANTHROPIC" | null`, `bedrockRegion`, `bedrockModelId`, `bedrockAccessKeyId`, `bedrockSecretAccessKey`, `anthropicModelId`, `anthropicApiKey`, `embeddingEndpoint` (nur `https://`, ohne Zugangsdaten und Parameter), `embeddingDeployment`, `embeddingApiVersion` (`JJJJ-MM-TT`), `embeddingApiKey`, `currency: "EUR" | "USD"`, `monthlyBudgetCents: number | null`. Zugangsdaten: fehlt das Feld, bleibt der gespeicherte Wert; `null` entfernt ihn. Einschalten ohne eingerichtetes Sprachmodell oder Azure OpenAI: 400. Ein neues Embedding-Deployment setzt den Suchindex zurück. Audit: `ai.settings_update` (Zugangsdaten nur als „set/replaced/removed“).
+**`PATCH /admin/ai`** nimmt (alle Felder optional): `enabled`, `autoAnalysis`, `llmProvider: "BEDROCK" | "ANTHROPIC" | "AZURE_OPENAI" | null`, `bedrockRegion`, `bedrockModelId`, `bedrockAccessKeyId`, `bedrockSecretAccessKey`, `anthropicModelId`, `anthropicApiKey`, `embeddingEndpoint` (nur `https://<ressource>.openai.azure.com` bzw. `.cognitiveservices.azure.com`, ohne Zugangsdaten, Pfad und Parameter; `/openai` bzw. `/openai/v1` am Ende wird gekürzt – gilt für Embeddings und Chat), `embeddingDeployment`, `azureChatDeployment` (Chat-Deployment für `llmProvider: "AZURE_OPENAI"`, verschieden vom Embedding-Deployment), `embeddingApiVersion` (`JJJJ-MM-TT`), `embeddingApiKey`, `currency: "EUR" | "USD"`, `monthlyBudgetCents: number | null`. Zugangsdaten: fehlt das Feld, bleibt der gespeicherte Wert; `null` entfernt ihn. Einschalten ohne eingerichtetes Sprachmodell oder Azure OpenAI: 400. Ein neues Embedding-Deployment setzt den Suchindex zurück. Audit: `ai.settings_update` (Zugangsdaten nur als „set/replaced/removed“).
 
 **`GET /admin/ai`** – Zugangsdaten werden nie ausgeliefert:
 
@@ -638,7 +638,7 @@ Alle Routen verlangen `ai.manage` (nur Administratoren).
   llmProvider: "BEDROCK" | "ANTHROPIC" | null; llmConfigured: boolean;
   bedrock: { region: string; modelId: string | null; accessKeyId: { stored; last4; updatedAt }; secretAccessKey: { stored } };
   anthropic: { modelId: string | null; apiKey: { stored; last4; updatedAt } };
-  embeddings: { configured; endpoint; deployment; apiVersion; apiKey: { stored; last4; updatedAt }; dimensions: 1536 };
+  embeddings: { configured; endpoint; deployment; apiVersion; apiKey: { stored; last4; updatedAt }; dimensions: 1536; chatDeployment };
   currency: "EUR" | "USD";
   budget: { limitCents: number | null; spentMicros: number; reached: boolean; month: string };
   index: { documents: number; embedded: number; pending: number; excluded: number };
