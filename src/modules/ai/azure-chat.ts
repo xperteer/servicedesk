@@ -33,8 +33,8 @@ export function toAzureChatRequest(input: AzureChatInput): ChatCompletionCreateP
     ...(input.tool
       ? {
           tools: [{ type: "function" as const, function: { name: input.tool.name, description: input.tool.description, parameters: input.tool.inputSchema } }],
+          // Ohne `parallel_tool_calls`: manche Reasoning-Modelle lehnen den Parameter ab, und die benannte Funktion ergibt ohnehin einen Aufruf.
           tool_choice: { type: "function" as const, function: { name: input.tool.name } },
-          parallel_tool_calls: false,
         }
       : {}),
   };

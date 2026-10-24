@@ -24,7 +24,7 @@ describe("Azure OpenAI: Anfrage", () => {
     expect(req).not.toHaveProperty("temperature");
     expect(req.tools).toEqual([{ type: "function", function: { name: "ticket_analyse", description: "Analyse", parameters: tool.inputSchema } }]);
     expect(req.tool_choice).toEqual({ type: "function", function: { name: "ticket_analyse" } });
-    expect(req.parallel_tool_calls).toBe(false);
+    expect(req).not.toHaveProperty("parallel_tool_calls");
     // Kein strikter Modus und kein response_format: Zod beim Aufrufer bleibt maßgeblich.
     expect(JSON.stringify(req)).not.toContain("strict");
     expect(req).not.toHaveProperty("response_format");

@@ -25,7 +25,7 @@ import type { AiSettingsInput } from "@/modules/ai/schemas";
 import { formatCostMicros, formatPrice, parsePrice } from "@/modules/ai/cost";
 import { bodyRow, headRow, Panel, th } from "./shared";
 
-/** Verwaltung → KI: Schalter und Budget, Sprachmodell, semantische Suche, Preise, Kostenübersicht. */
+/** Verwaltung → KI: Schalter und Budget, Sprachmodell, Azure OpenAI (Embeddings und Chat), Preise, Kostenübersicht. */
 
 const code = "rounded bg-surface-2 px-1 font-mono text-[12px]";
 const dl = "grid gap-x-6 gap-y-2.5 px-4 py-3.5 sm:grid-cols-[11rem_minmax(0,1fr)] [&_dt]:text-[12px] [&_dt]:text-ink-3 sm:[&_dt]:pt-1.5";
@@ -154,7 +154,7 @@ function LlmPanel({ settings }: { settings: AiSettingsDto }) {
   const test = useTestAi();
   const [tested, setTested] = React.useState<{ result: AiTestResultDto; at: Date } | null>(null);
   const [form, setForm] = React.useState({
-    provider: (settings.llmProvider ?? "BEDROCK") as "BEDROCK" | "ANTHROPIC",
+    provider: (settings.llmProvider ?? "BEDROCK") as "BEDROCK" | "ANTHROPIC" | "AZURE_OPENAI",
     region: settings.bedrock.region,
     bedrockModelId: settings.bedrock.modelId ?? "",
     accessKeyId: "",
@@ -167,7 +167,9 @@ function LlmPanel({ settings }: { settings: AiSettingsDto }) {
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const patch: AiSettingsInput =
-      form.provider === "BEDROCK"
+      form.provider === "AZURE_OPENAI"
+        ? { llmProvider: "AZURE_OPENAI" }
+        : form.provider === "BEDROCK"
         ? {
             llmProvider: "BEDROCK",
             bedrockRegion: form.region.trim(),
@@ -181,8 +183,8 @@ function LlmPanel({ settings }: { settings: AiSettingsDto }) {
 
   return (
     <Panel
-      title="Sprachmodell (Claude)"
-      description="Für Ticket-Analyse und Wissensentwürfe. Anbieter frei wählbar – mit unterschiedlichem Ort der Verarbeitung."
+      title="Sprachmodell"
+      description="Für Ticket-Analyse, Copilot und Wissensentwürfe. Anbieter frei wählbar – mit unterschiedlichem Ort der Verarbeitung."
       action={
         <Button size="sm" disabled={!settings.llmConfigured || test.isPending} onClick={() => test.mutate("llm", { onSuccess: (result) => setTested({ result, at: new Date() }), onError: showError })}>
           {test.isPending ? "Verbindung wird getestet …" : "Verbindung testen"}
@@ -196,6 +198,7 @@ function LlmPanel({ settings }: { settings: AiSettingsDto }) {
             [
               ["BEDROCK", "Amazon Bedrock (EU)", "Claude über ein EU-Inferenzprofil, z. B. Region eu-central-1 (Frankfurt). Verarbeitung innerhalb der EU; AWS als Auftragsverarbeiter."],
               ["ANTHROPIC", "Anthropic API (USA)", "Claude direkt bei Anthropic. Verarbeitung in den USA – nur mit entsprechender Rechtsgrundlage (Auftragsverarbeitung, Drittlandtransfer) verwenden."],
+              ["AZURE_OPENAI", "Azure OpenAI (EU-Datenzone)", "Ein GPT-Modell der eigenen Azure-OpenAI-Ressource, Bereitstellung vom Typ „Data Zone Standard“ (EU). Verarbeitung innerhalb der EU-Datenzone; Microsoft als Auftragsverarbeiter."],
             ] as const
           ).map(([value, label, hint]) => (
             <label key={value} className={cn("flex cursor-pointer gap-2.5 rounded-md border px-3 py-2", form.provider === value ? "border-accent bg-accent-soft/40" : "border-line")}>
@@ -208,7 +211,18 @@ function LlmPanel({ settings }: { settings: AiSettingsDto }) {
             </label>
           ))}
         </fieldset>
-        {form.provider === "BEDROCK" ? (
+        {form.provider === "AZURE_OPENAI" ? (
+          <dl className={dl} data-testid="ai-azure-llm-state">
+            <dt>Chat-Deployment</dt>
+            <dd className="text-ink-2">
+              {settings.embeddings.chatDeployment ? <code className={code}>{settings.embeddings.chatDeployment}</code> : "noch nicht hinterlegt"}
+              <p className="mt-1 text-[12px] text-ink-3">
+                Endpunkt, API-Schlüssel und Chat-Deployment stehen im Abschnitt „Azure OpenAI“ – dieselbe Ressource wie für die Embeddings.
+                {!settings.embeddings.endpoint || !settings.embeddings.apiKey.stored ? " Dort fehlen noch Endpunkt oder Schlüssel." : ""}
+              </p>
+            </dd>
+          </dl>
+        ) : form.provider === "BEDROCK" ? (
           <dl className={dl}>
             <dt>
               <Label htmlFor="ai-region">Region</Label>
@@ -268,21 +282,27 @@ function LlmPanel({ settings }: { settings: AiSettingsDto }) {
   );
 }
 
-// ───────────── Semantische Suche ─────────────
+// ───────────── Azure OpenAI (Embeddings und Chat) ─────────────
 
-function EmbeddingPanel({ settings }: { settings: AiSettingsDto }) {
+function AzurePanel({ settings }: { settings: AiSettingsDto }) {
   const { update, save } = useSave();
   const test = useTestAi();
   const reindex = useReindexAi();
   const confirm = useConfirm();
   const [tested, setTested] = React.useState<{ result: AiTestResultDto; at: Date } | null>(null);
   const e = settings.embeddings;
-  const [form, setForm] = React.useState({ endpoint: e.endpoint ?? "", deployment: e.deployment ?? "text-embedding-3-small", apiVersion: e.apiVersion ?? "2024-10-21", apiKey: "" });
+  const [form, setForm] = React.useState({ endpoint: e.endpoint ?? "", chatDeployment: e.chatDeployment ?? "", deployment: e.deployment ?? "text-embedding-3-small", apiVersion: e.apiVersion ?? "2024-10-21", apiKey: "" });
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
   const submit = (ev: React.FormEvent) => {
     ev.preventDefault();
     save(
-      { embeddingEndpoint: form.endpoint.trim() || null, embeddingDeployment: form.deployment.trim() || null, embeddingApiVersion: form.apiVersion.trim() || null, ...(form.apiKey.trim() ? { embeddingApiKey: form.apiKey.trim() } : {}) },
+      {
+        embeddingEndpoint: form.endpoint.trim() || null,
+        azureChatDeployment: form.chatDeployment.trim() || null,
+        embeddingDeployment: form.deployment.trim() || null,
+        embeddingApiVersion: form.apiVersion.trim() || null,
+        ...(form.apiKey.trim() ? { embeddingApiKey: form.apiKey.trim() } : {}),
+      },
       "Azure OpenAI gespeichert",
       () => set({ apiKey: "" }),
     );
@@ -290,11 +310,11 @@ function EmbeddingPanel({ settings }: { settings: AiSettingsDto }) {
   const index = settings.index;
   return (
     <Panel
-      title="Semantische Suche (Azure OpenAI)"
-      description="Embeddings für „Ähnliche Tickets & Wissen“, die semantische Suche und den Kontext der Analyse. Ressource in einer EU-Region anlegen."
+      title="Azure OpenAI"
+      description="Eine Ressource in einer EU-Region, Bereitstellungen vom Typ „Data Zone Standard“ (EU): Embeddings für „Ähnliche Tickets & Wissen“, die semantische Suche und den Kontext der Analyse – und, wenn oben gewählt, das Sprachmodell."
       action={
         <Button size="sm" disabled={!e.configured || test.isPending} onClick={() => test.mutate("embeddings", { onSuccess: (result) => setTested({ result, at: new Date() }), onError: showError })}>
-          {test.isPending ? "Verbindung wird getestet …" : "Verbindung testen"}
+          {test.isPending ? "Embeddings werden getestet …" : "Embeddings testen"}
         </Button>
       }
     >
@@ -307,7 +327,21 @@ function EmbeddingPanel({ settings }: { settings: AiSettingsDto }) {
             <Input id="ai-endpoint" value={form.endpoint} onChange={(ev) => set({ endpoint: ev.target.value })} placeholder="https://<ressource>.openai.azure.com" className="font-mono sm:max-w-md" spellCheck={false} />
           </dd>
           <dt>
-            <Label htmlFor="ai-deployment">Deployment</Label>
+            <Label htmlFor="ai-azure-key">API-Schlüssel</Label>
+          </dt>
+          <dd>
+            <Input id="ai-azure-key" type="password" autoComplete="off" spellCheck={false} value={form.apiKey} onChange={(ev) => set({ apiKey: ev.target.value })} className="sm:max-w-md" disabled={!settings.encryptionConfigured} />
+            <SecretState state={e.apiKey} testId="ai-azure-key-state" />
+          </dd>
+          <dt>
+            <Label htmlFor="ai-chat-deployment">Chat-Deployment</Label>
+          </dt>
+          <dd>
+            <Input id="ai-chat-deployment" value={form.chatDeployment} onChange={(ev) => set({ chatDeployment: ev.target.value })} placeholder="nur für Azure OpenAI als Sprachmodell" className="font-mono sm:max-w-xs" spellCheck={false} />
+            <p className="mt-1 text-[12px] text-ink-3">Name der Bereitstellung eines Chat-Modells (GPT). Wird nur verwendet, wenn oben „Azure OpenAI (EU-Datenzone)“ als Sprachmodell gewählt ist.</p>
+          </dd>
+          <dt>
+            <Label htmlFor="ai-deployment">Embedding-Deployment</Label>
           </dt>
           <dd>
             <Input id="ai-deployment" value={form.deployment} onChange={(ev) => set({ deployment: ev.target.value })} className="font-mono sm:max-w-xs" spellCheck={false} />
@@ -318,13 +352,7 @@ function EmbeddingPanel({ settings }: { settings: AiSettingsDto }) {
           </dt>
           <dd>
             <Input id="ai-api-version" value={form.apiVersion} onChange={(ev) => set({ apiVersion: ev.target.value })} className="font-mono sm:max-w-xs" spellCheck={false} />
-          </dd>
-          <dt>
-            <Label htmlFor="ai-azure-key">API-Schlüssel</Label>
-          </dt>
-          <dd>
-            <Input id="ai-azure-key" type="password" autoComplete="off" spellCheck={false} value={form.apiKey} onChange={(ev) => set({ apiKey: ev.target.value })} className="sm:max-w-md" disabled={!settings.encryptionConfigured} />
-            <SecretState state={e.apiKey} testId="ai-azure-key-state" />
+            <p className="mt-1 text-[12px] text-ink-3">Nur für die Embeddings. Das Sprachmodell nutzt die v1-API von Azure OpenAI ohne API-Version.</p>
           </dd>
           <dt>KI-Suchindex</dt>
           <dd className="flex flex-wrap items-center gap-x-3 gap-y-1.5" data-testid="ai-index-state">
@@ -541,7 +569,7 @@ function HelpPanel() {
           <span className="font-medium text-ink">Anthropic API:</span> API-Schlüssel in der Anthropic Console erzeugen. Verarbeitung in den USA.
         </li>
         <li>
-          <span className="font-medium text-ink">Azure OpenAI:</span> Ressource in einer EU-Region (z. B. Germany West Central oder Sweden Central) mit einer Bereitstellung von text-embedding-3-small.
+          <span className="font-medium text-ink">Azure OpenAI:</span> Ressource in einer EU-Region (z. B. Germany West Central oder Sweden Central) mit einer Bereitstellung von text-embedding-3-small und – für Azure OpenAI als Sprachmodell – einer Bereitstellung eines Chat-Modells, beide vom Typ „Data Zone Standard“ (EU).
         </li>
         <li>Mit jedem Anbieter einen Auftragsverarbeitungsvertrag abschließen. Kunden, deren Daten nicht an KI-Anbieter gehen dürfen, auf der Kundenseite unter „KI-Verarbeitung“ ausschließen.</li>
         <li>Die KI macht nur Vorschläge: Sie sendet keine E-Mails, bucht keine Zeiten und ändert nichts, was nicht ein Mitarbeiter übernimmt.</li>
@@ -561,7 +589,7 @@ export function AiTab() {
         <>
           <StatusPanel settings={settings.data} />
           <LlmPanel key={`llm-${settings.data.llmProvider}-${settings.data.bedrock.modelId}-${settings.data.anthropic.modelId}`} settings={settings.data} />
-          <EmbeddingPanel key={`emb-${settings.data.embeddings.endpoint}-${settings.data.embeddings.deployment}`} settings={settings.data} />
+          <AzurePanel key={`azure-${settings.data.embeddings.endpoint}-${settings.data.embeddings.deployment}-${settings.data.embeddings.chatDeployment}`} settings={settings.data} />
           <PricesPanel key={`prices-${settings.data.prices.map((p) => `${p.model}:${p.inputPer1M}:${p.outputPer1M}`).join("|")}`} settings={settings.data} />
           <CostPanel settings={settings.data} />
         </>

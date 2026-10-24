@@ -33,7 +33,7 @@ async function enableAi(page: Page) {
 const openAiAdmin = async (page: Page) => {
   await page.goto("/admin");
   await page.getByRole("tab", { name: "KI", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Sprachmodell (Claude)" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sprachmodell", exact: true })).toBeVisible();
 };
 
 test.describe("KI", () => {
@@ -57,7 +57,7 @@ test.describe("KI", () => {
     await expect(page.getByRole("button", { name: "KI einschalten" })).toBeDisabled();
 
     // Sprachmodell: Anthropic API (Modell vorbelegt), Schlüssel speichern.
-    const llmPanel = page.locator("section").filter({ has: page.getByRole("heading", { name: "Sprachmodell (Claude)" }) });
+    const llmPanel = page.locator("section").filter({ has: page.getByRole("heading", { name: "Sprachmodell", exact: true }) });
     await llmPanel.getByRole("radio", { name: /Anthropic API \(USA\)/ }).check();
     await expect(llmPanel.getByLabel("Modell", { exact: true })).toHaveValue("claude-sonnet-5-5");
     await llmPanel.getByLabel("API-Schlüssel", { exact: true }).fill(state.keys.anthropicApiKey);
@@ -70,13 +70,13 @@ test.describe("KI", () => {
     await expect(llmResult).toContainText("Das Modell hat geantwortet: „OK“");
 
     // Azure OpenAI
-    const embPanel = page.locator("section").filter({ has: page.getByRole("heading", { name: "Semantische Suche (Azure OpenAI)" }) });
+    const embPanel = page.locator("section").filter({ has: page.getByRole("heading", { name: "Azure OpenAI", exact: true }) });
     await embPanel.getByLabel("Endpunkt").fill(state.origin);
-    await expect(embPanel.getByLabel("Deployment")).toHaveValue("text-embedding-3-small");
+    await expect(embPanel.getByLabel("Embedding-Deployment")).toHaveValue("text-embedding-3-small");
     await embPanel.getByLabel("API-Schlüssel").fill(state.keys.azureApiKey);
     await embPanel.getByRole("button", { name: "Azure OpenAI speichern" }).click();
     await expect(page.getByText("Azure OpenAI gespeichert")).toBeVisible();
-    await embPanel.getByRole("button", { name: "Verbindung testen" }).click();
+    await embPanel.getByRole("button", { name: "Embeddings testen" }).click();
     await expect(page.getByRole("status", { name: "Ergebnis des Verbindungstests (Azure OpenAI)" })).toContainText("1536 Dimensionen");
 
     // Preise je Modell

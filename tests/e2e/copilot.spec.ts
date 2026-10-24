@@ -106,6 +106,54 @@ test.describe("Copilot", () => {
     expect(analysis).toMatchObject({ availability: { ok: true }, canUse: true });
   });
 
+  test("Azure OpenAI (EU-Datenzone): in der Verwaltung als Sprachmodell wählen, Verbindung testen, Entwurf über Azure", async ({ page }) => {
+    await enableAi(page);
+    try {
+      // Verwaltung → KI: Chat-Deployment im Abschnitt „Azure OpenAI“ (Endpunkt und Schlüssel sind schon hinterlegt), dann Anbieter wählen.
+      await page.goto("/admin");
+      await page.getByRole("tab", { name: "KI", exact: true }).click();
+      const azurePanel = page.locator("section").filter({ has: page.getByRole("heading", { name: "Azure OpenAI", exact: true }) });
+      await expect(azurePanel.getByTestId("ai-azure-key-state")).toContainText("hinterlegt");
+      await azurePanel.getByLabel("Chat-Deployment").fill("gpt-chat-eu");
+      await azurePanel.getByRole("button", { name: "Azure OpenAI speichern" }).click();
+      await expect(page.getByText("Azure OpenAI gespeichert")).toBeVisible();
+
+      const llmPanel = page.locator("section").filter({ has: page.getByRole("heading", { name: "Sprachmodell", exact: true }) });
+      await llmPanel.getByRole("radio", { name: /Azure OpenAI \(EU-Datenzone\)/ }).check();
+      await expect(llmPanel.getByTestId("ai-azure-llm-state")).toContainText("gpt-chat-eu");
+      await llmPanel.getByRole("button", { name: "Sprachmodell speichern" }).click();
+      await expect(page.getByText("Sprachmodell gespeichert")).toBeVisible();
+      await expect(llmPanel.getByText("eingestellt", { exact: true })).toBeVisible();
+      await llmPanel.getByRole("button", { name: "Verbindung testen" }).click();
+      const result = page.getByRole("status", { name: "Ergebnis des Verbindungstests (Sprachmodell)" });
+      await expect(result).toContainText("Verbindungstest bestanden");
+      await expect(result).toContainText("Chat-Deployment „gpt-chat-eu“");
+      // Preis für das Chat-Deployment lässt sich eintragen (eigenes Modell von Azure OpenAI).
+      await expect(page.getByLabel("Eingabepreis gpt-chat-eu")).toBeVisible();
+
+      // Entwurf mit KI – jetzt über Azure OpenAI.
+      await ai("POST", "/reset");
+      const stamp = Date.now();
+      await createTicket(page, { customer: "Nordwind Logistik AG", subject: `Azure-Entwurf ${stamp}`, description: `Der Scanner${stamp} verbindet sich nicht mehr.` });
+      await page.getByRole("button", { name: "Entwurf mit KI", exact: true }).first().click();
+      const options = page.getByRole("dialog", { name: "Optionen für den KI-Entwurf" });
+      await options.getByLabel("Sprache").selectOption("DE");
+      await options.getByRole("button", { name: "Entwurf erstellen" }).click();
+      await expect(composer(page, "Öffentliche Antwort")).toContainText(`vielen Dank für Ihre Nachricht zu „Azure-Entwurf ${stamp}“`);
+      await expect(page.getByTestId("draft-info")).toContainText("KI-Entwurf");
+
+      const requests = (await ai<AiState>("GET", "/state")).requests;
+      const chat = requests.filter((r) => r.kind === "azure-chat");
+      expect(chat).toHaveLength(1);
+      expect(chat[0]!.path).toBe("/openai/v1/chat/completions");
+      expect(JSON.parse(chat[0]!.body)).toMatchObject({ model: "gpt-chat-eu", tool_choice: { type: "function", function: { name: "antwort_entwurf" } } });
+      expect(requests.filter((r) => r.kind === "anthropic" || r.kind === "bedrock")).toHaveLength(0);
+    } finally {
+      // Für die übrigen Tests: wieder die Anthropic API.
+      await page.request.patch("/api/v1/admin/ai", { data: { llmProvider: "ANTHROPIC", azureChatDeployment: null } });
+    }
+  });
+
   test("aus dem Panel „KI-Analyse“; gesperrt mit Grund, wenn der Kunde ausgeschlossen ist", async ({ page }) => {
     await enableAi(page);
     const stamp = Date.now();
