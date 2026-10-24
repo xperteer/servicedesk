@@ -1248,7 +1248,8 @@ enum AiProvider {
   BEDROCK
   /// Claude über die Anthropic API (Verarbeitung in den USA).
   ANTHROPIC
-  /// Embeddings über Azure OpenAI (Ressource in einer EU-Region).
+  /// Azure OpenAI (Ressource in einer EU-Region): Embeddings und – wahlweise – das Sprachmodell (Deployment vom Typ
+  /// „Data Zone Standard“ in der EU-Datenzone).
   AZURE_OPENAI
 }
 
@@ -1281,7 +1282,7 @@ model AiSettings {
   enabled                     Boolean     @default(false)
   /// Neue Tickets automatisch analysieren (sonst nur „Analyse ausführen“ von Hand).
   autoAnalysis                Boolean     @default(true)
-  /// Anbieter des Sprachmodells: BEDROCK oder ANTHROPIC.
+  /// Anbieter des Sprachmodells: BEDROCK, ANTHROPIC oder AZURE_OPENAI.
   llmProvider                 AiProvider?
   bedrockRegion               String      @default("eu-central-1")
   /// Kennung des Inferenzprofils bzw. Modells, z. B. ein EU-Inferenzprofil „eu.anthropic.…“.
@@ -1294,9 +1295,12 @@ model AiSettings {
   anthropicApiKeyEncrypted    String?
   anthropicApiKeyLast4        String?
   anthropicApiKeyUpdatedAt    DateTime?
-  /// Azure OpenAI: https://<ressource>.openai.azure.com
+  /// Azure OpenAI: https://<ressource>.openai.azure.com – Endpunkt und Schlüssel (embeddingApiKey…) gelten für die
+  /// ganze Ressource, also für Embeddings und – als Anbieter des Sprachmodells – für das Chat-Deployment.
   embeddingEndpoint           String?
   embeddingDeployment         String?
+  /// Azure OpenAI: Name des Chat-Deployments (Sprachmodell, z. B. ein GPT-Modell), aufgerufen über die v1-API.
+  azureChatDeployment         String?
   embeddingApiVersion         String?
   embeddingApiKeyEncrypted    String?
   embeddingApiKeyLast4        String?
