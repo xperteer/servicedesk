@@ -4,7 +4,8 @@ import { AlertDialog } from "radix-ui";
 import * as React from "react";
 import { Button } from "./button";
 
-type ConfirmOptions = { title: string; description?: string; confirmLabel: string; danger?: boolean };
+/** `cancelLabel`: Beschriftung von „Abbrechen“ (z. B. englisch im Kundenportal). */
+type ConfirmOptions = { title: string; description?: string; confirmLabel: string; cancelLabel?: string; danger?: boolean };
 type ConfirmFn = (options: ConfirmOptions) => Promise<boolean>;
 
 const ConfirmContext = React.createContext<ConfirmFn | null>(null);
@@ -31,7 +32,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
             <AlertDialog.Description className="mt-1.5 text-ink-2">{state?.description ?? "Diese Aktion lässt sich nicht rückgängig machen."}</AlertDialog.Description>
             <div className="mt-5 flex justify-end gap-2">
               <AlertDialog.Cancel asChild>
-                <Button variant="ghost">Abbrechen</Button>
+                <Button variant="ghost">{state?.cancelLabel ?? "Abbrechen"}</Button>
               </AlertDialog.Cancel>
               <AlertDialog.Action asChild>
                 <Button variant={state?.danger ? "danger" : "primary"} onClick={() => close(true)}>

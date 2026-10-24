@@ -4,6 +4,8 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import type { Serialized } from "@/lib/utils";
 import type { AiCostOverview, AiSettingsView, AiTestStep } from "@/modules/ai/admin";
 import type { ApplyField, TicketAnalysisView } from "@/modules/ai/analysis";
+import type { CopilotDraft, CopilotStatus } from "@/modules/ai/copilot";
+import type { DraftRequestInput, RewriteRequestInput } from "@/modules/ai/copilot-schema";
 import type { AiPolicyInput, AiPricesInput, AiSettingsInput, FeedbackInput } from "@/modules/ai/schemas";
 import type { KnowledgeArticleView, KnowledgeList } from "@/modules/knowledge/service";
 import type { CreateKnowledgeInput, KnowledgeListQuery, UpdateKnowledgeInput } from "@/modules/knowledge/schemas";
@@ -26,6 +28,7 @@ export const aiKeys = {
   costs: (month: string) => ["admin", "ai", "costs", month] as const,
   analysis: (ref: string | number) => ["ticket-analysis", String(ref)] as const,
   similar: (ref: string | number) => ["ticket-similar", String(ref)] as const,
+  copilot: (ref: string | number) => ["ticket-copilot", String(ref)] as const,
   knowledge: (query: unknown) => ["knowledge", query] as const,
   article: (id: string) => ["knowledge-article", id] as const,
 };
@@ -49,6 +52,7 @@ export function useUpdateAiSettings() {
       qc.setQueryData(aiKeys.settings, data);
       void qc.invalidateQueries({ queryKey: qk.meta });
       void qc.invalidateQueries({ queryKey: ["ticket-analysis"] });
+      void qc.invalidateQueries({ queryKey: ["ticket-copilot"] });
     },
   });
 }
@@ -91,6 +95,7 @@ export function useSetAiPolicy(organizationId: string) {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.organization(organizationId) });
       void qc.invalidateQueries({ queryKey: ["ticket-analysis"] });
+      void qc.invalidateQueries({ queryKey: ["ticket-copilot"] });
     },
   });
 }
@@ -132,6 +137,32 @@ export function useAnalysisFeedback(ref: string | number) {
     mutationFn: ({ analysisId, ...input }: FeedbackInput & { analysisId: string }) => apiFetch(`/api/v1/tickets/${ref}/analysis/${analysisId}/feedback`, { method: "PUT", body: input }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: aiKeys.analysis(ref) }),
   });
+}
+
+// ───────────── Copilot ─────────────
+
+export type CopilotStatusDto = Serialized<CopilotStatus>;
+export type CopilotDraftDto = CopilotDraft;
+
+export function useCopilotStatus(ref: string | number, enabled = true) {
+  return useQuery({ queryKey: aiKeys.copilot(ref), queryFn: () => apiFetch<CopilotStatusDto>(`/api/v1/tickets/${ref}/copilot`), enabled, staleTime: 30_000 });
+}
+
+export function useCopilotDraft(ref: string | number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: DraftRequestInput) => apiFetch<CopilotDraftDto>(`/api/v1/tickets/${ref}/copilot/draft`, { method: "POST", body: input }),
+    // Budget erreicht, KI inzwischen ausgeschaltet …: der Zustand der Schaltfläche folgt.
+    onError: () => void qc.invalidateQueries({ queryKey: aiKeys.copilot(ref) }),
+  });
+}
+
+export function useCopilotRewrite(ref: string | number) {
+  return useMutation({ mutationFn: (input: RewriteRequestInput) => apiFetch<{ text: string }>(`/api/v1/tickets/${ref}/copilot/rewrite`, { method: "POST", body: input }) });
+}
+
+export function useDraftFeedback(ref: string | number) {
+  return useMutation({ mutationFn: ({ draftId, ...input }: FeedbackInput & { draftId: string }) => apiFetch(`/api/v1/tickets/${ref}/copilot/drafts/${draftId}/feedback`, { method: "PUT", body: input }) });
 }
 
 export function useSimilar(ref: string | number, enabled = true) {

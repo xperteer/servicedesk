@@ -14,6 +14,7 @@ import { showError, type TicketDto } from "@/lib/client/queries";
 import { formatDateTime, formatRelative } from "@/lib/format";
 import { AI_PROVIDER_LABEL } from "@/lib/labels";
 import { cn } from "@/lib/utils";
+import { useCopilot } from "./copilot";
 
 /**
  * Rechte Spalte der Ticketansicht: „KI-Analyse“ (Vorschläge zum Übernehmen) und „Ähnliche Tickets & Wissen“.
@@ -223,9 +224,10 @@ function SuggestionBody({ ticket, data, analysis, result, onInsertQuestions }: {
 }
 
 /** Panel „KI-Analyse“. Ohne eingeschaltete KI und ohne frühere Analyse wird es nicht angezeigt. */
-export function AnalysisPanel({ ticket, onInsertQuestions }: { ticket: TicketDto; onInsertQuestions: (html: string) => void }) {
+export function AnalysisPanel({ ticket, onInsertQuestions, onCopilot }: { ticket: TicketDto; onInsertQuestions: (html: string) => void; onCopilot?: () => void }) {
   const query = useTicketAnalysis(ticket.number);
   const request = useRequestAnalysis(ticket.number);
+  const copilot = useCopilot(ticket.number, Boolean(onCopilot) && ticket.status !== "CLOSED");
   const data = query.data;
   if (!data) return null;
   const analysis = data.analysis;
@@ -275,6 +277,14 @@ export function AnalysisPanel({ ticket, onInsertQuestions }: { ticket: TicketDto
         <SuggestionBody ticket={ticket} data={data} analysis={analysis} result={analysis.result} onInsertQuestions={onInsertQuestions} />
       ) : null}
       {analysis && data.versions > 1 ? <p className="mt-1.5 text-[11px] text-ink-3">Version {analysis.version} von {data.versions}</p> : null}
+      {onCopilot && ticket.status !== "CLOSED" && !copilot.hidden ? (
+        <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-line pt-2.5">
+          <Button size="sm" disabled={Boolean(copilot.blockedReason)} title={copilot.blockedReason ?? "Antwortentwurf im Editor erstellen – gesendet wird nichts"} onClick={onCopilot} data-testid="ai-panel-copilot">
+            <Sparkles className="text-violet" /> Entwurf mit KI
+          </Button>
+          <span className="text-[11px] text-ink-3">Antwortentwurf mit Analyse und Quellen</span>
+        </div>
+      ) : null}
     </section>
   );
 }

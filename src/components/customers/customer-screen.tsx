@@ -196,6 +196,11 @@ export function CustomerScreen({ id }: { id: string }) {
                                 Portal
                               </span>
                             ) : null}
+                            {(c.language ?? org.defaultLanguage) === "EN" ? (
+                              <span className="rounded bg-surface-2 px-1.5 py-px text-[11px] font-medium text-ink-2" title={c.language ? "Sprache: Englisch (am Ansprechpartner eingestellt)" : "Sprache: Englisch (Standard des Kunden)"}>
+                                EN
+                              </span>
+                            ) : null}
                           </span>
                         </td>
                         <td className="hidden text-ink-2 sm:table-cell">{c.position ?? "–"}</td>
@@ -348,7 +353,7 @@ export function CustomerScreen({ id }: { id: string }) {
       </div>
 
       <OrganizationDialog open={editOpen} onOpenChange={setEditOpen} organization={org} />
-      <ContactDialog open={contactDialog.open} onOpenChange={(open) => setContactDialog((d) => ({ ...d, open }))} organizationId={org.id} contact={contactDialog.contact} />
+      <ContactDialog open={contactDialog.open} onOpenChange={(open) => setContactDialog((d) => ({ ...d, open }))} organizationId={org.id} contact={contactDialog.contact} defaultLanguage={org.defaultLanguage} />
       <ContractDialog open={contractDialog.open} onOpenChange={(open) => setContractDialog((d) => ({ ...d, open }))} organizationId={org.id} contract={contractDialog.contract} />
     </div>
   );

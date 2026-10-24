@@ -17,6 +17,12 @@ export type RichTextEditorHandle = {
   isEmpty: () => boolean;
   /** Fügt HTML an der Schreibmarke ein (z. B. eine Antwortvorlage). Der Editor übernimmt nur, was sein Schema kennt. */
   insertHtml: (html: string) => void;
+  /** Ersetzt den ganzen Inhalt (z. B. durch einen Copilot-Entwurf) – meldet die Änderung wie eine Eingabe. */
+  setHtml: (html: string) => void;
+  /** Markierter Text (Absätze durch Leerzeilen getrennt) mit seiner Position; `null` ohne Markierung. */
+  getSelection: () => { from: number; to: number; text: string } | null;
+  /** Ersetzt den Bereich `from`–`to` (z. B. die frühere Markierung) durch HTML. */
+  replaceRange: (range: { from: number; to: number }, html: string) => void;
 };
 
 type Props = {
@@ -184,6 +190,23 @@ export const RichTextEditor = React.forwardRef<RichTextEditorHandle, Props>(func
       clear: () => editor?.commands.clearContent(true),
       isEmpty: () => editor?.isEmpty ?? true,
       insertHtml: (html) => editor?.chain().focus().insertContent(html).run(),
+      setHtml: (html) => {
+        editor?.chain().setContent(html, { emitUpdate: true }).focus("end").run();
+      },
+      getSelection: () => {
+        if (!editor) return null;
+        const { from, to, empty } = editor.state.selection;
+        if (empty) return null;
+        const text = editor.state.doc.textBetween(from, to, "\n\n").trim();
+        return text ? { from, to, text } : null;
+      },
+      replaceRange: (range, html) => {
+        if (!editor) return;
+        const size = editor.state.doc.content.size;
+        const from = Math.max(0, Math.min(range.from, size));
+        const to = Math.max(from, Math.min(range.to, size));
+        editor.chain().focus().insertContentAt({ from, to }, html).run();
+      },
     }),
     [editor],
   );

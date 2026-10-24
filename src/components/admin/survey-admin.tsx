@@ -12,7 +12,9 @@ import { ErrorNote, Skeleton } from "@/components/ui/misc";
 import { apiFetch } from "@/lib/client/api";
 import { showError } from "@/lib/client/queries";
 import { useSurveySettings, type SurveySettingsDto } from "@/lib/client/reports";
+import type { Lang } from "@/lib/language";
 import { cn } from "@/lib/utils";
+import { EnglishFallbackNote, LanguageTabs } from "./language-tabs";
 import { Panel } from "./shared";
 
 const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -22,7 +24,7 @@ const PLACEHOLDER_LABEL: Record<string, string> = { "{{ticket.number}}": "+ Tick
 function useUpdateSurvey() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (patch: { enabled?: boolean; intervalDays?: number; bodyHtml?: string | null }) => apiFetch<SurveySettingsDto>("/api/v1/admin/survey", { method: "PATCH", body: patch }),
+    mutationFn: (patch: { enabled?: boolean; intervalDays?: number; bodyHtml?: string | null; bodyHtmlEn?: string | null }) => apiFetch<SurveySettingsDto>("/api/v1/admin/survey", { method: "PATCH", body: patch }),
     onSuccess: (data) => qc.setQueryData(["survey-settings"], data),
   });
 }
@@ -31,22 +33,30 @@ function SurveyEditor({ settings }: { settings: SurveySettingsDto }) {
   const confirm = useConfirm();
   const update = useUpdateSurvey();
   const editorRef = React.useRef<RichTextEditorHandle>(null);
-  const [html, setHtml] = React.useState(settings.bodyHtml ?? settings.defaultBodyHtml);
-  const [saved, setSaved] = React.useState(settings.bodyHtml ?? "");
+  const [lang, setLang] = React.useState<Lang>("DE");
+  const [editorKey, setEditorKey] = React.useState(0);
+  // Deutsch: gespeicherter Text bzw. Vorschlag; Englisch (optional): gespeicherte Fassung, sonst leer.
+  const [texts, setTexts] = React.useState<Record<Lang, string>>({ DE: settings.bodyHtml ?? settings.defaultBodyHtml, EN: settings.bodyHtmlEn ?? "" });
+  const [saved, setSaved] = React.useState<Record<Lang, string>>({ DE: settings.bodyHtml ?? "", EN: settings.bodyHtmlEn ?? "" });
   const [days, setDays] = React.useState(String(settings.intervalDays));
-  const dirty = html !== saved;
-  const empty = html.replace(/<[^>]*>/g, "").trim() === "";
+  const html = texts.DE;
+  const dirty = texts.DE !== saved.DE || texts.EN !== saved.EN;
+  const textOf = (value: string) => value.replace(/<[^>]*>/g, "").trim();
+  const empty = textOf(html) === "";
+  const current = texts[lang];
+  const example = lang === "EN" ? settings.exampleEn : settings.example;
   const preview = React.useMemo(() => {
-    const values: Record<string, string> = Object.fromEntries(Object.entries(settings.example.values).map(([key, value]) => [key, escapeHtml(value)]));
-    return html.replace(/\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/g, (match, key: string) => values[key] ?? match) + settings.example.footerHtml;
-  }, [html, settings.example]);
+    const values: Record<string, string> = Object.fromEntries(Object.entries(example.values).map(([key, value]) => [key, escapeHtml(value)]));
+    return current.replace(/\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/g, (match, key: string) => values[key] ?? match) + example.footerHtml;
+  }, [current, example]);
+  const englishPatch = () => ({ bodyHtmlEn: textOf(texts.EN) ? texts.EN : null });
 
   const save = () =>
     update.mutate(
-      { bodyHtml: html || null },
+      { bodyHtml: html || null, ...englishPatch() },
       {
         onSuccess: () => {
-          setSaved(html);
+          setSaved(texts);
           toast.success("Text der Zufriedenheitsumfrage gespeichert");
         },
       },
@@ -71,9 +81,9 @@ function SurveyEditor({ settings }: { settings: SurveySettingsDto }) {
     );
     if (!ok) return;
     const withText = enable && dirty && !empty;
-    update.mutate(withText ? { enabled: true, bodyHtml: html } : { enabled: enable }, {
+    update.mutate(withText ? { enabled: true, bodyHtml: html, ...englishPatch() } : { enabled: enable }, {
       onSuccess: () => {
-        if (withText || (enable && !settings.bodyHtml)) setSaved(html);
+        if (withText || (enable && !settings.bodyHtml)) setSaved((s) => ({ ...s, DE: html, ...(withText ? { EN: texts.EN } : {}) }));
         toast.success(enable ? "Zufriedenheitsumfrage eingeschaltet" : "Zufriedenheitsumfrage ausgeschaltet");
       },
       onError: showError,
@@ -114,13 +124,32 @@ function SurveyEditor({ settings }: { settings: SurveySettingsDto }) {
       </div>
       <div className="grid gap-4 px-4 py-3.5 lg:grid-cols-2">
         <div className="min-w-0">
+          <LanguageTabs value={lang} onChange={setLang} hasEnglish={textOf(texts.EN) !== ""} label="Sprache der Zufriedenheitsumfrage" />
+          {lang === "EN" ? (
+            <EnglishFallbackNote>
+              Optional. Ohne englische Fassung erhalten englischsprachige Ansprechpartner die deutsche Umfrage. Betreff, Bewertungslinks und Hinweis folgen der Fassung.{" "}
+              {textOf(texts.EN) === "" ? (
+                <button
+                  type="button"
+                  className="font-medium text-accent hover:underline"
+                  onClick={() => {
+                    setTexts((t) => ({ ...t, EN: settings.defaultBodyHtmlEn }));
+                    setEditorKey((k) => k + 1);
+                  }}
+                >
+                  Englischen Vorschlag einfügen
+                </button>
+              ) : null}
+            </EnglishFallbackNote>
+          ) : null}
           <div className={editorBox}>
             <RichTextEditor
+              key={`${lang}-${editorKey}`}
               ref={editorRef}
-              ariaLabel="Text der Zufriedenheitsumfrage"
-              initialHtml={settings.bodyHtml ?? settings.defaultBodyHtml}
-              placeholder="Guten Tag, wie zufrieden sind Sie …"
-              onChange={setHtml}
+              ariaLabel={lang === "EN" ? "Text der Zufriedenheitsumfrage (englisch)" : "Text der Zufriedenheitsumfrage"}
+              initialHtml={texts[lang]}
+              placeholder={lang === "EN" ? "Hello, how satisfied are you …" : "Guten Tag, wie zufrieden sind Sie …"}
+              onChange={(value) => setTexts((t) => ({ ...t, [lang]: value }))}
               onSubmit={() => dirty && save()}
               minHeight={140}
               toolbarExtra={
@@ -155,9 +184,13 @@ function SurveyEditor({ settings }: { settings: SurveySettingsDto }) {
           <p className="mb-1 text-[12px] font-medium text-ink-2">Vorschau mit Beispielwerten</p>
           <div className="rounded-lg border border-dashed border-line-strong px-3 py-2.5">
             <p className="mb-2 border-b border-line pb-2 text-[12px] text-ink-2">
-              <span className="text-ink-3">Betreff:</span> {settings.example.subject}
+              <span className="text-ink-3">Betreff:</span> {lang === "EN" && textOf(texts.EN) === "" ? settings.example.subject : example.subject}
             </p>
-            {empty ? <p className="text-ink-3">Kein Text.</p> : <RichTextPreview html={preview} ariaLabel="Vorschau der Zufriedenheitsumfrage" />}
+            {textOf(current) === "" ? (
+              <p className="text-ink-3">{lang === "EN" ? "Keine englische Fassung – englischsprachige Ansprechpartner erhalten die deutsche Umfrage." : "Kein Text."}</p>
+            ) : (
+              <RichTextPreview html={preview} ariaLabel="Vorschau der Zufriedenheitsumfrage" />
+            )}
           </div>
           <p className="mt-3 text-[12px] text-ink-3">
             Ausgenommene Kunden ({settings.excludedOrganizations.length}):{" "}

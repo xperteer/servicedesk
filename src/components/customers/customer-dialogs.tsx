@@ -12,6 +12,7 @@ import { apiFetch } from "@/lib/client/api";
 import { useCan, useMeta, type OrganizationDto } from "@/lib/client/queries";
 import { formatDateTime, localDayKey, parseMoneyToCents } from "@/lib/format";
 import { CONTRACT_STATUS_LABEL, QUOTA_PERIOD_LABEL, ROUNDING_LABEL } from "@/lib/labels";
+import { LANGUAGE_LABEL, type Lang } from "@/lib/language";
 import type { ContactInput, ContractInput, OrganizationInput } from "@/modules/organizations/schemas";
 import { cn } from "@/lib/utils";
 
@@ -45,6 +46,7 @@ function OrganizationForm({ onOpenChange, organization, onCreated }: { open: boo
       isActive: organization?.isActive ?? true,
       isVip: organization?.isVip ?? false,
       surveyOptOut: organization?.surveyOptOut ?? false,
+      defaultLanguage: organization?.defaultLanguage ?? "DE",
     }),
     [organization],
   );
@@ -68,6 +70,7 @@ function OrganizationForm({ onOpenChange, organization, onCreated }: { open: boo
         isActive: form.isActive,
         isVip: form.isVip,
         surveyOptOut: form.surveyOptOut,
+        defaultLanguage: form.defaultLanguage,
       };
       if (organization) {
         // Gesperrte Felder gar nicht erst mitsenden.
@@ -119,6 +122,12 @@ function OrganizationForm({ onOpenChange, organization, onCreated }: { open: boo
         <Field label="Notizen" className="sm:col-span-2">
           <Textarea value={form.notes} onChange={(e) => set("notes", e.target.value)} rows={2} maxLength={5000} />
         </Field>
+        <Field label="Sprache der Kundenkommunikation" hint="Standard für E-Mails (Vorlagen, Eingangsbestätigung, Umfrage, Betreff) und das Kundenportal – für Ansprechpartner ohne eigene Sprache.">
+          <NativeSelect value={form.defaultLanguage} onChange={(e) => set("defaultLanguage", e.target.value as Lang)} aria-label="Sprache der Kundenkommunikation">
+            <option value="DE">Deutsch</option>
+            <option value="EN">Englisch</option>
+          </NativeSelect>
+        </Field>
       </div>
       <label className="flex items-center gap-2">
         <Checkbox checked={form.isVip} onChange={(e) => set("isVip", e.target.checked)} /> VIP-Kunde <span className="text-[12px] text-ink-3">(z. B. für Regeln: bevorzugte Zuweisung oder Priorität)</span>
@@ -155,7 +164,7 @@ export function OrganizationDialog(props: { open: boolean; onOpenChange: (o: boo
 
 type ContactDto = OrganizationDto["contacts"][number];
 
-function ContactForm({ onOpenChange, organizationId, contact }: { open: boolean; onOpenChange: (o: boolean) => void; organizationId: string; contact?: ContactDto }) {
+function ContactForm({ onOpenChange, organizationId, contact, defaultLanguage = "DE" }: { open: boolean; onOpenChange: (o: boolean) => void; organizationId: string; contact?: ContactDto; defaultLanguage?: Lang }) {
   const qc = useQueryClient();
   const initial = React.useCallback(
     () => ({
@@ -170,6 +179,7 @@ function ContactForm({ onOpenChange, organizationId, contact }: { open: boolean;
       isActive: contact?.isActive ?? true,
       portalAccess: contact?.portalAccess ?? false,
       portalSeesAllCompanyTickets: contact?.portalSeesAllCompanyTickets ?? false,
+      language: (contact?.language ?? "") as Lang | "",
     }),
     [contact],
   );
@@ -190,6 +200,7 @@ function ContactForm({ onOpenChange, organizationId, contact }: { open: boolean;
         isActive: form.isActive,
         portalAccess: form.portalAccess,
         portalSeesAllCompanyTickets: form.portalAccess && form.portalSeesAllCompanyTickets,
+        language: form.language || null,
       };
       return contact ? apiFetch(`/api/v1/contacts/${contact.id}`, { method: "PATCH", body }) : apiFetch(`/api/v1/organizations/${organizationId}/contacts`, { method: "POST", body });
     },
@@ -218,8 +229,15 @@ function ContactForm({ onOpenChange, organizationId, contact }: { open: boolean;
         <Field label="Mobil">
           <Input value={form.mobile} onChange={(e) => set("mobile", e.target.value)} maxLength={50} />
         </Field>
-        <Field label="Funktion" className="sm:col-span-2">
+        <Field label="Funktion">
           <Input value={form.position} onChange={(e) => set("position", e.target.value)} maxLength={100} placeholder="z. B. IT-Leitung" />
+        </Field>
+        <Field label="Sprache" hint="Für E-Mails und das Kundenportal.">
+          <NativeSelect value={form.language} onChange={(e) => set("language", e.target.value as Lang | "")} aria-label="Sprache des Ansprechpartners">
+            <option value="">Wie der Kunde ({LANGUAGE_LABEL[defaultLanguage]})</option>
+            <option value="DE">Deutsch</option>
+            <option value="EN">Englisch</option>
+          </NativeSelect>
         </Field>
         <Field label="Notizen" className="sm:col-span-2">
           <Textarea value={form.notes} onChange={(e) => set("notes", e.target.value)} rows={2} maxLength={2000} />
@@ -262,7 +280,7 @@ function ContactForm({ onOpenChange, organizationId, contact }: { open: boolean;
   );
 }
 
-export function ContactDialog(props: { open: boolean; onOpenChange: (o: boolean) => void; organizationId: string; contact?: ContactDto }) {
+export function ContactDialog(props: { open: boolean; onOpenChange: (o: boolean) => void; organizationId: string; contact?: ContactDto; defaultLanguage?: Lang }) {
   const { open, onOpenChange } = props;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

@@ -440,7 +440,7 @@ export function TicketScreen({ number }: { number: number }) {
             )}
             aria-label="Zeiterfassung und Kunde"
           >
-            <AnalysisPanel ticket={data} onInsertQuestions={(html) => composerRef.current?.insertDraft(html)} />
+            <AnalysisPanel ticket={data} onInsertQuestions={(html) => composerRef.current?.insertDraft(html)} onCopilot={deleted ? undefined : () => composerRef.current?.openCopilot()} />
             {deleted ? null : <TimePanel ref={timeRef} ticket={data} />}
             <CustomerPanel ticket={data} />
             {deleted ? null : <SimilarPanel ticket={data} />}
@@ -461,6 +461,14 @@ export function TicketScreen({ number }: { number: number }) {
                   setDetailsOpen(false);
                   composerRef.current?.insertDraft(html);
                 }}
+                onCopilot={
+                  deleted
+                    ? undefined
+                    : () => {
+                        setDetailsOpen(false);
+                        composerRef.current?.openCopilot();
+                      }
+                }
               />
             </div>
             <div id="details-time" className="scroll-mt-2">{deleted ? null : <TimePanel ref={timeRef} ticket={data} />}</div>

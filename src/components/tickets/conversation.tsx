@@ -16,8 +16,10 @@ import { Avatar, ErrorNote, Skeleton } from "@/components/ui/misc";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/overlays";
 import type { SatisfactionRating, TicketStatus } from "@/generated/prisma/enums";
 import { ApiError, apiFetch } from "@/lib/client/api";
+import type { CopilotDraftDto } from "@/lib/client/ai";
 import { useReplyTemplates, useTicketMail } from "@/lib/client/mail";
-import { invalidateTicket, qk, useAddComment, useCan, useMentionable, type TicketDto, type TimelineDto } from "@/lib/client/queries";
+import { invalidateTicket, qk, showError, useAddComment, useCan, useMentionable, type TicketDto, type TimelineDto } from "@/lib/client/queries";
+import { LANGUAGE_LABEL, type Lang } from "@/lib/language";
 import { useWorkspace, type MailDraft } from "@/lib/client/store";
 import { PHONE_MEDIA_QUERY, useMediaQuery } from "@/lib/client/viewport";
 import { formatBytes, formatDate, formatDateTime, formatMinutes, formatRelative } from "@/lib/format";
@@ -27,6 +29,7 @@ import { formatSendAt, schedulePresets } from "@/lib/schedule-presets";
 import { cn } from "@/lib/utils";
 import type { CommentKind, CreateCommentInput } from "@/modules/tickets/schemas";
 import { AttachButton, AttachmentList, PendingFileChips, type PendingFile } from "./attachments";
+import { CopilotDraftButton, DraftInfo, RewriteMenu } from "./copilot";
 import { ForwardComposer } from "./forward-composer";
 import type { TypingKind } from "./presence";
 import { ScheduleDialog, ScheduledReplyCard, type ScheduledDraft } from "./scheduled-reply";
@@ -384,10 +387,15 @@ export type ComposerHandle = {
   insertDraft: (html: string, kind?: "PUBLIC_REPLY" | "INTERNAL_NOTE") => void;
   /** „Bearbeiten“ einer geplanten Antwort: Text, Empfänger und Anhänge zurück in den Editor (öffentliche Antwort). */
   loadScheduled: (draft: ScheduledDraft) => void;
+  /** Öffnet die Optionen „Entwurf mit KI“ (öffentliche Antwort) – z. B. aus dem Panel „KI-Analyse“. */
+  openCopilot: () => void;
 };
 
-/** Menü „Vorlage“ in der Werkzeugleiste: fügt den Text einer Antwortvorlage an der Schreibmarke ein. */
-function TemplateMenu({ templates, onInsert }: { templates: { id: string; name: string; bodyHtml: string }[]; onInsert: (html: string) => void }) {
+/**
+ * Menü „Vorlage“ in der Werkzeugleiste: fügt den Text einer Antwortvorlage an der Schreibmarke ein – in der Sprache der
+ * E-Mail (englische Fassung, falls vorhanden; sonst die deutsche).
+ */
+function TemplateMenu({ templates, language, onInsert }: { templates: { id: string; name: string; bodyHtml: string; bodyHtmlEn: string | null }[]; language: Lang; onInsert: (html: string) => void }) {
   // Erst einfügen, wenn das Menü geschlossen ist – sonst holt das Menü den Fokus aus dem Editor zurück.
   const pending = React.useRef<string | null>(null);
   return (
@@ -407,12 +415,16 @@ function TemplateMenu({ templates, onInsert }: { templates: { id: string; name: 
           pending.current = null;
         }}
       >
-        <DropdownMenuLabel>Antwortvorlage einfügen</DropdownMenuLabel>
-        {templates.map((t) => (
-          <DropdownMenuItem key={t.id} onSelect={() => (pending.current = t.bodyHtml)}>
-            <span className="truncate">{t.name}</span>
-          </DropdownMenuItem>
-        ))}
+        <DropdownMenuLabel>Antwortvorlage einfügen{language === "EN" ? " (englisch, sonst deutsch)" : ""}</DropdownMenuLabel>
+        {templates.map((t) => {
+          const english = language === "EN" && Boolean(t.bodyHtmlEn);
+          return (
+            <DropdownMenuItem key={t.id} onSelect={() => (pending.current = english ? t.bodyHtmlEn! : t.bodyHtml)}>
+              <span className="min-w-0 flex-1 truncate">{t.name}</span>
+              {language === "EN" ? <span className="shrink-0 text-[10px] text-ink-3">{english ? "EN" : "DE"}</span> : null}
+            </DropdownMenuItem>
+          );
+        })}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -476,6 +488,32 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto; on
     return [...known.values()];
   }, [info?.suggestions, info?.defaultTo]);
   const showCc = ccOpen || cc.length > 0;
+  // Sprache der E-Mail: die des ersten Empfängers, der Ansprechpartner des Kunden ist – sonst die des Ansprechpartners
+  // des Tickets (wie beim Senden). Betreff-Präfix, Signatur und Vorlagen folgen ihr.
+  const mailLanguage: Lang = (info && (to.map((a) => info.language.byAddress[a.toLowerCase()]).find(Boolean) ?? info.language.fallback)) || "DE";
+  const subjectPreview = info?.language.previews[mailLanguage].subject ?? info?.subjectPreview ?? "";
+  const signaturePreviewHtml = info?.language.previews[mailLanguage].signatureHtml ?? info?.signaturePreviewHtml ?? "";
+
+  // ── Copilot (nur öffentliche Antworten) ──
+  const [copilotOpen, setCopilotOpen] = React.useState(false);
+  const [lastDraft, setLastDraft] = React.useState<{ draft: CopilotDraftDto; inserted: boolean } | null>(null);
+  const applyDraft = async (result: CopilotDraftDto) => {
+    const editor = editorRef.current;
+    if (html.trim() && editor && !editor.isEmpty()) {
+      const ok = await confirm({
+        title: "Text im Editor durch den Entwurf ersetzen?",
+        description: "Ihr bisheriger Text geht dabei verloren. Ohne Ersetzen bleibt Ihr Text stehen – den Entwurf können Sie unter dem Editor einfügen.",
+        confirmLabel: "Text ersetzen",
+      });
+      if (!ok) {
+        setLastDraft({ draft: result, inserted: false });
+        return;
+      }
+    }
+    editorRef.current?.setHtml(result.draftHtml);
+    setLastDraft({ draft: result, inserted: true });
+    toast.success("Entwurf eingefügt – bitte prüfen und selbst senden");
+  };
 
   const updateMail = (patch: MailDraft) => {
     setError(null);
@@ -542,6 +580,13 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto; on
       setExpanded(true);
       // Der Editor übernimmt den Inhalt nur beim Aufbau: neu aufbauen lassen.
       setEditorKey((k) => k + 1);
+    },
+    openCopilot: () => {
+      if (closed) return;
+      setKind("PUBLIC_REPLY");
+      setExpanded(true);
+      // Erst nach dem Aufbau der Werkzeugleiste öffnen (eingeklappter Editor auf dem Smartphone).
+      requestAnimationFrame(() => requestAnimationFrame(() => setCopilotOpen(true)));
     },
   }));
 
@@ -614,6 +659,7 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto; on
     setMailDraft(ticket.number, null);
     setCcOpen(false);
     setExpanded(false);
+    setLastDraft(null);
     reportTyping(false);
   }
 
@@ -666,7 +712,9 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto; on
 
   const submitLabel = internal ? "Notiz speichern" : kind === "CUSTOMER_MESSAGE" ? "Nachricht erfassen" : sendMail ? "Antwort senden" : "Antwort dokumentieren";
   const submitTitle = sendMail ? `Im Ticket speichern und per E-Mail an ${summarizeRecipients(to) || "die Empfänger"} senden (Strg+Enter)` : isPublic ? "Im Ticket dokumentieren, ohne E-Mail (Strg+Enter)" : "Strg+Enter";
-  const hasSignature = Boolean(info?.signaturePreviewHtml);
+  const hasSignature = Boolean(signaturePreviewHtml);
+  const canEditContact = useCan("customer.write");
+  const languageMismatch = info?.language.detected && info.language.detected !== mailLanguage && info.language.contactId ? info.language.detected : null;
 
   if (collapsed) {
     return (
@@ -801,8 +849,15 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto; on
                 ) : null}
                 <span className="pt-0.5 text-[12px] text-ink-3">Betreff</span>
                 <div className="flex min-w-0 flex-wrap items-center gap-x-3 pt-0.5 text-[12px]">
-                  <span className="min-w-0 flex-[1_1_12rem] truncate text-ink-2" title={info.subjectPreview}>
-                    {info.subjectPreview}
+                  <span className="min-w-0 flex-[1_1_12rem] truncate text-ink-2" title={subjectPreview} data-testid="subject-preview">
+                    {subjectPreview}
+                  </span>
+                  <span
+                    className="shrink-0 rounded bg-surface-2 px-1.5 py-px text-[11px] font-medium text-ink-2"
+                    data-mail-language={mailLanguage}
+                    title={`Sprache der E-Mail (Betreff-Präfix, Signatur, Vorlagen): ${LANGUAGE_LABEL[mailLanguage]} – ${info.language.source === "contact" ? "eingestellt am Ansprechpartner" : info.language.source === "organization" ? "Standardsprache des Kunden" : "Standard"}`}
+                  >
+                    {LANGUAGE_LABEL[mailLanguage]}
                   </span>
                   {hasSignature ? (
                     <button type="button" onClick={() => setSignatureOpen((o) => !o)} aria-expanded={signatureOpen} className="inline-flex shrink-0 items-center gap-0.5 rounded text-ink-2 hover:text-ink">
@@ -816,8 +871,30 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto; on
                   <div className="col-span-2 mt-1.5 mb-1 rounded-md border border-dashed border-line-strong px-2.5 py-2" role="region" aria-label="Vorschau der Signatur">
                     <p className="mb-1 text-[11px] text-ink-3">Diese Signatur setzt der ServiceDesk beim Senden unter Ihren Text:</p>
                     {/* Vom Server bereinigt (Signatur des Postfachs mit den Angaben des angemeldeten Benutzers). */}
-                    <div className="rich-text scroll-thin max-h-32 overflow-y-auto text-[12px] text-ink-2" dangerouslySetInnerHTML={{ __html: info.signaturePreviewHtml }} />
+                    <div className="rich-text scroll-thin max-h-32 overflow-y-auto text-[12px] text-ink-2" dangerouslySetInnerHTML={{ __html: signaturePreviewHtml }} />
                   </div>
+                ) : null}
+                {languageMismatch ? (
+                  <p className="col-span-2 mt-1 text-[11px] text-ink-3" data-testid="language-hint">
+                    Die letzte Nachricht des Kunden ist vermutlich {languageMismatch === "EN" ? "englisch" : "deutsch"}; die E-Mail geht auf {LANGUAGE_LABEL[mailLanguage]} hinaus.{" "}
+                    {canEditContact ? (
+                      <button
+                        type="button"
+                        className="font-medium text-accent hover:underline"
+                        onClick={() =>
+                          void apiFetch(`/api/v1/contacts/${info.language.contactId}`, { method: "PATCH", body: { language: languageMismatch } })
+                            .then(() => {
+                              toast.success(`Ansprechpartner auf ${LANGUAGE_LABEL[languageMismatch]} gestellt`);
+                              void mailInfo.refetch();
+                              void qc.invalidateQueries({ queryKey: ["ticket-copilot"] });
+                            })
+                            .catch(showError)
+                        }
+                      >
+                        Ansprechpartner auf {LANGUAGE_LABEL[languageMismatch]} stellen
+                      </button>
+                    ) : null}
+                  </p>
                 ) : null}
               </div>
             ) : null}
@@ -835,7 +912,14 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto; on
           mentionCandidates={internal ? (mentionable.data ?? []) : null}
           toolbarExtra={
             <>
-              {isPublic && templates.data?.length ? <TemplateMenu templates={templates.data} onInsert={(templateHtml) => editorRef.current?.insertHtml(templateHtml)} /> : null}
+              {isPublic && templates.data?.length ? <TemplateMenu templates={templates.data} language={mailLanguage} onInsert={(templateHtml) => editorRef.current?.insertHtml(templateHtml)} /> : null}
+              {/* Copilot nur für öffentliche Antworten – interne Notizen gehen nie an einen KI-Anbieter. */}
+              {isPublic && !closed ? (
+                <>
+                  <CopilotDraftButton ticketNumber={ticket.number} open={copilotOpen} onOpenChange={setCopilotOpen} onDraft={(result) => void applyDraft(result)} />
+                  <RewriteMenu ticketNumber={ticket.number} editorRef={editorRef} />
+                </>
+              ) : null}
               {onMacro && !closed ? (
                 <button type="button" onClick={onMacro} title="Makro anwenden (M)" aria-label="Makro anwenden (Editor)" className="ml-1 flex h-7 items-center gap-1 rounded px-1.5 text-[12px] text-ink-2 hover:bg-black/5 hover:text-ink dark:hover:bg-white/10 pointer-coarse:h-10">
                   <Zap className="size-3.5" /> Makro
@@ -888,6 +972,18 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto; on
         />
         <PendingFileChips files={files} onRemove={removeFile} />
       </div>
+      {isPublic && !forwarding && lastDraft ? (
+        <DraftInfo
+          ticketNumber={ticket.number}
+          draft={lastDraft.draft}
+          inserted={lastDraft.inserted}
+          onDismiss={() => setLastDraft(null)}
+          onInsert={() => {
+            editorRef.current?.setHtml(`${html}${lastDraft.draft.draftHtml}`);
+            setLastDraft({ ...lastDraft, inserted: true });
+          }}
+        />
+      ) : null}
       {isPublic ? <ScheduleDialog open={scheduleOpen} onOpenChange={setScheduleOpen} onSchedule={(at) => void schedule(at)} pending={scheduling} /> : null}
       {error && !forwarding ? <ErrorNote error={error} className="mt-1.5" /> : null}
       {isPublic && !forwarding ? (

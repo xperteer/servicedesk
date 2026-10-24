@@ -26,8 +26,10 @@ import {
 } from "@/lib/client/mail";
 import { showError, useCan, useMeta } from "@/lib/client/queries";
 import { formatDateTime, formatRelative } from "@/lib/format";
+import type { Lang } from "@/lib/language";
 import { cn } from "@/lib/utils";
 import { ForwardTargetsPanel } from "./forward-targets-admin";
+import { EnglishFallbackNote, LanguageTabs } from "./language-tabs";
 import { SurveyPanel } from "./survey-admin";
 import { bodyRow, headRow, Panel, th } from "./shared";
 
@@ -209,41 +211,49 @@ function MailboxPanel({ settings, status }: { settings: MailSettingsDto; status:
 
 // ───────────────────────────── Signatur ─────────────────────────────
 
+type ByLang = Record<Lang, string>;
+
 function SignaturePanel({ settings }: { settings: MailSettingsDto }) {
   const me = useMeta().data?.me;
   const update = useUpdateMailSettings();
   const editorRef = React.useRef<RichTextEditorHandle>(null);
-  const [html, setHtml] = React.useState(settings.signatureHtml ?? "");
-  const [saved, setSaved] = React.useState(settings.signatureHtml ?? "");
-  const dirty = html !== saved;
+  const [lang, setLang] = React.useState<Lang>("DE");
+  const stored: ByLang = { DE: settings.signatureHtml ?? "", EN: settings.signatureHtmlEn ?? "" };
+  const [html, setHtml] = React.useState<ByLang>(stored);
+  const [saved, setSaved] = React.useState<ByLang>(stored);
+  const dirty = html.DE !== saved.DE || html.EN !== saved.EN;
+  const current = html[lang];
   // Vorschau mit den Angaben des angemeldeten Benutzers – wie der Server sie beim Senden einsetzt.
   const preview = React.useMemo(() => {
     const values: Record<string, string> = { "agent.name": escapeHtml(me?.name ?? ""), "agent.email": escapeHtml(me?.email ?? "") };
-    return html.replace(/\{\{\s*(agent\.name|agent\.email)\s*\}\}/g, (_match, key: string) => values[key] ?? "");
-  }, [html, me?.name, me?.email]);
+    return current.replace(/\{\{\s*(agent\.name|agent\.email)\s*\}\}/g, (_match, key: string) => values[key] ?? "");
+  }, [current, me?.name, me?.email]);
 
   const save = () =>
     update.mutate(
-      { signatureHtml: html || null },
+      { signatureHtml: html.DE || null, signatureHtmlEn: html.EN || null },
       {
         onSuccess: () => {
           setSaved(html);
-          toast.success(html ? "Signatur gespeichert" : "Signatur entfernt");
+          toast.success(html.DE || html.EN ? "Signatur gespeichert" : "Signatur entfernt");
         },
       },
     );
 
   return (
-    <Panel title="Signatur" description="Steht unter jeder per E-Mail gesendeten Antwort. Im Ticket bleibt die Antwort ohne Signatur gespeichert.">
+    <Panel title="Signatur" description="Steht unter jeder per E-Mail gesendeten Antwort – in der Sprache des Empfängers. Im Ticket bleibt die Antwort ohne Signatur gespeichert.">
       <div className="grid gap-4 px-4 py-3.5 lg:grid-cols-2">
         <div className="min-w-0">
+          <LanguageTabs value={lang} onChange={setLang} hasEnglish={Boolean(html.EN.replace(/<[^>]*>/g, "").trim())} label="Sprache der Signatur" />
+          {lang === "EN" ? <EnglishFallbackNote>Optional. Ohne englische Fassung erhalten englischsprachige Empfänger die deutsche Signatur.</EnglishFallbackNote> : null}
           <div className={editorBox}>
             <RichTextEditor
+              key={lang}
               ref={editorRef}
-              ariaLabel="Signatur"
-              initialHtml={settings.signatureHtml ?? ""}
-              placeholder="Mit freundlichen Grüßen …"
-              onChange={setHtml}
+              ariaLabel={lang === "EN" ? "Signatur (englisch)" : "Signatur"}
+              initialHtml={html[lang]}
+              placeholder={lang === "EN" ? "Kind regards …" : "Mit freundlichen Grüßen …"}
+              onChange={(value) => setHtml((h) => ({ ...h, [lang]: value }))}
               onSubmit={() => dirty && save()}
               minHeight={120}
               toolbarExtra={
@@ -277,9 +287,16 @@ function SignaturePanel({ settings }: { settings: MailSettingsDto }) {
           </div>
         </div>
         <div className="min-w-0">
-          <p className="mb-1 text-[12px] font-medium text-ink-2">Vorschau mit Ihren Angaben{me ? ` (${me.name})` : ""}</p>
+          <p className="mb-1 text-[12px] font-medium text-ink-2">
+            Vorschau mit Ihren Angaben{me ? ` (${me.name})` : ""}
+            {lang === "EN" ? " – englisch" : ""}
+          </p>
           <div className="min-h-[7.5rem] rounded-lg border border-dashed border-line-strong px-3 py-2.5">
-            {preview ? <RichTextPreview html={preview} ariaLabel="Vorschau der Signatur" /> : <p className="text-ink-3">Keine Signatur – E-Mails enden mit dem Text der Antwort.</p>}
+            {preview ? (
+              <RichTextPreview html={preview} ariaLabel="Vorschau der Signatur" />
+            ) : (
+              <p className="text-ink-3">{lang === "EN" && html.DE ? "Keine englische Fassung – englischsprachige Empfänger erhalten die deutsche Signatur." : "Keine Signatur – E-Mails enden mit dem Text der Antwort."}</p>
+            )}
           </div>
         </div>
       </div>
@@ -297,29 +314,36 @@ const ACK_PLACEHOLDER_LABEL: Record<string, string> = {
   "{{sla.businessHours}}": "+ Geschäftszeiten",
 };
 
+const textOf = (html: string) => html.replace(/<[^>]*>/g, "").trim();
+
 function AcknowledgementPanel({ settings }: { settings: MailSettingsDto }) {
   const ack = settings.acknowledgement;
   const confirm = useConfirm();
   const update = useUpdateMailSettings();
   const editorRef = React.useRef<RichTextEditorHandle>(null);
-  // Noch kein Text gespeichert: Der Vorschlag steht im Editor und wird beim Speichern bzw. Einschalten übernommen.
-  const [html, setHtml] = React.useState(ack.bodyHtml ?? ack.defaultBodyHtml);
-  const [saved, setSaved] = React.useState(ack.bodyHtml ?? "");
-  const dirty = html !== saved;
-  const empty = html.replace(/<[^>]*>/g, "").trim() === "";
+  const [lang, setLang] = React.useState<Lang>("DE");
+  const [editorKey, setEditorKey] = React.useState(0);
+  // Noch kein deutscher Text gespeichert: Der Vorschlag steht im Editor und wird beim Speichern bzw. Einschalten übernommen.
+  // Die englische Fassung ist optional und beginnt leer (Vorschlag auf Knopfdruck).
+  const [html, setHtml] = React.useState<ByLang>({ DE: ack.bodyHtml ?? ack.defaultBodyHtml, EN: ack.bodyHtmlEn ?? "" });
+  const [saved, setSaved] = React.useState<ByLang>({ DE: ack.bodyHtml ?? "", EN: ack.bodyHtmlEn ?? "" });
+  const dirty = html.DE !== saved.DE || html.EN !== saved.EN;
+  const empty = textOf(html.DE) === "";
+  const current = html[lang];
+  const example = lang === "EN" ? ack.exampleEn : ack.example;
   const preview = React.useMemo(() => {
-    const values: Record<string, string> = Object.fromEntries(Object.entries(ack.example.values).map(([key, value]) => [key, escapeHtml(value)]));
+    const values: Record<string, string> = Object.fromEntries(Object.entries(example.values).map(([key, value]) => [key, escapeHtml(value)]));
     // Vorschau mit SLA: Der Abschnitt {{#sla}} … {{/sla}} erscheint (ohne Marken).
-    return html.replace(/\{\{\s*[#/]sla\s*\}\}/g, "").replace(/\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/g, (match, key: string) => values[key] ?? match);
-  }, [html, ack.example.values]);
+    return current.replace(/\{\{\s*[#/]sla\s*\}\}/g, "").replace(/\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/g, (match, key: string) => values[key] ?? match);
+  }, [current, example.values]);
 
   const save = () =>
     update.mutate(
-      { acknowledgementHtml: html || null },
+      { acknowledgementHtml: html.DE || null, acknowledgementHtmlEn: textOf(html.EN) ? html.EN : null },
       {
         onSuccess: (result) => {
           // Vergleichsstand ist der Editor-Inhalt (der Server gibt dasselbe bereinigt und ggf. anders formatiert zurück).
-          setSaved(result.acknowledgement.bodyHtml ? html : "");
+          setSaved({ DE: result.acknowledgement.bodyHtml ? html.DE : "", EN: result.acknowledgement.bodyHtmlEn ? html.EN : "" });
           toast.success(result.acknowledgement.bodyHtml ? "Text der Eingangsbestätigung gespeichert" : "Text der Eingangsbestätigung entfernt");
         },
       },
@@ -342,7 +366,7 @@ function AcknowledgementPanel({ settings }: { settings: MailSettingsDto }) {
     );
     if (!ok) return;
     const withText = enable && dirty;
-    update.mutate(withText ? { acknowledgementEnabled: true, acknowledgementHtml: html } : { acknowledgementEnabled: enable }, {
+    update.mutate(withText ? { acknowledgementEnabled: true, acknowledgementHtml: html.DE, acknowledgementHtmlEn: textOf(html.EN) ? html.EN : null } : { acknowledgementEnabled: enable }, {
       onSuccess: () => {
         if (withText) setSaved(html);
         toast.success(enable ? "Eingangsbestätigung eingeschaltet" : "Eingangsbestätigung ausgeschaltet");
@@ -352,7 +376,7 @@ function AcknowledgementPanel({ settings }: { settings: MailSettingsDto }) {
   };
 
   return (
-    <Panel title="Eingangsbestätigung" description="Bestätigt dem Absender automatisch den Eingang, wenn aus seiner E-Mail ein neues Ticket entsteht.">
+    <Panel title="Eingangsbestätigung" description="Bestätigt dem Absender automatisch den Eingang, wenn aus seiner E-Mail ein neues Ticket entsteht – in seiner Sprache, falls eine englische Fassung hinterlegt ist.">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line px-4 py-3">
         <span className={cn("inline-flex h-5 items-center rounded px-1.5 text-[11px] font-medium", ack.enabled ? "bg-ok-soft text-ok" : "bg-surface-2 text-ink-2")}>{ack.enabled ? "Eingeschaltet" : "Ausgeschaltet"}</span>
         <span className="text-ink-2">{ack.enabled ? "Neue Tickets aus E-Mails werden automatisch bestätigt." : "Absender erhalten keine automatische Bestätigung."}</span>
@@ -364,17 +388,37 @@ function AcknowledgementPanel({ settings }: { settings: MailSettingsDto }) {
         <li>Nur für neue Tickets aus E-Mails von Absendern, die einem Kunden zugeordnet sind – nicht für Antworten auf bestehende Tickets, nicht für „Nicht zugeordnet“ und nie für automatische Nachrichten.</li>
         <li>Höchstens eine Bestätigung je E-Mail-Adresse in {ack.intervalMinutes} Minuten (Schutz vor E-Mail-Schleifen).</li>
         <li>Im Ticket steht sie als „Eingangsbestätigung“. Sie zählt nicht als erste Antwort; Status und SLA-Fristen bleiben unverändert.</li>
+        <li>Sprache: die des Ansprechpartners (sonst die Standardsprache des Kunden). Englisch nur mit englischer Fassung – sonst geht die deutsche hinaus, mit „AW:“ im Betreff.</li>
       </ul>
       <div className="grid gap-4 px-4 py-3.5 lg:grid-cols-2">
         <div className="min-w-0">
+          <LanguageTabs value={lang} onChange={setLang} hasEnglish={textOf(html.EN) !== ""} label="Sprache der Eingangsbestätigung" />
+          {lang === "EN" ? (
+            <EnglishFallbackNote>
+              Optional. Ohne englische Fassung erhalten englischsprachige Absender die deutsche Bestätigung.{" "}
+              {textOf(html.EN) === "" ? (
+                <button
+                  type="button"
+                  className="font-medium text-accent hover:underline"
+                  onClick={() => {
+                    setHtml((h) => ({ ...h, EN: ack.defaultBodyHtmlEn }));
+                    setEditorKey((k) => k + 1);
+                  }}
+                >
+                  Englischen Vorschlag einfügen
+                </button>
+              ) : null}
+            </EnglishFallbackNote>
+          ) : null}
           <div className={editorBox}>
             <RichTextEditor
+              key={`${lang}-${editorKey}`}
               ref={editorRef}
-              ariaLabel="Text der Eingangsbestätigung"
-              initialHtml={ack.bodyHtml ?? ack.defaultBodyHtml}
-              placeholder="Guten Tag, vielen Dank für Ihre Nachricht …"
-              onChange={setHtml}
-              onSubmit={() => dirty && save()}
+              ariaLabel={lang === "EN" ? "Text der Eingangsbestätigung (englisch)" : "Text der Eingangsbestätigung"}
+              initialHtml={html[lang]}
+              placeholder={lang === "EN" ? "Hello, thank you for your message …" : "Guten Tag, vielen Dank für Ihre Nachricht …"}
+              onChange={(value) => setHtml((h) => ({ ...h, [lang]: value }))}
+              onSubmit={() => dirty && !empty && save()}
               minHeight={160}
               toolbarExtra={
                 <span className="ml-1 flex flex-wrap items-center gap-1">
@@ -398,10 +442,10 @@ function AcknowledgementPanel({ settings }: { settings: MailSettingsDto }) {
             Platzhalter: <code className="rounded bg-surface-2 px-1 font-mono">{"{{ticket.number}}"}</code> für die Ticketnummer (wie im Betreff),{" "}
             <code className="rounded bg-surface-2 px-1 font-mono">{"{{ticket.subject}}"}</code> für den Betreff des Tickets,{" "}
             <code className="rounded bg-surface-2 px-1 font-mono">{"{{contact.name}}"}</code> für den Namen des Ansprechpartners,{" "}
-            <code className="rounded bg-surface-2 px-1 font-mono">{"{{sla.firstResponse}}"}</code> und <code className="rounded bg-surface-2 px-1 font-mono">{"{{sla.businessHours}}"}</code> für Reaktionszeit und Geschäftszeiten aus der SLA-Richtlinie des Tickets (z. B. „4 Stunden“, „Mo–Fr 8:00–17:00 Uhr“). Was zwischen{" "}
+            <code className="rounded bg-surface-2 px-1 font-mono">{"{{sla.firstResponse}}"}</code> und <code className="rounded bg-surface-2 px-1 font-mono">{"{{sla.businessHours}}"}</code> für Reaktionszeit und Geschäftszeiten aus der SLA-Richtlinie des Tickets (z. B. „4 Stunden“, „Mo–Fr 8:00–17:00 Uhr“ – in der englischen Fassung „4 hours“, „Mon–Fri 8:00–17:00“). Was zwischen{" "}
             <code className="rounded bg-surface-2 px-1 font-mono">{"{{#sla}}"}</code> und <code className="rounded bg-surface-2 px-1 font-mono">{"{{/sla}}"}</code> steht, entfällt bei Tickets ohne SLA. Die Signatur wird nicht angehängt – Gruß und Absender gehören in den Text.
           </p>
-          {!ack.bodyHtml ? <p className="mt-1 text-[12px] text-ink-3">Im Editor steht ein Vorschlag. Er wird erst mit „Text speichern“ oder beim Einschalten übernommen.</p> : null}
+          {!ack.bodyHtml && lang === "DE" ? <p className="mt-1 text-[12px] text-ink-3">Im Editor steht ein Vorschlag. Er wird erst mit „Text speichern“ oder beim Einschalten übernommen.</p> : null}
           <ErrorNote error={update.error} className="mt-2" />
           <div className="mt-3 flex items-center gap-2">
             <Button variant="primary" disabled={!dirty || empty || update.isPending} onClick={save}>
@@ -411,12 +455,16 @@ function AcknowledgementPanel({ settings }: { settings: MailSettingsDto }) {
           </div>
         </div>
         <div className="min-w-0">
-          <p className="mb-1 text-[12px] font-medium text-ink-2">Vorschau mit Beispielwerten</p>
-          <div className="rounded-lg border border-dashed border-line-strong px-3 py-2.5">
+          <p className="mb-1 text-[12px] font-medium text-ink-2">Vorschau mit Beispielwerten{lang === "EN" ? " – englisch" : ""}</p>
+          <div className="rounded-lg border border-dashed border-line-strong px-3 py-2.5" data-testid="ack-preview">
             <p className="mb-2 border-b border-line pb-2 text-[12px] text-ink-2">
-              <span className="text-ink-3">Betreff:</span> {ack.example.subject}
+              <span className="text-ink-3">Betreff:</span> {lang === "EN" && textOf(html.EN) === "" ? ack.example.subject : example.subject}
             </p>
-            {empty ? <p className="text-ink-3">Kein Text.</p> : <RichTextPreview html={preview} ariaLabel="Vorschau der Eingangsbestätigung" />}
+            {textOf(current) === "" ? (
+              <p className="text-ink-3">{lang === "EN" ? "Keine englische Fassung – englischsprachige Absender erhalten die deutsche Bestätigung." : "Kein Text."}</p>
+            ) : (
+              <RichTextPreview html={preview} ariaLabel="Vorschau der Eingangsbestätigung" />
+            )}
           </div>
         </div>
       </div>
@@ -445,10 +493,12 @@ function TemplateForm({ template, nextSortOrder, onClose }: { template?: ReplyTe
   const qc = useQueryClient();
   const [name, setName] = React.useState(template?.name ?? "");
   const [bodyHtml, setBodyHtml] = React.useState(template?.bodyHtml ?? "");
+  const [bodyHtmlEn, setBodyHtmlEn] = React.useState(template?.bodyHtmlEn ?? "");
+  const [lang, setLang] = React.useState<Lang>("DE");
   const [isActive, setIsActive] = React.useState(template?.isActive ?? true);
   const save = useMutation({
     mutationFn: () => {
-      const body: ReplyTemplatePatch = { name: name.trim(), bodyHtml, isActive, ...(template ? {} : { sortOrder: nextSortOrder }) };
+      const body: ReplyTemplatePatch = { name: name.trim(), bodyHtml, bodyHtmlEn: textOf(bodyHtmlEn) ? bodyHtmlEn : null, isActive, ...(template ? {} : { sortOrder: nextSortOrder }) };
       return template ? apiFetch(`/api/v1/admin/reply-templates/${template.id}`, { method: "PATCH", body }) : apiFetch("/api/v1/admin/reply-templates", { method: "POST", body });
     },
     onSuccess: () => {
@@ -470,8 +520,16 @@ function TemplateForm({ template, nextSortOrder, onClose }: { template?: ReplyTe
       </Field>
       <div>
         <p className="mb-1 text-[12px] font-medium text-ink-2">Text</p>
+        <LanguageTabs value={lang} onChange={setLang} hasEnglish={textOf(bodyHtmlEn) !== ""} label="Sprache der Vorlage" />
+        {lang === "EN" ? (
+          <EnglishFallbackNote>Optional. Im Antwort-Editor und in Erinnerungen von Regeln gilt die englische Fassung für englischsprachige Ansprechpartner; ohne sie die deutsche.</EnglishFallbackNote>
+        ) : null}
         <div className={editorBox}>
-          <RichTextEditor ariaLabel="Text der Vorlage" initialHtml={template?.bodyHtml ?? ""} placeholder="Text, der in die Antwort eingefügt wird …" onChange={setBodyHtml} minHeight={160} />
+          {lang === "DE" ? (
+            <RichTextEditor key="DE" ariaLabel="Text der Vorlage" initialHtml={bodyHtml} placeholder="Text, der in die Antwort eingefügt wird …" onChange={setBodyHtml} minHeight={160} />
+          ) : (
+            <RichTextEditor key="EN" ariaLabel="Text der Vorlage (englisch)" initialHtml={bodyHtmlEn} placeholder="Text inserted into the reply …" onChange={setBodyHtmlEn} minHeight={160} />
+          )}
         </div>
       </div>
       <label className="flex items-center gap-2">
@@ -550,6 +608,11 @@ function TemplatesPanel() {
                 </td>
                 <td className="max-w-56 truncate pr-3 font-medium" title={t.name}>
                   {t.name}
+                  {t.bodyHtmlEn ? (
+                    <span className="ml-1.5 rounded bg-surface-2 px-1 py-px text-[10px] font-medium text-ink-2" title="Mit englischer Fassung">
+                      EN
+                    </span>
+                  ) : null}
                 </td>
                 <td className="max-w-0 truncate pr-3 text-[12px] text-ink-2">{excerpt(t.bodyHtml)}</td>
                 <td>
