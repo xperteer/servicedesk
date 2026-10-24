@@ -221,7 +221,9 @@ email?: {
 ```ts
 // eingegangene E-Mail (Kundennachricht; bei einem Unzustellbarkeitsbericht eine interne Systemnotiz;
 // bei der Antwort eines Weiterleitungsempfängers eine interne Nachricht mit forward: true)
-{ direction: "INBOUND"; messageId: string; subject: string; from: MailAddress; to: MailAddress[]; cc: MailAddress[]; receivedAt: string | null; forward: boolean }
+{ direction: "INBOUND"; messageId: string; subject: string; from: MailAddress; to: MailAddress[]; cc: MailAddress[]; receivedAt: string | null; forward: boolean;
+  // von einem Mitarbeiter weitergeleitete E-Mail eines Kunden (MAIL.md, Abschnitt 6.11): from ist dann der ursprüngliche Absender
+  forwardedBy: null | { staffName: string; staffEmail: string; originalFrom: MailAddress | null; originalSentAt: string | null; originalSubject: string | null } }
 
 // per E-Mail gesendete öffentliche Antwort bzw. automatische Eingangsbestätigung
 {
@@ -262,7 +264,15 @@ Jede Nachricht trägt außerdem `forward`: `null` – oder bei Weiterleitungen `
   attempts: number; lastError: string | null; nextAttemptAt: string | null;
   ticket: null | { id: string; number: number; subject: string; status: TicketStatus; organization: { id: string; name: string } };
   commentId: string | null;
-  suggestions: null | {            // nur für eingegangene E-Mails ohne Ticket
+  forwardOrigin: null | {          // Eingang: erkannte Weiterleitung eines Mitarbeiters (MAIL.md, Abschnitt 6.11)
+    staffName: string; staffEmail: string;
+    from: MailAddress | null;      // ursprünglicher Absender (null: keine gültige Adresse im Kopf, dann steht er in fromText)
+    fromText: string; sentAt: string | null; subject: string | null;
+    verified: boolean;             // Absender (Mitarbeiter) von Exchange bestätigt
+    verification: string;          // Ergebnis der Absenderprüfung in Worten
+    assignable: boolean;           // true: Vorschläge und Zuordnung gelten dem ursprünglichen Absender
+  };
+  suggestions: null | {            // nur für eingegangene E-Mails ohne Ticket (bei assignable: für den ursprünglichen Absender)
     senderDomain: string;
     senderDomainIsPublic: boolean; // Freemail-Domain: kann keinem Kunden als Domain hinterlegt werden
     organizations: { id: string; name: string; isActive: boolean; match: "contact" | "domain"; contact: { id: string; name: string; isActive: boolean } | null }[];
@@ -286,6 +296,7 @@ Fehler: 404 `not_found` (unbekannt oder außerhalb des eigenen Umfangs).
     statusReason: string | null;   // z. B. "Der Absender ist keinem Kunden zugeordnet.", "Automatisch erzeugte Nachricht (Auto-Submitted: auto-replied)"
     attempts: number;              // nur bei FAILED von Belang: bisherige Verarbeitungsversuche (höchstens 5)
     nextAttemptAt: string | null;  // nächster automatischer Versuch; null = keiner mehr
+    originalFrom: MailAddress | null; // von einem Mitarbeiter weitergeleitet (Absender bestätigt): der ursprüngliche Absender
   }[];
   nextCursor: string | null;
 }
@@ -306,7 +317,7 @@ Fehler: 403 `forbidden` (kein Zuordnungsrecht), 400 `validation` (unbekannter `s
 }
 ```
 
-Ohne `contactId` und `newContact` wird ein aktiver Ansprechpartner des Kunden mit der Absenderadresse verwendet, falls es ihn gibt; sonst bleibt das Ticket ohne Ansprechpartner. Die Anhänge werden bei der Zuordnung aus dem Postfach geholt; existiert die E-Mail dort nicht mehr, entsteht das Ticket aus dem gespeicherten Text mit einem sichtbaren Hinweis.
+Ohne `contactId` und `newContact` wird ein aktiver Ansprechpartner des Kunden mit der Absenderadresse verwendet, falls es ihn gibt; sonst bleibt das Ticket ohne Ansprechpartner. Bei einer Weiterleitung eines Mitarbeiters mit `forwardOrigin.assignable` ist „Absender“ in allen Fällen der ursprüngliche Absender (Adresse, Domain, neuer Ansprechpartner); seine Nachricht wird Kundennachricht, der Text des Mitarbeiters interne Notiz (MAIL.md, Abschnitt 6.11). Die Anhänge werden bei der Zuordnung aus dem Postfach geholt; existiert die E-Mail dort nicht mehr, entsteht das Ticket aus dem gespeicherten Text mit einem sichtbaren Hinweis.
 
 Antwort 200:
 
@@ -442,12 +453,13 @@ Adressen werden klein geschrieben; ungültige Adresse oder das Support-Postfach:
     defaultBodyHtml: string;        // Vorschlag für den ersten Text
     placeholders: string[];         // ["{{ticket.number}}", "{{ticket.subject}}", "{{contact.name}}"]
     intervalMinutes: number;        // höchstens eine Bestätigung je Empfängeradresse in diesem Zeitraum (60)
+    staffForwards: boolean;         // auch für Tickets aus Weiterleitungen von Mitarbeitern (an den ursprünglichen Absender); Standard: false
     example: { values: Record<string, string>; subject: string }; // Beispielwerte (Platzhalter ohne Klammern → Wert) und Betreff für die Vorschau
   };
 }
 ```
 
-`PATCH` nimmt eine beliebige Teilmenge von `{ displayName: string | null (höchstens 120), signatureHtml: string | null (höchstens 20.000), signatureHtmlEn: string | null, isActive: boolean, acknowledgementEnabled: boolean, acknowledgementHtml: string | null (höchstens 20.000), acknowledgementHtmlEn: string | null }` – `…En` sind die optionalen englischen Fassungen (die Antwort enthält sie als `signatureHtmlEn`, `acknowledgement.bodyHtmlEn`, `acknowledgement.defaultBodyHtmlEn` und `acknowledgement.exampleEn`). Signatur und Bestätigungstext werden bereinigt (Bilder in der Signatur entfallen); leer oder `null` entfernt sie. Unbekannte Platzhalter im Bestätigungstext: 400 `validation`. Einschalten ohne gespeicherten oder mitgesendeten Text sowie Entfernen des Textes bei eingeschalteter Bestätigung: 400 `validation`. Ohne eingerichtete Anbindung: 409 `mail_disabled`.
+`PATCH` nimmt eine beliebige Teilmenge von `{ displayName: string | null (höchstens 120), signatureHtml: string | null (höchstens 20.000), signatureHtmlEn: string | null, isActive: boolean, acknowledgementEnabled: boolean, acknowledgementHtml: string | null (höchstens 20.000), acknowledgementHtmlEn: string | null, acknowledgeStaffForwards: boolean }` – `…En` sind die optionalen englischen Fassungen (die Antwort enthält sie als `signatureHtmlEn`, `acknowledgement.bodyHtmlEn`, `acknowledgement.defaultBodyHtmlEn` und `acknowledgement.exampleEn`). Signatur und Bestätigungstext werden bereinigt (Bilder in der Signatur entfallen); leer oder `null` entfernt sie. Unbekannte Platzhalter im Bestätigungstext: 400 `validation`. Einschalten ohne gespeicherten oder mitgesendeten Text sowie Entfernen des Textes bei eingeschalteter Bestätigung: 400 `validation`. Ohne eingerichtete Anbindung: 409 `mail_disabled`.
 
 Die Eingangsbestätigung erscheint im Verlauf (`GET /tickets/:id/timeline`) als Nachricht mit `authorType: "SYSTEM"`, `visibility: "PUBLIC"` und einem `mail`-Objekt der Richtung `OUTBOUND` mit `acknowledgement: true`. Dasselbe Feld `acknowledgement` tragen die Einträge von `GET /mail/outbox` und `GET /mail/messages/:id`; bei allen anderen E-Mails ist es `false`.
 

@@ -13,7 +13,7 @@ Beides folgt dem Grundsatz der Anwendung ([ARCHITECTURE.md](ARCHITECTURE.md), Ab
 
 | Auslöser | Wann | Hinweise |
 |---|---|---|
-| Ticket erstellt | Ein Ticket entsteht – im Arbeitsbereich, aus dem E-Mail-Eingang, im Kundenportal oder über die API | Der Text der Anfrage ist der „Nachrichtentext“ |
+| Ticket erstellt | Ein Ticket entsteht – im Arbeitsbereich, aus dem E-Mail-Eingang, im Kundenportal oder über die API | Der Text der Anfrage ist der „Nachrichtentext“. Bei einer von einem Mitarbeiter weitergeleiteten E-Mail ([MAIL.md](MAIL.md), Abschnitt 6.11) ist es der Text des ursprünglichen Absenders, „E-Mail des Ansprechpartners“ dessen Adresse |
 | Ticket aktualisiert | Felder ändern sich (Mitarbeiter, E-Mail-Eingang, Kundenportal) | Optional nur bei bestimmten Feldern (Status, Priorität, Bearbeiter, Kategorie, Tags, Ansprechpartner, Vertrag, Fälligkeit, Wiedervorlage, Betreff) |
 | Kundennachricht eingegangen | Per E-Mail, aus dem Kundenportal oder von Hand erfasst | „Nachrichtentext“ ist diese Nachricht. Ein neues Ticket aus einer E-Mail löst „Ticket erstellt“ aus, nicht diesen Auslöser |
 | Zeit seit … überschritten | Geprüft vom Worker alle 5 Minuten (Job `rules.time`) | Siehe unten |

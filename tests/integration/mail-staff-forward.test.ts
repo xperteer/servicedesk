@@ -10,6 +10,7 @@ import { setOutboundSleep } from "@/modules/mail/outbound";
 import { assignMailSchema } from "@/modules/mail/schemas";
 import { assignMailMessage, getMailMessage, listTriageMessages } from "@/modules/mail/triage";
 import { addComment, createTicket, getTicket, getTimeline } from "@/modules/tickets/service";
+import { deleteTicket, purgeTicket } from "@/modules/tickets/trash";
 import { dispatchOutbox } from "@/worker/jobs";
 import type { FakeGraph } from "../support/fake-graph";
 import { seedFixtures, type Fixtures } from "./helpers";
@@ -222,6 +223,14 @@ describe("Weiterleitung eines Mitarbeiters mit bestätigtem Absender", () => {
     for (let i = 0; i < 5; i++) if ((await dispatchOutbox()).processed === 0) break;
     const [row] = await mailMessages();
     expect((await getTicket(f.adminCtx, row!.ticketId!)).priority).toBe("HIGH");
+  });
+  it("endgültiges Löschen des Tickets entfernt auch die Angaben zur Weiterleitung", async () => {
+    deliverForward({});
+    await sync();
+    const [row] = await mailMessages();
+    await deleteTicket(f.adminCtx, row!.ticketId!);
+    await purgeTicket(f.adminCtx, row!.ticketId!);
+    expect(await prisma.mailMessage.findUniqueOrThrow({ where: { id: row!.id } })).toMatchObject({ forwardOrigin: null, subject: "", fromAddress: "agent@test.local" });
   });
 });
 

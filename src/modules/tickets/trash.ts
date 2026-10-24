@@ -163,7 +163,8 @@ async function purgeCore(ctx: Ctx, ticket: { id: string; number: number; organiz
       const ids = inbound.map((m) => m.id);
       await tx.notification.deleteMany({ where: { mailMessageId: { in: ids } } });
       // Rest einer eingegangenen E-Mail: nur noch Kennungen, Absenderadresse und Eingangszeit – genau das, woran der
-      // Abruf eine bereits übernommene E-Mail erkennt (`isAlreadyStored`). Inhalt, Betreff und Empfänger sind entfernt.
+      // Abruf eine bereits übernommene E-Mail erkennt (`isAlreadyStored`). Inhalt, Betreff, Empfänger und die Angaben
+      // zu einer Weiterleitung sind entfernt.
       await tx.mailMessage.updateMany({
         where: { id: { in: ids } },
         data: {
@@ -181,6 +182,8 @@ async function purgeCore(ctx: Ctx, ticket: { id: string; number: number; organiz
           bodyHtml: "",
           bodyText: "",
           headers: Prisma.DbNull,
+          // Weiterleitung eines Mitarbeiters: ursprünglicher Absender, Datum und Betreff gehören ebenfalls zum Inhalt.
+          forwardOrigin: Prisma.DbNull,
           conversationId: null,
           inReplyTo: null,
           references: [],
