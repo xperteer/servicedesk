@@ -10,6 +10,8 @@ import { FakeAi } from "../support/fake-ai";
 export const BEDROCK_MODEL = "eu.anthropic.claude-test-v1:0";
 export const ANTHROPIC_MODEL = "claude-sonnet-5-5";
 export const EMBEDDING_DEPLOYMENT = "text-embedding-3-small";
+/** Chat-Deployment im Nachbau von Azure OpenAI (`FakeAi.azureChatDeployments`). */
+export const AZURE_CHAT_DEPLOYMENT = "gpt-chat-eu";
 
 export async function startFakeAi(): Promise<FakeAi> {
   const fake = new FakeAi();
@@ -27,14 +29,24 @@ export async function stopFakeAi(fake: FakeAi): Promise<void> {
   await fake.stop();
 }
 
-/** Richtet Sprachmodell (Anthropic oder Bedrock) und Embeddings gegen den Nachbau ein und schaltet die KI ein. */
-export async function configureAi(ctx: Ctx, fake: FakeAi, options: { provider?: "ANTHROPIC" | "BEDROCK"; embeddings?: boolean; enabled?: boolean; autoAnalysis?: boolean; budgetCents?: number | null } = {}) {
+export type TestLlmProvider = "ANTHROPIC" | "BEDROCK" | "AZURE_OPENAI";
+
+/**
+ * Richtet Sprachmodell (Anthropic, Bedrock oder Azure OpenAI) und Embeddings gegen den Nachbau ein und schaltet die
+ * KI ein. Azure OpenAI als Sprachmodell nutzt Endpunkt und Schlüssel der Embeddings (dieselbe Ressource).
+ */
+export async function configureAi(ctx: Ctx, fake: FakeAi, options: { provider?: TestLlmProvider; embeddings?: boolean; enabled?: boolean; autoAnalysis?: boolean; budgetCents?: number | null } = {}) {
   const provider = options.provider ?? "ANTHROPIC";
+  const llm = {
+    ANTHROPIC: { anthropicModelId: ANTHROPIC_MODEL, anthropicApiKey: fake.anthropicApiKey },
+    BEDROCK: { bedrockRegion: "eu-central-1", bedrockModelId: BEDROCK_MODEL, bedrockAccessKeyId: fake.awsAccessKeyId, bedrockSecretAccessKey: fake.awsSecretAccessKey },
+    AZURE_OPENAI: { azureChatDeployment: AZURE_CHAT_DEPLOYMENT, embeddingEndpoint: fake.origin, embeddingApiKey: fake.azureApiKey },
+  }[provider];
   await updateAiSettings(
     ctx,
     aiSettingsSchema.parse({
       llmProvider: provider,
-      ...(provider === "ANTHROPIC" ? { anthropicModelId: ANTHROPIC_MODEL, anthropicApiKey: fake.anthropicApiKey } : { bedrockRegion: "eu-central-1", bedrockModelId: BEDROCK_MODEL, bedrockAccessKeyId: fake.awsAccessKeyId, bedrockSecretAccessKey: fake.awsSecretAccessKey }),
+      ...llm,
       ...(options.embeddings !== false ? { embeddingEndpoint: fake.origin, embeddingDeployment: EMBEDDING_DEPLOYMENT, embeddingApiVersion: "2024-10-21", embeddingApiKey: fake.azureApiKey } : {}),
       enabled: options.enabled ?? true,
       autoAnalysis: options.autoAnalysis ?? true,
@@ -44,12 +56,12 @@ export async function configureAi(ctx: Ctx, fake: FakeAi, options: { provider?: 
 }
 
 /** Preise: Sprachmodell 3,00 / 15,00 je 1 Mio. Token, Embeddings 0,02. */
-export async function setPrices(ctx: Ctx, provider: "ANTHROPIC" | "BEDROCK" = "ANTHROPIC") {
+export async function setPrices(ctx: Ctx, provider: TestLlmProvider = "ANTHROPIC") {
   await updateAiPrices(
     ctx,
     aiPricesSchema.parse({
       prices: [
-        { provider, model: provider === "ANTHROPIC" ? ANTHROPIC_MODEL : BEDROCK_MODEL, inputPer1M: 30000, outputPer1M: 150000 },
+        { provider, model: { ANTHROPIC: ANTHROPIC_MODEL, BEDROCK: BEDROCK_MODEL, AZURE_OPENAI: AZURE_CHAT_DEPLOYMENT }[provider], inputPer1M: 30000, outputPer1M: 150000 },
         { provider: "AZURE_OPENAI", model: EMBEDDING_DEPLOYMENT, inputPer1M: 200, outputPer1M: 0 },
       ],
     }),

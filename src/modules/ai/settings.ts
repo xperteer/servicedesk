@@ -15,6 +15,7 @@ export const AI_SECRET_PURPOSE = {
   bedrockAccessKeyId: "ai.bedrock.accessKeyId",
   bedrockSecretKey: "ai.bedrock.secretAccessKey",
   anthropicApiKey: "ai.anthropic.apiKey",
+  /** Schlüssel der Azure-OpenAI-Ressource – für Embeddings und das Chat-Deployment (Sprachmodell). */
   embeddingApiKey: "ai.azureOpenAI.apiKey",
 } as const;
 
@@ -23,7 +24,11 @@ export const EMBEDDING_DIMENSIONS = 1536;
 
 export type LlmConfig =
   | { provider: "BEDROCK"; model: string; region: string; accessKeyId: string; secretAccessKey: string; baseURL: string | undefined }
-  | { provider: "ANTHROPIC"; model: string; apiKey: string; baseURL: string };
+  | { provider: "ANTHROPIC"; model: string; apiKey: string; baseURL: string }
+  /** `model` ist der Name des Chat-Deployments; `endpoint` wie bei den Embeddings (https://<ressource>.openai.azure.com). */
+  | { provider: "AZURE_OPENAI"; model: string; endpoint: string; apiKey: string };
+
+export type LlmProvider = LlmConfig["provider"];
 
 export type EmbeddingConfig = { provider: "AZURE_OPENAI"; endpoint: string; deployment: string; apiVersion: string; apiKey: string };
 
@@ -36,6 +41,7 @@ export function llmConfigured(row: AiSettings | null): boolean {
   if (!row?.llmProvider) return false;
   if (row.llmProvider === "BEDROCK") return Boolean(row.bedrockModelId && row.bedrockRegion && row.bedrockAccessKeyIdEncrypted && row.bedrockSecretKeyEncrypted);
   if (row.llmProvider === "ANTHROPIC") return Boolean(row.anthropicModelId && row.anthropicApiKeyEncrypted);
+  if (row.llmProvider === "AZURE_OPENAI") return Boolean(row.azureChatDeployment && row.embeddingEndpoint && row.embeddingApiKeyEncrypted);
   return false;
 }
 
@@ -44,10 +50,11 @@ export function embeddingsConfigured(row: AiSettings | null): boolean {
 }
 
 /** Modellkennung des eingestellten Sprachmodells (für Anzeige und Preise). */
-export function llmModelOf(row: AiSettings | null): { provider: "BEDROCK" | "ANTHROPIC"; model: string } | null {
+export function llmModelOf(row: AiSettings | null): { provider: LlmProvider; model: string } | null {
   if (!row?.llmProvider) return null;
   if (row.llmProvider === "BEDROCK" && row.bedrockModelId) return { provider: "BEDROCK", model: row.bedrockModelId };
   if (row.llmProvider === "ANTHROPIC" && row.anthropicModelId) return { provider: "ANTHROPIC", model: row.anthropicModelId };
+  if (row.llmProvider === "AZURE_OPENAI" && row.azureChatDeployment) return { provider: "AZURE_OPENAI", model: row.azureChatDeployment };
   return null;
 }
 
@@ -62,6 +69,14 @@ export function llmConfigOf(row: AiSettings | null): LlmConfig | null {
       accessKeyId: decryptSecret(row.bedrockAccessKeyIdEncrypted!, AI_SECRET_PURPOSE.bedrockAccessKeyId, "Die gespeicherte Zugriffsschlüssel-ID für AWS"),
       secretAccessKey: decryptSecret(row.bedrockSecretKeyEncrypted!, AI_SECRET_PURPOSE.bedrockSecretKey, "Der gespeicherte geheime Zugriffsschlüssel für AWS"),
       baseURL: env().AI_BEDROCK_BASE_URL,
+    };
+  }
+  if (row.llmProvider === "AZURE_OPENAI") {
+    return {
+      provider: "AZURE_OPENAI",
+      model: row.azureChatDeployment!,
+      endpoint: row.embeddingEndpoint!,
+      apiKey: decryptSecret(row.embeddingApiKeyEncrypted!, AI_SECRET_PURPOSE.embeddingApiKey, "Der gespeicherte API-Schlüssel für Azure OpenAI"),
     };
   }
   return {
@@ -97,4 +112,23 @@ export function isAllowedEndpoint(value: string): boolean {
   if (url.username || url.password || url.search || url.hash) return false;
   if (url.protocol === "https:") return true;
   return url.protocol === "http:" && env().APP_ENV !== "production" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+}
+
+/** Hostnamen von Azure-OpenAI-Ressourcen (klassisch bzw. als Azure-AI-Services-/Foundry-Ressource). */
+const AZURE_OPENAI_HOSTS = [".openai.azure.com", ".cognitiveservices.azure.com"];
+
+/**
+ * Endpunkt einer Azure-OpenAI-Ressource, vereinheitlicht auf `https://<ressource>.openai.azure.com` (ohne Pfad).
+ * Aus dem Portal kopierte Varianten mit „/“, „/openai“ oder „/openai/v1“ am Ende werden gekürzt. `null`, wenn die
+ * Adresse nicht zulässig ist: nur https und nur Hostnamen von Azure OpenAI – außerhalb der Produktion zusätzlich
+ * localhost (Nachbildungen in den Tests).
+ */
+export function normalizeAzureEndpoint(value: string): string | null {
+  const trimmed = value.trim().replace(/\/+$/, "").replace(/\/openai(\/v1)?$/i, "");
+  if (!isAllowedEndpoint(trimmed)) return null;
+  const url = new URL(trimmed);
+  if (url.pathname !== "/" && url.pathname !== "") return null;
+  const local = env().APP_ENV !== "production" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (!local && !(url.protocol === "https:" && AZURE_OPENAI_HOSTS.some((suffix) => url.hostname.endsWith(suffix) && url.hostname.length > suffix.length))) return null;
+  return `${url.protocol}//${url.host}`;
 }

@@ -278,6 +278,7 @@ const AI_SETTING_LABEL: Record<string, string> = {
   bedrockModelId: "Bedrock-Modell",
   anthropicModelId: "Anthropic-Modell",
   embeddingEndpoint: "Azure-Endpunkt",
+  azureChatDeployment: "Chat-Deployment (Azure OpenAI)",
   embeddingDeployment: "Embedding-Deployment",
   embeddingApiVersion: "API-Version",
   currency: "Währung",

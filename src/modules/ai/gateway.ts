@@ -5,7 +5,7 @@ import { logger } from "@/lib/logger";
 import { callCostMicros } from "./cost";
 import { AiBlockedError, AI_BLOCK_MESSAGES, assertAvailable } from "./policy";
 import { describeProviderError, sendEmbeddingRequest, sendLlmRequest, type LlmResponse, type ToolSpec } from "./providers";
-import { embeddingConfigOf, llmConfigOf, loadAiSettings } from "./settings";
+import { embeddingConfigOf, llmConfigOf, loadAiSettings, type LlmProvider } from "./settings";
 
 /**
  * KI-Gateway: der einzige Weg zu einem KI-Anbieter. Jeder Aufruf
@@ -72,7 +72,7 @@ export async function recordAiCall(input: CallMeta & { provider: AiProvider; mod
 
 // ───────────── Sprachmodell ─────────────
 
-export type LlmResult = { provider: "BEDROCK" | "ANTHROPIC"; model: string; callId: string; response: LlmResponse };
+export type LlmResult = { provider: LlmProvider; model: string; callId: string; response: LlmResponse };
 
 /**
  * Ruft das eingestellte Sprachmodell auf. `skipAvailability` nur für den Verbindungstest der Verwaltung (feste
@@ -93,26 +93,32 @@ export async function callLlm(meta: CallMeta, request: { system: string; user: s
     throw new AiProviderError(message);
   }
   const truncated = response.stopReason === "max_tokens";
+  // Azure OpenAI: Der Inhaltsfilter hat die Antwort zurückgehalten – die Token sind dennoch angefallen.
+  const filtered = response.stopReason === "content_filter" ? (response.filterMessage ?? "Die Antwort des Modells wurde durch den Inhaltsfilter des Anbieters zurückgehalten.") : null;
   const callId = await recordAiCall({
     ...meta,
     provider: config.provider,
     model: config.model,
-    status: truncated ? "ERROR" : "SUCCESS",
+    status: truncated || filtered ? "ERROR" : "SUCCESS",
     inputTokens: response.inputTokens,
     outputTokens: response.outputTokens,
     durationMs: performance.now() - started,
-    errorMessage: truncated ? "Antwort abgeschnitten (max_tokens)" : null,
+    errorMessage: truncated ? "Antwort abgeschnitten (max_tokens)" : filtered,
   });
   if (truncated) throw new AiProviderError("Die Antwort des Modells wurde abgeschnitten (Längengrenze erreicht). Bitte erneut versuchen.");
+  if (filtered) {
+    logger.warn({ provider: config.provider, model: config.model, purpose: meta.purpose, error: filtered }, "KI-Antwort vom Inhaltsfilter zurückgehalten");
+    throw new AiProviderError(filtered);
+  }
   return { provider: config.provider, model: config.model, callId, response };
 }
 
 /** Erzwungener Werkzeugaufruf: liefert die (noch ungeprüfte) Werkzeugeingabe des Modells. */
 export async function callLlmTool(meta: CallMeta, request: { system: string; user: string; maxTokens: number; tool: ToolSpec }): Promise<LlmResult & { input: unknown }> {
   const result = await callLlm(meta, request);
-  const block = result.response.content.find((b) => b.type === "tool_use" && b.name === request.tool.name);
-  if (!block || block.type !== "tool_use") throw new AiProviderError("Das Modell hat kein strukturiertes Ergebnis geliefert. Bitte erneut versuchen.");
-  return { ...result, input: block.input };
+  const call = result.response.toolCalls.find((c) => c.name === request.tool.name);
+  if (!call) throw new AiProviderError("Das Modell hat kein strukturiertes Ergebnis geliefert. Bitte erneut versuchen.");
+  return { ...result, input: call.input };
 }
 
 // ───────────── Embeddings ─────────────

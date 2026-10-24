@@ -12,13 +12,18 @@ import type { AddressInfo } from "node:net";
  *                    (die Signatur selbst wird nicht nachgerechnet), Body mit `anthropic_version: bedrock-2023-05-31`, ohne `model`.
  *  - Azure OpenAI:   POST /openai/deployments/<deployment>/embeddings?api-version=… – Header `api-key`; Antwort als
  *                    Float-Liste oder Base64 (`encoding_format`), 1536 Dimensionen.
+ *  - Azure OpenAI (Sprachmodell, v1-API): POST /openai/v1/chat/completions – Header `api-key`, KEIN `Authorization`
+ *                    und KEINE `api-version`; `model` = Name des Chat-Deployments (`azureChatDeployment`). Die Antwort
+ *                    erzeugt dasselbe `respond` wie für Claude; sie wird in das Format der Chat Completions übersetzt
+ *                    (Werkzeug → `tool_calls` mit JSON-Argumenten, Token → `usage.prompt_tokens`/`completion_tokens`).
+ *                    `respondAzure` liefert stattdessen eine rohe Antwort (z. B. `finish_reason: content_filter`).
  *
  * Embeddings sind deterministisch: ein „Wortbeutel“ – jedes Wort (ab 3 Zeichen) erhöht eine per Hash gewählte
  * Dimension, danach normiert. Texte mit gemeinsamen Wörtern liegen damit nahe beieinander, fremde Texte weit weg.
  * Die Antworten des Sprachmodells erzeugt `respond` (Standard: eine plausible, schemakonforme Analyse).
  */
 
-export type FakeRequest = { kind: "anthropic" | "bedrock" | "azure"; method: string; path: string; headers: Record<string, string | undefined>; body: Record<string, unknown> };
+export type FakeRequest = { kind: "anthropic" | "bedrock" | "azure" | "azure-chat"; method: string; path: string; headers: Record<string, string | undefined>; body: Record<string, unknown> };
 type Failure = { kind: FakeRequest["kind"] | "any"; status: number; times: number; headers?: Record<string, string>; body?: unknown };
 export type MessageReply = { content: unknown[]; stop_reason?: string; usage?: { input_tokens: number; output_tokens: number } };
 
@@ -139,8 +144,12 @@ export class FakeAi {
   awsAccessKeyId = "AKIAFAKEFORTESTS1234";
   awsSecretAccessKey = "fakeSecretForTestsOnly/0123456789abcdefABCD";
   azureApiKey = "azure-test-key-0123456789abcdef";
+  /** Bekannte Chat-Deployments (andere → 404 DeploymentNotFound). */
+  azureChatDeployments = new Set(["gpt-chat-eu"]);
   readonly requests: FakeRequest[] = [];
-  respond: (body: Record<string, unknown>, kind: "anthropic" | "bedrock") => MessageReply = defaultReply;
+  respond: (body: Record<string, unknown>, kind: "anthropic" | "bedrock" | "azure-chat") => MessageReply = defaultReply;
+  /** Rohe Antwort der Chat Completions (Azure) – hat Vorrang vor `respond`. */
+  respondAzure: ((body: Record<string, unknown>) => Record<string, unknown>) | null = null;
   /** Verzögerung je Anfrage an das Sprachmodell (z. B. um „läuft“ in der Oberfläche zu sehen). */
   delayMs = 0;
   private failures: Failure[] = [];
@@ -171,6 +180,7 @@ export class FakeAi {
     this.requests.length = 0;
     this.failures = [];
     this.respond = defaultReply;
+    this.respondAzure = null;
     this.delayMs = 0;
   }
 
@@ -195,7 +205,16 @@ export class FakeAi {
     for await (const chunk of req) chunks.push(chunk as Buffer);
     const raw = Buffer.concat(chunks).toString("utf8");
     const body = (raw ? JSON.parse(raw) : {}) as Record<string, unknown>;
-    const kind: FakeRequest["kind"] | null = url.pathname === "/v1/messages" ? "anthropic" : /^\/model\/[^/]+\/invoke$/.test(url.pathname) ? "bedrock" : /^\/openai\/deployments\/[^/]+\/embeddings$/.test(url.pathname) ? "azure" : null;
+    const kind: FakeRequest["kind"] | null =
+      url.pathname === "/v1/messages"
+        ? "anthropic"
+        : /^\/model\/[^/]+\/invoke$/.test(url.pathname)
+          ? "bedrock"
+          : /^\/openai\/deployments\/[^/]+\/embeddings$/.test(url.pathname)
+            ? "azure"
+            : url.pathname === "/openai/v1/chat/completions"
+              ? "azure-chat"
+              : null;
     if (!kind) return this.json(res, 404, { error: { message: "Not Found" } });
     const headers = { authorization: req.headers.authorization, "x-api-key": req.headers["x-api-key"] as string | undefined, "api-key": req.headers["api-key"] as string | undefined, "anthropic-version": req.headers["anthropic-version"] as string | undefined };
     this.requests.push({ kind, method: req.method ?? "", path: url.pathname + url.search, headers, body });
@@ -218,7 +237,13 @@ export class FakeAi {
       if (body.anthropic_version !== "bedrock-2023-05-31" || "model" in body) return this.json(res, 400, { message: "Malformed input request" });
       return this.message(res, body, "bedrock", decodeURIComponent(url.pathname.split("/")[2]!));
     }
-    // Azure OpenAI
+    if (kind === "azure-chat") {
+      if (headers["api-key"] !== this.azureApiKey || headers.authorization) return this.json(res, 401, { error: { code: "401", message: "Access denied due to invalid subscription key or wrong API endpoint." } });
+      if (url.searchParams.has("api-version")) return this.json(res, 400, { error: { code: "BadRequest", message: "api-version wird von der v1-API nicht erwartet" } });
+      if (typeof body.model !== "string" || !this.azureChatDeployments.has(body.model)) return this.json(res, 404, { error: { code: "DeploymentNotFound", message: "The API deployment for this resource does not exist." } });
+      return this.chatCompletion(res, body);
+    }
+    // Azure OpenAI (Embeddings)
     if (headers["api-key"] !== this.azureApiKey) return this.json(res, 401, { error: { code: "401", message: "Access denied due to invalid subscription key." } });
     if (!url.searchParams.get("api-version")) return this.json(res, 404, { error: { code: "404", message: "Resource not found" } });
     const inputs = Array.isArray(body.input) ? (body.input as string[]) : [String(body.input)];
@@ -229,6 +254,34 @@ export class FakeAi {
     });
     const tokens = inputs.reduce((sum, t) => sum + Math.max(1, Math.ceil(t.length / 4)), 0);
     return this.json(res, 200, { object: "list", data, model: "text-embedding-3-small", usage: { prompt_tokens: tokens, total_tokens: tokens } });
+  }
+
+  /** Chat Completions (Azure): Anfrage in die Messages-Form übersetzen, `respond` fragen, Antwort zurückübersetzen. */
+  private async chatCompletion(res: ServerResponse, body: Record<string, unknown>): Promise<void> {
+    if (this.delayMs) await new Promise((resolve) => setTimeout(resolve, this.delayMs));
+    const base = { id: "chatcmpl-test", object: "chat.completion", created: Math.floor(Date.now() / 1000), model: body.model };
+    if (this.respondAzure) return this.json(res, 200, { ...base, ...this.respondAzure(body) });
+    const messages = (body.messages as { role: string; content: string }[] | undefined) ?? [];
+    const toolName = (body.tool_choice as { function?: { name?: string } } | undefined)?.function?.name;
+    const asMessages = {
+      system: messages.filter((m) => m.role === "system").map((m) => m.content).join("\n"),
+      messages: messages.filter((m) => m.role === "user"),
+      ...(toolName ? { tool_choice: { type: "tool", name: toolName } } : {}),
+    };
+    const reply = this.respond(asMessages, "azure-chat");
+    const text = reply.content.flatMap((b) => ((b as { type: string }).type === "text" ? [(b as { text: string }).text] : [])).join("");
+    const toolCalls = reply.content.flatMap((b, i) => {
+      const block = b as { type: string; name?: string; input?: unknown };
+      return block.type === "tool_use" ? [{ id: `call_${i}`, type: "function", function: { name: block.name, arguments: JSON.stringify(block.input) } }] : [];
+    });
+    // Bei erzwungener Funktion (tool_choice mit Namen) meldet Azure „stop“, nicht „tool_calls“.
+    const finish = reply.stop_reason === "max_tokens" ? "length" : "stop";
+    const usage = reply.usage ?? { input_tokens: 10, output_tokens: 10 };
+    this.json(res, 200, {
+      ...base,
+      choices: [{ index: 0, finish_reason: finish, message: { role: "assistant", content: toolCalls.length ? null : text, refusal: null, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) } }],
+      usage: { prompt_tokens: usage.input_tokens, completion_tokens: usage.output_tokens, total_tokens: usage.input_tokens + usage.output_tokens },
+    });
   }
 
   private async message(res: ServerResponse, body: Record<string, unknown>, kind: "anthropic" | "bedrock", model: string): Promise<void> {

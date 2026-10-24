@@ -21,10 +21,17 @@ const modelId = z
   .max(200)
   .regex(/^[A-Za-z0-9._:/@-]+$/, "Die Modellkennung darf nur Buchstaben, Ziffern und . _ : / @ - enthalten.");
 
+const deployment = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .regex(/^[A-Za-z0-9._-]+$/, "Der Deployment-Name darf nur Buchstaben, Ziffern und . _ - enthalten.");
+
 export const aiSettingsSchema = z.object({
   enabled: z.boolean().optional(),
   autoAnalysis: z.boolean().optional(),
-  llmProvider: z.enum(["BEDROCK", "ANTHROPIC"]).nullable().optional(),
+  llmProvider: z.enum(["BEDROCK", "ANTHROPIC", "AZURE_OPENAI"]).nullable().optional(),
   bedrockRegion: z
     .string()
     .trim()
@@ -41,14 +48,9 @@ export const aiSettingsSchema = z.object({
   anthropicModelId: modelId.nullable().optional(),
   anthropicApiKey: secret("Der API-Schlüssel", 10).nullable().optional(),
   embeddingEndpoint: z.url("Der Endpunkt muss eine vollständige Adresse sein (https://<ressource>.openai.azure.com).").max(300).nullable().optional(),
-  embeddingDeployment: z
-    .string()
-    .trim()
-    .min(1)
-    .max(64)
-    .regex(/^[A-Za-z0-9._-]+$/, "Der Deployment-Name darf nur Buchstaben, Ziffern und . _ - enthalten.")
-    .nullable()
-    .optional(),
+  embeddingDeployment: deployment.nullable().optional(),
+  /** Azure OpenAI als Sprachmodell: Name des Chat-Deployments derselben Ressource. */
+  azureChatDeployment: deployment.nullable().optional(),
   embeddingApiVersion: z
     .string()
     .trim()

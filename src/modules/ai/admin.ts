@@ -13,7 +13,7 @@ import { embeddingIndexStats, markAllForEmbedding } from "./indexing";
 import { aiStatus } from "./policy";
 import { CONNECTION_TEST_PROMPT } from "./prompt";
 import type { aiPolicySchema, aiPricesSchema, aiSettingsSchema } from "./schemas";
-import { AI_SECRET_PURPOSE, AI_SETTINGS_ID, EMBEDDING_DIMENSIONS, embeddingsConfigured, isAllowedEndpoint, llmConfigured, llmModelOf, loadAiSettings } from "./settings";
+import { AI_SECRET_PURPOSE, AI_SETTINGS_ID, EMBEDDING_DIMENSIONS, embeddingsConfigured, llmConfigured, llmModelOf, loadAiSettings, normalizeAzureEndpoint } from "./settings";
 
 /** Verwaltung → KI: Anbieter und Zugangsdaten, Schalter, Budget, Preise, Verbindungstest, Kostenübersicht, Index. */
 
@@ -60,6 +60,8 @@ export async function getAiSettings(ctx: Ctx) {
       apiVersion: row?.embeddingApiVersion ?? null,
       apiKey: stored(row?.embeddingApiKeyEncrypted ?? null, row?.embeddingApiKeyLast4 ?? null, row?.embeddingApiKeyUpdatedAt ?? null),
       dimensions: EMBEDDING_DIMENSIONS,
+      /** Chat-Deployment derselben Ressource – nur genutzt, wenn Azure OpenAI als Sprachmodell gewählt ist. */
+      chatDeployment: row?.azureChatDeployment ?? null,
     },
     currency: status.currency,
     budget: { ...status.budget, month: monthKey() },
@@ -82,7 +84,7 @@ export async function updateAiSettings(ctx: Ctx, patch: SettingsPatch) {
   const changes: Record<string, unknown> = {};
   const now = new Date();
 
-  const plain = <K extends "enabled" | "autoAnalysis" | "llmProvider" | "bedrockRegion" | "bedrockModelId" | "anthropicModelId" | "embeddingDeployment" | "embeddingApiVersion" | "currency" | "monthlyBudgetCents">(key: K) => {
+  const plain = <K extends "enabled" | "autoAnalysis" | "llmProvider" | "bedrockRegion" | "bedrockModelId" | "anthropicModelId" | "azureChatDeployment" | "embeddingDeployment" | "embeddingApiVersion" | "currency" | "monthlyBudgetCents">(key: K) => {
     const value = patch[key];
     if (value === undefined) return;
     const current = before ? (before[key] as unknown) : undefined;
@@ -90,11 +92,15 @@ export async function updateAiSettings(ctx: Ctx, patch: SettingsPatch) {
     (data as Record<string, unknown>)[key] = value;
     changes[key] = value;
   };
-  for (const key of ["enabled", "autoAnalysis", "llmProvider", "bedrockRegion", "bedrockModelId", "anthropicModelId", "embeddingDeployment", "embeddingApiVersion", "currency", "monthlyBudgetCents"] as const) plain(key);
+  for (const key of ["enabled", "autoAnalysis", "llmProvider", "bedrockRegion", "bedrockModelId", "anthropicModelId", "azureChatDeployment", "embeddingDeployment", "embeddingApiVersion", "currency", "monthlyBudgetCents"] as const) plain(key);
 
   if (patch.embeddingEndpoint !== undefined) {
-    const endpoint = patch.embeddingEndpoint?.replace(/\/+$/, "") ?? null;
-    if (endpoint && !isAllowedEndpoint(endpoint)) throw new ValidationError("Der Endpunkt muss mit https:// beginnen und darf weder Zugangsdaten noch Parameter enthalten.");
+    // Ein unverändert übernommener, schon gespeicherter Wert bleibt gültig (auch wenn er älteren Regeln folgt).
+    const raw = patch.embeddingEndpoint?.trim() ?? null;
+    const endpoint = raw === null ? null : raw === before?.embeddingEndpoint ? raw : normalizeAzureEndpoint(raw);
+    if (raw !== null && endpoint === null) {
+      throw new ValidationError("Der Endpunkt muss die Adresse einer Azure-OpenAI-Ressource sein – https://<ressource>.openai.azure.com oder https://<ressource>.cognitiveservices.azure.com, ohne Zugangsdaten, Pfad und Parameter.");
+    }
     if (endpoint !== (before?.embeddingEndpoint ?? null)) {
       data.embeddingEndpoint = endpoint;
       changes.embeddingEndpoint = endpoint;
@@ -120,6 +126,10 @@ export async function updateAiSettings(ctx: Ctx, patch: SettingsPatch) {
   secret(patch.embeddingApiKey, "embeddingApiKeyEncrypted", AI_SECRET_PURPOSE.embeddingApiKey, (v) => ({ embeddingApiKeyLast4: v?.slice(-4) ?? null, embeddingApiKeyUpdatedAt: v ? now : null }), "embeddingApiKey");
 
   const after = { ...(before ?? {}), ...data } as Parameters<typeof llmConfigured>[0];
+  // Preise und Kostenübersicht unterscheiden Modelle nach Anbieter und Name – beide Deployments brauchen eigene Namen.
+  if (after?.azureChatDeployment && after.azureChatDeployment === after.embeddingDeployment) {
+    throw new ValidationError("Chat-Deployment und Embedding-Deployment müssen verschiedene Bereitstellungen sein.");
+  }
   if (after?.enabled && !llmConfigured(after) && !embeddingsConfigured(after)) {
     throw new ValidationError("Zum Einschalten muss zuerst ein Sprachmodell oder Azure OpenAI vollständig eingerichtet sein.");
   }
@@ -152,12 +162,21 @@ export async function testAiConnection(ctx: Ctx, target: "llm" | "embeddings"): 
   if (target === "llm") {
     const model = llmModelOf(row);
     if (!llmConfigured(row) || !model) {
-      steps.push({ step: "Einrichtung", ok: false, message: "Anbieter, Modellkennung und Zugangsdaten sind nicht vollständig hinterlegt." });
+      steps.push({
+        step: "Einrichtung",
+        ok: false,
+        message: row?.llmProvider === "AZURE_OPENAI" ? "Endpunkt, API-Schlüssel und Chat-Deployment sind im Abschnitt „Azure OpenAI“ nicht vollständig hinterlegt." : "Anbieter, Modellkennung und Zugangsdaten sind nicht vollständig hinterlegt.",
+      });
     } else {
-      steps.push({ step: "Einrichtung", ok: true, message: model.provider === "BEDROCK" ? `Amazon Bedrock, Region ${row!.bedrockRegion}, Modell „${model.model}“.` : `Anthropic API, Modell „${model.model}“.` });
+      const setup = {
+        BEDROCK: `Amazon Bedrock, Region ${row!.bedrockRegion}, Modell „${model.model}“.`,
+        ANTHROPIC: `Anthropic API, Modell „${model.model}“.`,
+        AZURE_OPENAI: `Azure OpenAI, Endpunkt ${row!.embeddingEndpoint}, Chat-Deployment „${model.model}“.`,
+      }[model.provider];
+      steps.push({ step: "Einrichtung", ok: true, message: setup });
       try {
         const result = await callLlm(meta, { system: "Verbindungstest.", user: CONNECTION_TEST_PROMPT, maxTokens: 16 }, { skipAvailability: true });
-        const text = result.response.content.map((b) => (b.type === "text" ? b.text : "")).join("").trim();
+        const text = result.response.text.trim();
         steps.push({ step: "Aufruf", ok: true, message: `Das Modell hat geantwortet${text ? `: „${text.slice(0, 40)}“` : ""} (${result.response.inputTokens} + ${result.response.outputTokens} Token).` });
       } catch (err) {
         steps.push({ step: "Aufruf", ok: false, message: err instanceof Error ? err.message : String(err) });
