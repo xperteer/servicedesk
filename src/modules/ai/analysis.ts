@@ -183,8 +183,11 @@ export function promptMessages(messages: { authorType: string; createdAt: Date; 
   return [first, ...latest];
 }
 
-/** Kontext: ähnliche gelöste Tickets DESSELBEN Kunden und freigegebene Wissensartikel (allgemein oder dieses Kunden). */
-async function analysisContext(ticket: TicketForAi, firstMessage: string, hasEmbedding: boolean): Promise<{ prompt: PromptSource[]; stored: AnalysisSource[] }> {
+/**
+ * Kontext: ähnliche gelöste Tickets DESSELBEN Kunden und freigegebene Wissensartikel (allgemein oder dieses Kunden).
+ * Gemeinsam für Analyse und Copilot (`copilot.ts`) – die Kundentrennung gilt unabhängig davon, wer fragt.
+ */
+export async function analysisContext(ticket: Pick<TicketForAi, "id" | "subject" | "organizationId">, firstMessage: string, hasEmbedding: boolean): Promise<{ prompt: PromptSource[]; stored: AnalysisSource[] }> {
   const hits = await hybridSearch(workerCtx(), {
     text: { value: `${ticket.subject} ${firstMessage.slice(0, 400)}`, mode: "similar" },
     vector: hasEmbedding ? { ticketId: ticket.id } : null,

@@ -96,6 +96,41 @@ export function defaultReply(body: Record<string, unknown>): MessageReply {
       ],
     };
   }
+  if (toolName === "antwort_entwurf") {
+    // Copilot: Entwurf in der verlangten Sprache, gestützt auf die erste angebotene Quelle.
+    const system = typeof body.system === "string" ? body.system : JSON.stringify(body.system ?? "");
+    const english = /Entwurf auf Englisch/.test(system);
+    const ticket = promptBlock<{ betreff: string }>(prompt, "ticket_daten");
+    const sources = promptBlock<{ ref: string; art: string; titel: string }[]>(prompt, "kontext") ?? [];
+    const wish = promptBlock<{ wunsch: string }>(prompt, "anweisung_mitarbeiter");
+    const first = sources[0];
+    const draftHtml = english
+      ? `<p>Hello,</p><p>thank you for your message regarding “${ticket?.betreff ?? "your request"}”.</p><p>Please restart the service and let us know whether the problem persists.</p>`
+      : `<p>Guten Tag,</p><p>vielen Dank für Ihre Nachricht zu „${ticket?.betreff ?? "Ihrem Anliegen"}“.</p><p>${wish ? `Hinweis: ${wish.wunsch}. ` : ""}Bitte starten Sie den Dienst neu und geben Sie uns Bescheid, ob der Fehler weiterhin auftritt.</p>`;
+    return {
+      usage,
+      stop_reason: "tool_use",
+      content: [
+        {
+          type: "tool_use",
+          id: "toolu_test",
+          name: "antwort_entwurf",
+          input: {
+            draftHtml,
+            usedSources: first ? [{ type: first.art === "Wissensartikel" ? "article" : "ticket", id: first.ref, title: first.titel }] : [],
+            confidence: 0.7,
+            openQuestions: ["Ist die Version des Kunden bekannt?"],
+          },
+        },
+      ],
+    };
+  }
+  if (toolName === "text_umschreiben") {
+    const text = promptBlock<{ text: string }>(prompt, "text")?.text ?? "";
+    const system = typeof body.system === "string" ? body.system : "";
+    const result = /ins Englische/.test(system) ? `[EN] ${text}` : /kürzer/.test(system) ? text.split(/(?<=[.!?])\s+/)[0]! : /freundlicher/.test(system) ? `Gern: ${text}` : `Sehr geehrte Damen und Herren, ${text}`;
+    return { usage, stop_reason: "tool_use", content: [{ type: "tool_use", id: "toolu_test", name: "text_umschreiben", input: { text: result } }] };
+  }
   return { usage: { input_tokens: 12, output_tokens: 2 }, stop_reason: "end_turn", content: [{ type: "text", text: "OK" }] };
 }
 

@@ -271,6 +271,8 @@ export const AI_PURPOSE_LABEL: Record<string, string> = {
   EMBEDDING_INDEX: "Suchindex (Embeddings)",
   EMBEDDING_QUERY: "Semantische Suche",
   CONNECTION_TEST: "Verbindungstest",
+  COPILOT_DRAFT: "Copilot: Antwortentwurf",
+  COPILOT_REWRITE: "Copilot: Umschreiben",
 };
 
 export const AI_PROVIDER_LABEL: Record<string, string> = { BEDROCK: "Amazon Bedrock", ANTHROPIC: "Anthropic API", AZURE_OPENAI: "Azure OpenAI" };
