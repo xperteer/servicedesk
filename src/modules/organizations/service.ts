@@ -16,8 +16,8 @@ type OrgPatch = z.output<typeof updateOrganizationSchema>;
 type ContactData = z.output<typeof contactSchema>;
 type ContactPatch = z.output<typeof updateContactSchema>;
 
-const ORG_FIELDS = ["name", "customerNumber", "domains", "website", "phone", "address", "notes", "technicalNotes", "defaultHourlyRateCents", "isActive", "isVip", "surveyOptOut"] as const;
-const CONTACT_FIELDS = ["firstName", "lastName", "email", "phone", "mobile", "position", "notes", "isPrimary", "isActive", "portalAccess", "portalSeesAllCompanyTickets"] as const;
+const ORG_FIELDS = ["name", "customerNumber", "domains", "website", "phone", "address", "notes", "technicalNotes", "defaultHourlyRateCents", "isActive", "isVip", "surveyOptOut", "defaultLanguage"] as const;
+const CONTACT_FIELDS = ["firstName", "lastName", "email", "phone", "mobile", "position", "notes", "isPrimary", "isActive", "portalAccess", "portalSeesAllCompanyTickets", "language"] as const;
 
 export async function listOrganizations(ctx: Ctx, query: { q?: string; includeInactive?: boolean } = {}) {
   assertCan(ctx, "customer.read");
@@ -84,6 +84,8 @@ export async function getOrganization(ctx: Ctx, id: string) {
     isVip: org.isVip,
     /** Keine Zufriedenheitsumfragen an Ansprechpartner dieses Kunden. */
     surveyOptOut: org.surveyOptOut,
+    /** Standardsprache der Kundenkommunikation (DE, EN). */
+    defaultLanguage: org.defaultLanguage,
     createdAt: org.createdAt,
     logo: organizationLogoInfo(org),
     /** Verknüpfung mit Lexware Office: Name, Anschrift und Telefon werden dort gepflegt (docs/LEXWARE.md). */
@@ -106,6 +108,8 @@ export async function getOrganization(ctx: Ctx, id: string) {
       isActive: c.isActive,
       portalAccess: c.portalAccess,
       portalSeesAllCompanyTickets: c.portalSeesAllCompanyTickets,
+      /** Eigene Sprache (null = Standardsprache des Kunden). */
+      language: c.language,
       /** Mit einem Microsoft-Konto verknüpft (erste Anmeldung im Portal) und zuletzt angemeldet. */
       portalLinked: c.portalEntraObjectId !== null,
       portalLastLoginAt: c.portalLastLoginAt,

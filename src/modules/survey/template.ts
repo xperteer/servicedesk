@@ -2,7 +2,11 @@ import type { SatisfactionRating } from "@/generated/prisma/enums";
 import { ValidationError } from "@/lib/errors";
 import { escapeHtml, isEmptyHtml, replaceInlineImages, sanitizeRichText } from "@/lib/html";
 import { SATISFACTION_EMOJI, SATISFACTION_LABEL, SATISFACTION_ORDER } from "@/lib/labels";
+import type { Lang } from "@/lib/language";
 import { RATING_PARAM_OF } from "./policy";
+
+/** Bewertungen in Kundensprache (Links der E-Mail; die Seite selbst übersetzt das Kundenportal). */
+export const SATISFACTION_LABEL_EN: Record<SatisfactionRating, string> = { SATISFIED: "Satisfied", NEUTRAL: "Neutral", UNSATISFIED: "Dissatisfied" };
 
 /**
  * Text der Umfrage-E-Mail: ein bearbeitbarer Einleitungstext (Verwaltung → E-Mail → „Zufriedenheitsumfrage“) mit
@@ -22,6 +26,11 @@ export const SURVEY_TOKEN_MARKER = "__UMFRAGE_TOKEN__";
 export const DEFAULT_SURVEY_HTML =
   "<p>Guten Tag {{contact.name}},</p>" +
   "<p>wir haben Ihr Anliegen „{{ticket.subject}}“ (<strong>{{ticket.number}}</strong>) als gelöst markiert. Wie zufrieden sind Sie mit unserer Unterstützung? Ein Klick genügt – auf der folgenden Seite können Sie uns auf Wunsch noch ein paar Worte mitgeben.</p>";
+
+/** Vorschlag für die englische Fassung (optional – ohne sie erhalten englischsprachige Ansprechpartner die deutsche). */
+export const DEFAULT_SURVEY_HTML_EN =
+  "<p>Hello {{contact.name}},</p>" +
+  "<p>we have marked your request “{{ticket.subject}}” (<strong>{{ticket.number}}</strong>) as solved. How satisfied are you with our support? One click is enough – on the following page you can add a few words if you like.</p>";
 
 export function unknownSurveyPlaceholders(html: string): string[] {
   const unknown = new Set<string>();
@@ -47,19 +56,24 @@ export function surveyPageUrl(base: string, token: string | null, rating?: Satis
 
 /**
  * Vollständiger Text der Umfrage (Nachricht im Verlauf und Inhalt der E-Mail, noch ohne Token): Einleitung mit
- * maskierten Werten, die drei Bewertungslinks und der Hinweis „automatisch gesendet“.
+ * maskierten Werten, die drei Bewertungslinks und der Hinweis „automatisch gesendet“ – Links und Hinweis in der Sprache
+ * der Einleitung (`language`).
  */
-export function renderSurveyHtml(introHtml: string, values: { ticketReference: string; ticketSubject: string; contactName: string | null }, pageBase: string): string {
+export function renderSurveyHtml(introHtml: string, values: { ticketReference: string; ticketSubject: string; contactName: string | null }, pageBase: string, language: Lang = "DE"): string {
   const map: Record<string, string> = {
     "ticket.number": escapeHtml(values.ticketReference),
     "ticket.subject": escapeHtml(values.ticketSubject),
     "contact.name": escapeHtml(values.contactName ?? ""),
   };
   const intro = introHtml.replace(PLACEHOLDER, (match, key: string) => map[key] ?? match);
-  const links = SATISFACTION_ORDER.map((r) => `<a href="${escapeHtml(surveyPageUrl(pageBase, null, r))}">${SATISFACTION_EMOJI[r]} ${SATISFACTION_LABEL[r]}</a>`).join(" &nbsp;·&nbsp; ");
+  const labels = language === "EN" ? SATISFACTION_LABEL_EN : SATISFACTION_LABEL;
+  const links = SATISFACTION_ORDER.map((r) => `<a href="${escapeHtml(surveyPageUrl(pageBase, null, r))}">${SATISFACTION_EMOJI[r]} ${labels[r]}</a>`).join(" &nbsp;·&nbsp; ");
   const footer =
-    "<p><em>Diese E-Mail wurde automatisch gesendet. Ihre Bewertung ist freiwillig; Sie können sie nach dem Absenden noch 7 Tage lang ändern. " +
-    "Ein Klick auf einen Link speichert noch nichts – erst „Bewertung senden“ auf der Seite.</em></p>";
+    language === "EN"
+      ? "<p><em>This email was sent automatically. Your rating is voluntary; you can still change it for 7 days after submitting. " +
+        "Clicking a link does not save anything yet – only “Submit rating” on the page does.</em></p>"
+      : "<p><em>Diese E-Mail wurde automatisch gesendet. Ihre Bewertung ist freiwillig; Sie können sie nach dem Absenden noch 7 Tage lang ändern. " +
+        "Ein Klick auf einen Link speichert noch nichts – erst „Bewertung senden“ auf der Seite.</em></p>";
   return sanitizeRichText(replaceInlineImages(`${intro}<p>${links}</p>${footer}`));
 }
 

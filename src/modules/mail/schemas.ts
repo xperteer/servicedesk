@@ -66,6 +66,9 @@ export const mailSettingsSchema = z
     acknowledgementEnabled: z.boolean(),
     /** HTML der Eingangsbestätigung; Platzhalter {{ticket.number}}, {{ticket.subject}}, {{contact.name}}. Leer = kein Text. */
     acknowledgementHtml: z.string().max(20_000).nullable(),
+    /** Englische Fassungen (optional; leer = es gilt die deutsche). */
+    signatureHtmlEn: z.string().max(20_000).nullable(),
+    acknowledgementHtmlEn: z.string().max(20_000).nullable(),
   })
   .partial();
 export type MailSettingsInput = z.input<typeof mailSettingsSchema>;
@@ -74,6 +77,8 @@ export type MailSettingsInput = z.input<typeof mailSettingsSchema>;
 const replyTemplateFields = {
   name: z.string().trim().min(2).max(120),
   bodyHtml: z.string().min(1).max(100_000),
+  /** Englische Fassung (optional; leer oder null = keine, dann gilt die deutsche). */
+  bodyHtmlEn: z.string().max(100_000).nullable(),
   isActive: z.boolean(),
   sortOrder: z.number().int().min(0).max(10_000),
 };

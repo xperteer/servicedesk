@@ -4,9 +4,11 @@ import { prisma, type Db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { MailDisabledError, NotFoundError, ValidationError } from "@/lib/errors";
 import { escapeHtml, replaceInlineImages, sanitizeRichText } from "@/lib/html";
+import type { Lang } from "@/lib/language";
 import { assertCan, orgScopeWhere } from "@/modules/auth/permissions";
 import { domainOf, normalizeAddress, parseStoredRecipients, type MailAddress } from "./addresses";
-import { composeMailHtml, insertOutboundMessage, MAX_CC_RECIPIENTS, MAX_TO_RECIPIENTS, normalizeRecipients, renderSignature, signaturePreview, type MailRecipients } from "./compose";
+import { composeMailHtml, insertOutboundMessage, MAX_CC_RECIPIENTS, MAX_TO_RECIPIENTS, normalizeRecipients, renderSignature, signatureFor, signaturePreview, type MailRecipients } from "./compose";
+import { contactLanguage } from "./language";
 import { ensureMailbox, findConfiguredMailbox, MAIL_PAUSED_MESSAGE, mailConfig } from "./mailbox";
 import { buildForwardSubject } from "./subject";
 
@@ -29,26 +31,40 @@ export type ForwardQuote = { from: { name: string | null; address: string | null
 
 const quoteDateFmt = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Berlin" });
 
-function quoteSender(from: ForwardQuote["from"]): string {
+/** Kopf eines Zitats wie in Outlook – deutsch oder englisch (Sprache des Kunden des Tickets). */
+const QUOTE_HEADER: Record<Lang, { title: string; from: string; sent: string; subject: string; unknown: string }> = {
+  DE: { title: "-------- Weitergeleitete Nachricht --------", from: "Von:", sent: "Gesendet:", subject: "Betreff:", unknown: "Unbekannt" },
+  EN: { title: "-------- Forwarded message --------", from: "From:", sent: "Sent:", subject: "Subject:", unknown: "Unknown" },
+};
+
+function quoteSender(from: ForwardQuote["from"], language: Lang): string {
   if (from.name && from.address) return `${escapeHtml(from.name)} &lt;${escapeHtml(from.address)}&gt;`;
-  return escapeHtml(from.name ?? from.address ?? "Unbekannt");
+  return escapeHtml(from.name ?? from.address ?? QUOTE_HEADER[language].unknown);
 }
 
 /**
  * Inhalt der Weiterleitung: eigener Text, Signatur, darunter die zitierten Nachrichten mit Kopf („Von“, „Gesendet“,
- * „Betreff“) wie in Outlook. Eingebettete Bilder des Systems werden durch ihren Alternativtext ersetzt.
+ * „Betreff“ bzw. „From“, „Sent“, „Subject“) wie in Outlook. Eingebettete Bilder des Systems werden durch ihren
+ * Alternativtext ersetzt.
  */
-export function composeForwardHtml(input: { ownHtml: string; signature: string; subject: string; quotes: ForwardQuote[] }): string {
+export function composeForwardHtml(input: { ownHtml: string; signature: string; subject: string; quotes: ForwardQuote[]; language?: Lang }): string {
   const parts: string[] = [];
+  const h = QUOTE_HEADER[input.language ?? "DE"];
   const own = input.ownHtml.trim() ? composeMailHtml(input.ownHtml, input.signature) : input.signature ? sanitizeRichText(`<div>${input.signature}</div>`) : "";
   if (own) parts.push(own);
   for (const quote of input.quotes) {
     parts.push(
-      `<p>-------- Weitergeleitete Nachricht --------<br><strong>Von:</strong> ${quoteSender(quote.from)}<br><strong>Gesendet:</strong> ${escapeHtml(quoteDateFmt.format(quote.sentAt).replace(",", ""))}<br><strong>Betreff:</strong> ${escapeHtml(input.subject)}</p>` +
+      `<p>${h.title}<br><strong>${h.from}</strong> ${quoteSender(quote.from, input.language ?? "DE")}<br><strong>${h.sent}</strong> ${escapeHtml(quoteDateFmt.format(quote.sentAt).replace(",", ""))}<br><strong>${h.subject}</strong> ${escapeHtml(input.subject)}</p>` +
         `<blockquote>${replaceInlineImages(quote.bodyHtml)}</blockquote>`,
     );
   }
   return sanitizeRichText(parts.join("<br>"));
+}
+
+/** Sprache einer Weiterleitung: die des Kunden des Tickets (Ansprechpartner, sonst Standard des Kunden). */
+async function forwardLanguage(db: Db, ticketId: string, organizationId: string): Promise<Lang> {
+  const ticket = await db.ticket.findUnique({ where: { id: ticketId }, select: { contactId: true } });
+  return contactLanguage(db, ticket?.contactId, organizationId);
 }
 
 /**
@@ -111,8 +127,9 @@ export async function queueForwardMail(
 
   const mailbox = await ensureMailbox(tx, input.now);
   if (!mailbox.isActive) throw new MailDisabledError(`Das Ticket kann nicht weitergeleitet werden: ${MAIL_PAUSED_MESSAGE}`);
-  const subject = buildForwardSubject({ ticketSubject: input.ticket.subject, ticketNumber: input.ticket.number, tag: env().MAIL_TICKET_TAG });
-  const bodyHtml = composeForwardHtml({ ownHtml: input.ownHtml, signature: renderSignature(mailbox.signatureHtml, input.author), subject: input.ticket.subject, quotes: input.quotes });
+  const language = await forwardLanguage(tx, input.ticket.id, input.ticket.organizationId);
+  const subject = buildForwardSubject({ ticketSubject: input.ticket.subject, ticketNumber: input.ticket.number, tag: env().MAIL_TICKET_TAG, language });
+  const bodyHtml = composeForwardHtml({ ownHtml: input.ownHtml, signature: renderSignature(signatureFor(mailbox, language), input.author), subject: input.ticket.subject, quotes: input.quotes, language });
   // Reihenfolge der Anhänge wie gewählt.
   const attachmentIds = input.attachmentIds.filter((id) => attachments.some((a) => a.id === id));
   const message = await insertOutboundMessage(tx, {
@@ -178,8 +195,9 @@ export async function getTicketForwardInfo(ctx: Ctx, ref: string) {
     }),
     prisma.mailMessage.findMany({ where: { ticketId: ticket.id, direction: "OUTBOUND", isForward: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 20, select: { toRecipients: true, ccRecipients: true } }),
     customerAddressMatchers(prisma, ticket.organizationId),
-    signaturePreview(ctx),
+    forwardLanguage(prisma, ticket.id, ticket.organizationId).then(async (language) => ({ language, html: await signaturePreview(ctx, language) })),
   ]);
+  const language = signaturePreviewHtml.language;
 
   // Vorschläge: gespeicherte Ziele, danach Empfänger früherer Weiterleitungen dieses Tickets – nie Adressen des Kunden.
   const seen = new Set<string>(own ? [own] : []);
@@ -205,8 +223,10 @@ export async function getTicketForwardInfo(ctx: Ctx, ref: string) {
     enabled: config !== null && (mailbox?.isActive ?? true),
     /** Absenderadresse (das Support-Postfach); null, wenn nicht eingerichtet. */
     mailbox: own,
-    subjectPreview: buildForwardSubject({ ticketSubject: ticket.subject, ticketNumber: ticket.number, tag: env().MAIL_TICKET_TAG }),
-    signaturePreviewHtml,
+    subjectPreview: buildForwardSubject({ ticketSubject: ticket.subject, ticketNumber: ticket.number, tag: env().MAIL_TICKET_TAG, language }),
+    signaturePreviewHtml: signaturePreviewHtml.html,
+    /** Sprache der Weiterleitung (Präfix „WG:“/„FW:“, Zitatkopf, Signatur): die des Kunden des Tickets. */
+    language,
     /** Aktive Weiterleitungsziele („SAP Support“ → Adresse). */
     targets,
     suggestions,

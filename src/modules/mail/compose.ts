@@ -4,11 +4,18 @@ import { prisma, type Db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { MailDisabledError, NotFoundError, ValidationError } from "@/lib/errors";
 import { escapeHtml, htmlToText, replaceInlineImages, sanitizeRichText } from "@/lib/html";
+import { detectLanguage, effectiveLanguage, languageSource, pickVariant, type Lang } from "@/lib/language";
 import { assertCan, orgScopeWhere } from "@/modules/auth/permissions";
 import { portalLinkHtml } from "@/modules/portal/mail-link";
 import { normalizeAddress, parseStoredRecipients, type MailAddress } from "./addresses";
+import { languageForRecipients } from "./language";
 import { ensureMailbox, findConfiguredMailbox, MAIL_PAUSED_MESSAGE, mailConfig } from "./mailbox";
 import { buildOutboundSubject } from "./subject";
+
+/** Signatur des Postfachs in der Sprache der E-Mail (englische Fassung, sonst die deutsche). */
+export function signatureFor(mailbox: { signatureHtml: string | null; signatureHtmlEn?: string | null } | null | undefined, language: Lang): string | null {
+  return pickVariant(mailbox?.signatureHtml ?? null, mailbox?.signatureHtmlEn, language).text;
+}
 
 /**
  * Ausgehende E-Mails zusammenstellen: Empfänger prüfen, Betreff und Signatur bilden und die Nachricht
@@ -114,7 +121,7 @@ export async function queueOutboundMail(
     recipients: { to: readonly string[]; cc: readonly string[] };
     now: Date;
   },
-): Promise<{ id: string; recipients: MailRecipients; subject: string }> {
+): Promise<{ id: string; recipients: MailRecipients; subject: string; language: Lang }> {
   const config = mailConfig();
   if (!config) throw new MailDisabledError("Die Antwort kann nicht per E-Mail gesendet werden: Die E-Mail-Anbindung ist nicht eingerichtet (MAIL_MAILBOX ist nicht gesetzt).");
   if (input.comment.visibility !== "PUBLIC") throw new ValidationError("Interne Notizen können nicht per E-Mail versendet werden.");
@@ -132,10 +139,12 @@ export async function queueOutboundMail(
 
   const mailbox = await ensureMailbox(tx, input.now);
   if (!mailbox.isActive) throw new MailDisabledError(`Die Antwort kann nicht per E-Mail gesendet werden: ${MAIL_PAUSED_MESSAGE}`);
-  const subject = await outboundSubject(tx, input.ticket);
+  // Sprache des Empfängers: Betreff-Präfix („AW:“/„RE:“), Signatur und Hinweis auf das Portal folgen ihr.
+  const language = await languageForRecipients(tx, input.ticket, recipients.to);
+  const subject = await outboundSubject(tx, input.ticket, language);
   // Unter der Signatur ggf. der Hinweis auf das Kundenportal (nur mit eigenem Host und für Empfänger mit Portalzugang).
-  const portalLink = await portalLinkHtml(tx, { ...input.ticket, contactId: input.ticket.contactId ?? null }, recipients.to);
-  const bodyHtml = composeMailHtml(input.comment.bodyHtml, renderSignature(mailbox.signatureHtml, input.author), portalLink);
+  const portalLink = await portalLinkHtml(tx, { ...input.ticket, contactId: input.ticket.contactId ?? null }, recipients.to, language);
+  const bodyHtml = composeMailHtml(input.comment.bodyHtml, renderSignature(signatureFor(mailbox, language), input.author), portalLink);
   const message = await insertOutboundMessage(tx, {
     mailbox,
     ticket: input.ticket,
@@ -146,12 +155,12 @@ export async function queueOutboundMail(
     hasAttachments: attachments._count._all > 0,
     now: input.now,
   });
-  return { id: message.id, recipients, subject };
+  return { id: message.id, recipients, subject, language };
 }
 
-/** Betreff der nächsten ausgehenden E-Mail eines Tickets: Betreff des Verlaufs (mit „AW:“) bzw. des Tickets, immer mit Ticketkennung. */
-export async function outboundSubject(db: Db, ticket: { id: string; number: number; subject: string }): Promise<string> {
-  return buildOutboundSubject({ ticketSubject: ticket.subject, ticketNumber: ticket.number, threadSubject: await threadSubject(db, ticket.id), tag: env().MAIL_TICKET_TAG });
+/** Betreff der nächsten ausgehenden E-Mail eines Tickets: Betreff des Verlaufs (mit „AW:“ bzw. „RE:“) bzw. des Tickets, immer mit Ticketkennung. */
+export async function outboundSubject(db: Db, ticket: { id: string; number: number; subject: string }, language: Lang = "DE"): Promise<string> {
+  return buildOutboundSubject({ ticketSubject: ticket.subject, ticketNumber: ticket.number, threadSubject: await threadSubject(db, ticket.id), tag: env().MAIL_TICKET_TAG, language });
 }
 
 /**
@@ -203,29 +212,37 @@ export async function insertOutboundMessage(
 }
 
 /** Vorschau der Signatur für den angemeldeten Benutzer (leer, wenn keine Signatur hinterlegt ist). */
-export async function signaturePreview(ctx: Ctx): Promise<string> {
+export async function signaturePreview(ctx: Ctx, language: Lang = "DE"): Promise<string> {
   if (!ctx.user) return "";
   const mailbox = await findConfiguredMailbox();
-  return renderSignature(mailbox?.signatureHtml, ctx.user);
+  return renderSignature(signatureFor(mailbox, language), ctx.user);
 }
 
-/** Angaben für den Antwort-Editor eines Tickets: Empfängervorschläge, CC, Signatur- und Betreffvorschau. */
+/** Angaben für den Antwort-Editor eines Tickets: Empfängervorschläge, CC, Signatur- und Betreffvorschau, Sprache. */
 export async function getTicketMailInfo(ctx: Ctx, ref: string) {
   assertCan(ctx, "ticket.read");
   const ticket = await prisma.ticket.findFirst({
     where: { AND: [/^\d{1,9}$/.test(ref) ? { number: Number(ref) } : { id: ref }, orgScopeWhere(ctx)] },
-    select: { id: true, number: true, subject: true, organizationId: true, ccEmails: true, contact: { select: { email: true, firstName: true, lastName: true, isActive: true } } },
+    select: {
+      id: true,
+      number: true,
+      subject: true,
+      organizationId: true,
+      ccEmails: true,
+      contact: { select: { id: true, email: true, firstName: true, lastName: true, isActive: true, language: true } },
+      organization: { select: { defaultLanguage: true } },
+    },
   });
   if (!ticket) throw new NotFoundError("Ticket");
   const config = mailConfig();
   const own = config?.mailbox ?? null;
   const mailbox = await findConfiguredMailbox();
 
-  const [contacts, thread, signaturePreviewHtml] = await Promise.all([
+  const [contacts, thread, lastCustomerMessage] = await Promise.all([
     prisma.contact.findMany({
       where: { organizationId: ticket.organizationId, isActive: true, email: { not: null } },
       orderBy: [{ isPrimary: "desc" }, { lastName: "asc" }],
-      select: { email: true, firstName: true, lastName: true },
+      select: { email: true, firstName: true, lastName: true, language: true },
       take: 200,
     }),
     prisma.mailMessage.findMany({
@@ -234,8 +251,11 @@ export async function getTicketMailInfo(ctx: Ctx, ref: string) {
       take: 50,
       select: { direction: true, fromAddress: true, fromName: true, replyToAddress: true, toRecipients: true, ccRecipients: true, subject: true },
     }),
-    signaturePreview(ctx),
+    // Nur für den Hinweis „wirkt englisch“: die jüngste öffentliche Nachricht des Kunden (nie eine interne Notiz).
+    prisma.comment.findFirst({ where: { ticketId: ticket.id, visibility: "PUBLIC", authorType: "CONTACT" }, orderBy: { createdAt: "desc" }, select: { bodyText: true } }),
   ]);
+  const orgLanguage = ticket.organization.defaultLanguage;
+  const contactLanguageOf = new Map(contacts.map((c) => [c.email!.toLowerCase(), effectiveLanguage(c.language, orgLanguage)]));
 
   const seen = new Set<string>(own ? [own] : []);
   const suggestions: MailAddress[] = [];
@@ -262,6 +282,13 @@ export async function getTicketMailInfo(ctx: Ctx, ref: string) {
     if (address && address !== own) defaultTo.push({ address, name: lastInbound?.replyToAddress ? null : (lastInbound?.fromName ?? null) });
   }
 
+  // Sprache der E-Mail an die Standardempfänger – wie `languageForRecipients` beim Senden.
+  const ticketContactLanguage = ticket.contact ? effectiveLanguage(ticket.contact.language, orgLanguage) : effectiveLanguage(null, orgLanguage);
+  const language = defaultTo.map((t) => contactLanguageOf.get(t.address)).find(Boolean) ?? ticketContactLanguage;
+  const subjectOf = (lang: Lang) => buildOutboundSubject({ ticketSubject: ticket.subject, ticketNumber: ticket.number, threadSubject: thread[0]?.subject ?? null, tag: env().MAIL_TICKET_TAG, language: lang });
+  const signatureOf = (lang: Lang) => (ctx.user ? renderSignature(signatureFor(mailbox, lang), ctx.user) : "");
+  const detected = detectLanguage(lastCustomerMessage?.bodyText);
+
   return {
     /** Kann die Antwort jetzt per E-Mail gesendet werden? false: Anbindung nicht eingerichtet oder vom Administrator pausiert. */
     enabled: config !== null && (mailbox?.isActive ?? true),
@@ -270,8 +297,24 @@ export async function getTicketMailInfo(ctx: Ctx, ref: string) {
     defaultTo,
     ccEmails: ticket.ccEmails.filter((address) => address !== own && !defaultTo.some((t) => t.address === address)),
     suggestions,
-    signaturePreviewHtml,
-    subjectPreview: buildOutboundSubject({ ticketSubject: ticket.subject, ticketNumber: ticket.number, threadSubject: thread[0]?.subject ?? null, tag: env().MAIL_TICKET_TAG }),
+    /** Vorschau für die Sprache der Standardempfänger (`language`). */
+    signaturePreviewHtml: signatureOf(language),
+    subjectPreview: subjectOf(language),
+    /**
+     * Sprache der E-Mail: die des ersten Empfängers unter „An“, der Ansprechpartner dieses Kunden ist (`byAddress`), sonst
+     * die des Ansprechpartners des Tickets (`fallback`). Betreff-Präfix und Signatur je Sprache in `previews`.
+     */
+    language: {
+      current: language,
+      fallback: ticketContactLanguage,
+      source: ticket.contact ? languageSource(ticket.contact.language, orgLanguage) : languageSource(null, orgLanguage),
+      byAddress: Object.fromEntries(contactLanguageOf) as Record<string, Lang>,
+      previews: { DE: { subject: subjectOf("DE"), signatureHtml: signatureOf("DE") }, EN: { subject: subjectOf("EN"), signatureHtml: signatureOf("EN") } },
+      /** Vermutete Sprache der jüngsten Kundennachricht (Hinweis, wenn sie von der eingestellten abweicht); null = unklar. */
+      detected,
+      /** Ansprechpartner des Tickets – für „Sprache des Ansprechpartners ändern“. */
+      contactId: ticket.contact?.id ?? null,
+    },
     limits: { to: MAX_TO_RECIPIENTS, cc: MAX_CC_RECIPIENTS, attachmentsMb: env().MAIL_MAX_ATTACHMENTS_MB },
   };
 }

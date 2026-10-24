@@ -15,6 +15,8 @@ export const surveySettingsSchema = z
     enabled: z.boolean(),
     intervalDays: z.number().int().min(1, "Mindestens 1 Tag.").max(365, "Höchstens 365 Tage."),
     bodyHtml: z.string().max(20_000).nullable(),
+    /** Englische Fassung des Einleitungstextes (optional; leer = es gilt die deutsche). */
+    bodyHtmlEn: z.string().max(20_000).nullable(),
   })
   .partial();
 export type SurveySettingsInput = z.output<typeof surveySettingsSchema>;

@@ -4,11 +4,14 @@ import type { AutomationTrigger } from "@/generated/prisma/enums";
 import { ruleCtx } from "@/lib/context";
 import { inTransaction, prisma, withAdvisoryLock, type Db } from "@/lib/db";
 import { ACTIVE_STATUSES } from "@/lib/labels";
+import type { Lang } from "@/lib/language";
 import { logger } from "@/lib/logger";
 import { audit } from "@/modules/audit/audit";
 import { ticketReference } from "@/modules/mail/acknowledgement";
+import { contactLanguage } from "@/modules/mail/language";
 import { findConfiguredMailbox, mailConfig } from "@/modules/mail/mailbox";
 import { queueRuleMail, ruleMailRecipient } from "@/modules/mail/rule-mail";
+import { templateBodyFor } from "@/modules/mail/templates";
 import { notify } from "@/modules/notifications/service";
 import { addRuleComment, systemUpdateTicket } from "@/modules/tickets/service";
 import { loadHolidayCalendar, withHolidays } from "@/modules/tickets/holiday-service";
@@ -161,7 +164,7 @@ export type RulePlan = {
   patch: FieldPatch;
   note: string | null;
   notify: { userIds: string[]; title: string; body: string | null } | null;
-  email: { bodyHtml: string } | null;
+  email: { bodyHtml: string; language: Lang } | null;
   roundRobinUserId: string | null;
 };
 
@@ -224,7 +227,7 @@ export async function planRule(db: Db, rule: ParsedRule, ticket: RuleTicket, opt
           skip("E-Mails an Kunden nur bei zeitbasierten Regeln");
           break;
         }
-        const template = await db.replyTemplate.findUnique({ where: { id: action.templateId }, select: { bodyHtml: true, isActive: true, name: true } });
+        const template = await db.replyTemplate.findUnique({ where: { id: action.templateId }, select: { bodyHtml: true, bodyHtmlEn: true, isActive: true, name: true } });
         if (!template || !template.isActive) {
           skip("Die Antwortvorlage gibt es nicht mehr oder sie ist inaktiv");
           break;
@@ -260,8 +263,10 @@ export async function planRule(db: Db, rule: ParsedRule, ticket: RuleTicket, opt
           skip(to.reason);
           break;
         }
-        plan.email = { bodyHtml: renderPlaceholdersHtml(template.bodyHtml, values) };
-        plan.steps.push({ type: action.type, outcome: "apply", detail: `E-Mail an ${to} (Vorlage „${template.name}“)` });
+        // Fassung in der Sprache des Ansprechpartners (Englisch nur, wenn die Vorlage eine englische Fassung hat).
+        const variant = templateBodyFor(template, await contactLanguage(db, ticket.contact?.id, ticket.organizationId));
+        plan.email = { bodyHtml: renderPlaceholdersHtml(variant.html, values), language: variant.language };
+        plan.steps.push({ type: action.type, outcome: "apply", detail: `E-Mail an ${to} (Vorlage „${template.name}“${variant.language === "EN" ? ", englisch" : ""})` });
         break;
       }
       default:
@@ -342,6 +347,7 @@ export async function executeRule(rule: ParsedRule, ticketId: string, options: E
           ticket: { id: ticket.id, number: ticket.number, subject: ticket.subject, organizationId: ticket.organizationId, contactId: ticket.contact?.id ?? null },
           contact: ticket.contact,
           bodyHtml: plan.email.bodyHtml,
+          language: plan.email.language,
           agent: assignee?.isActive ? { name: assignee.name, email: assignee.email } : null,
           now,
         });

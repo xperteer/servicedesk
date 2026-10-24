@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ContractStatus, QuotaPeriod, RoundingMode } from "@/generated/prisma/enums";
+import { ContractStatus, Language, QuotaPeriod, RoundingMode } from "@/generated/prisma/enums";
 
 const id = z.string().min(1).max(64);
 /** Text, der leer sein darf: "" und null werden als null gespeichert. */
@@ -25,6 +25,8 @@ const organizationFields = {
   isVip: z.boolean(),
   /** Keine Zufriedenheitsumfragen an Ansprechpartner dieses Kunden (docs/AUSWERTUNG.md). */
   surveyOptOut: z.boolean(),
+  /** Standardsprache der Kundenkommunikation (E-Mails, Kundenportal) für Ansprechpartner ohne eigene Sprache. */
+  defaultLanguage: z.enum(Language),
 };
 export const organizationSchema = z.object(organizationFields).partial().required({ name: true });
 export const updateOrganizationSchema = z.object(organizationFields).partial();
@@ -43,6 +45,8 @@ const contactFields = {
   /** Kundenportal (docs/PORTAL.md): Anmeldung erlaubt; sieht alle Tickets der Firma statt nur eigener. */
   portalAccess: z.boolean(),
   portalSeesAllCompanyTickets: z.boolean(),
+  /** Sprache für E-Mails und Kundenportal; null = Standardsprache des Kunden. */
+  language: z.enum(Language).nullable(),
 };
 export const contactSchema = z.object(contactFields).partial().required({ lastName: true });
 export const updateContactSchema = z.object(contactFields).partial();

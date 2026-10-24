@@ -3,12 +3,14 @@ import type { Ctx } from "@/lib/context";
 import { env } from "@/lib/env";
 import { ValidationError } from "@/lib/errors";
 import { escapeHtml, isEmptyHtml, replaceInlineImages, sanitizeRichText } from "@/lib/html";
+import { pickVariant, type Lang } from "@/lib/language";
 import { audit } from "@/modules/audit/audit";
 import { emit } from "@/modules/events/outbox";
 import { addAcknowledgementComment, addSystemNote } from "@/modules/tickets/service";
 import { applySlaSection, slaPromise, type SlaPromise } from "@/modules/tickets/sla-promise";
 import { parseStoredRecipients } from "./addresses";
 import { insertOutboundMessage, outboundSubject } from "./compose";
+import { contactLanguage } from "./language";
 import { buildOutboundSubject } from "./subject";
 
 /**
@@ -42,6 +44,14 @@ export const DEFAULT_ACKNOWLEDGEMENT_HTML =
   "<p>Wenn Sie etwas ergänzen möchten, antworten Sie einfach auf diese E-Mail. Ihre Nachricht wird dem Ticket automatisch zugeordnet.</p>" +
   "<p>Mit freundlichen Grüßen<br />Ihr xperteer Support</p>";
 
+/** Vorschlag für die englische Fassung (optional – ohne sie erhalten englischsprachige Absender die deutsche). */
+export const DEFAULT_ACKNOWLEDGEMENT_HTML_EN =
+  "<p>Hello,</p>" +
+  "<p>thank you for your message. We have logged your request under ticket number <strong>{{ticket.number}}</strong> and will get back to you as soon as possible.</p>" +
+  "<p>{{#sla}}We usually respond within {{sla.firstResponse}} (business hours: {{sla.businessHours}}).{{/sla}}</p>" +
+  "<p>If you would like to add anything, simply reply to this email. Your message will be added to the ticket automatically.</p>" +
+  "<p>Kind regards<br />Your xperteer Support</p>";
+
 const PLACEHOLDER = /\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/g;
 const KNOWN = new Set(["ticket.number", "ticket.subject", "contact.name", "sla.firstResponse", "sla.businessHours"]);
 
@@ -64,12 +74,13 @@ export function cleanAcknowledgementHtml(html: string | null): string | null {
   return clean;
 }
 
-/** Beispielwerte für die Vorschau in der Verwaltung (Platzhalter ohne Klammern → Wert) und der Betreff dazu. */
-export function acknowledgementExample(): { values: Record<string, string>; subject: string } {
-  const subject = "Lieferschein wird nicht gedruckt";
+/** Beispielwerte für die Vorschau in der Verwaltung (Platzhalter ohne Klammern → Wert) und der Betreff dazu – je Sprache. */
+export function acknowledgementExample(language: Lang = "DE"): { values: Record<string, string>; subject: string } {
+  const subject = language === "EN" ? "Delivery note does not print" : "Lieferschein wird nicht gedruckt";
+  const sla = language === "EN" ? { "sla.firstResponse": "4 hours", "sla.businessHours": "Mon–Fri 8:00–17:00" } : { "sla.firstResponse": "4 Stunden", "sla.businessHours": "Mo–Fr 8:00–17:00 Uhr" };
   return {
-    values: { "ticket.number": ticketReference(1042), "ticket.subject": subject, "contact.name": "Anna Albrecht", "sla.firstResponse": "4 Stunden", "sla.businessHours": "Mo–Fr 8:00–17:00 Uhr" },
-    subject: buildOutboundSubject({ ticketSubject: subject, ticketNumber: 1042, threadSubject: subject, tag: env().MAIL_TICKET_TAG }),
+    values: { "ticket.number": ticketReference(1042), "ticket.subject": subject, "contact.name": language === "EN" ? "Anna Albright" : "Anna Albrecht", ...sla },
+    subject: buildOutboundSubject({ ticketSubject: subject, ticketNumber: 1042, threadSubject: subject, tag: env().MAIL_TICKET_TAG, language }),
   };
 }
 
@@ -104,7 +115,7 @@ export async function queueAcknowledgement(
   input: { mailboxId: string; ticket: { id: string; number: number; subject: string; organizationId: string }; contactId: string | null; to: string; now: Date },
 ): Promise<AcknowledgementResult> {
   // Aktuelle Einstellungen lesen: Ein eben ausgeschalteter Schalter gilt sofort.
-  const mailbox = await tx.mailbox.findUnique({ where: { id: input.mailboxId }, select: { id: true, address: true, displayName: true, isActive: true, acknowledgementEnabled: true, acknowledgementHtml: true } });
+  const mailbox = await tx.mailbox.findUnique({ where: { id: input.mailboxId }, select: { id: true, address: true, displayName: true, isActive: true, acknowledgementEnabled: true, acknowledgementHtml: true, acknowledgementHtmlEn: true } });
   if (!mailbox || !mailbox.isActive || !mailbox.acknowledgementEnabled || !mailbox.acknowledgementHtml) return { queued: false, reason: "disabled" };
   const to = input.to.toLowerCase();
   if (to === mailbox.address) return { queued: false, reason: "disabled" };
@@ -133,21 +144,24 @@ export async function queueAcknowledgement(
   const contactName = contact ? [contact.firstName, contact.lastName].filter(Boolean).join(" ") : null;
   // Antwortzeit-Versprechen aus der SLA-Richtlinie des Tickets (Reaktionsfrist der Priorität, Geschäftszeiten).
   const slaTicket = await tx.ticket.findUnique({ where: { id: input.ticket.id }, select: { priority: true, slaPolicy: { include: { targets: true } } } });
-  const sla = slaPromise(slaTicket?.slaPolicy, slaTicket?.priority ?? "NORMAL");
-  const bodyHtml = renderAcknowledgement(mailbox.acknowledgementHtml, { ticketReference: ticketReference(input.ticket.number), ticketSubject: input.ticket.subject, contactName, sla });
+  // Sprache des Absenders (Ansprechpartner, sonst Standard des Kunden). Ohne englische Fassung bleibt die ganze
+  // Bestätigung deutsch – auch Betreff-Präfix und Antwortzeit-Versprechen.
+  const variant = pickVariant(mailbox.acknowledgementHtml, mailbox.acknowledgementHtmlEn, await contactLanguage(tx, input.contactId, input.ticket.organizationId));
+  const sla = slaPromise(slaTicket?.slaPolicy, slaTicket?.priority ?? "NORMAL", variant.language);
+  const bodyHtml = renderAcknowledgement(variant.text, { ticketReference: ticketReference(input.ticket.number), ticketSubject: input.ticket.subject, contactName, sla });
   const comment = await addAcknowledgementComment(tx, input.ticket, bodyHtml, at);
   const message = await insertOutboundMessage(tx, {
     mailbox,
     ticket: input.ticket,
     commentId: comment.id,
     recipients: { to: [to], cc: [] },
-    subject: await outboundSubject(tx, input.ticket),
+    subject: await outboundSubject(tx, input.ticket, variant.language),
     bodyHtml: comment.bodyHtml,
     hasAttachments: false,
     now: at,
     isAcknowledgement: true,
   });
-  await audit(tx, ctx, { action: "mail.acknowledge", entityType: "mail_message", entityId: message.id, organizationId: input.ticket.organizationId, ticketId: input.ticket.id, metadata: { to } });
+  await audit(tx, ctx, { action: "mail.acknowledge", entityType: "mail_message", entityId: message.id, organizationId: input.ticket.organizationId, ticketId: input.ticket.id, metadata: { to, language: variant.language } });
   await emit(tx, { type: "mail.queued", ticketId: input.ticket.id, organizationId: input.ticket.organizationId, mailMessageId: message.id });
   return { queued: true, mailMessageId: message.id };
 }

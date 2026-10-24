@@ -550,16 +550,21 @@ describe("Verwaltung: Postfach, Verbindungstest, Antwortvorlagen", () => {
 
     // Alle Benutzer sehen die aktiven Vorlagen (bereinigt, sortiert).
     expect(await listActiveReplyTemplates(f.restrictedCtx)).toEqual([
-      { id: closing.id, name: "Abschluss", bodyHtml: "<p>Wir schließen das Ticket.</p>" },
-      { id: greeting.id, name: "Eingangsbestätigung", bodyHtml: "<p>Vielen Dank für Ihre Anfrage.</p>" },
+      { id: closing.id, name: "Abschluss", bodyHtml: "<p>Wir schließen das Ticket.</p>", bodyHtmlEn: null },
+      { id: greeting.id, name: "Eingangsbestätigung", bodyHtml: "<p>Vielen Dank für Ihre Anfrage.</p>", bodyHtmlEn: null },
     ]);
+    // Englische Fassung: optional, bereinigt; leer heißt „keine“.
+    await updateReplyTemplate(f.adminCtx, greeting.id, { bodyHtmlEn: "<p>Thank you for your request.</p><script>x</script>" });
+    expect((await listActiveReplyTemplates(f.agentCtx)).find((t) => t.id === greeting.id)!.bodyHtmlEn).toBe("<p>Thank you for your request.</p>");
+    await updateReplyTemplate(f.adminCtx, greeting.id, { bodyHtmlEn: "<p> </p>" });
+    expect((await listActiveReplyTemplates(f.agentCtx)).find((t) => t.id === greeting.id)!.bodyHtmlEn).toBeNull();
     await updateReplyTemplate(f.adminCtx, closing.id, { isActive: false, bodyHtml: '<p onclick="x()">Neu</p>' });
     expect((await listActiveReplyTemplates(f.agentCtx)).map((t) => t.name)).toEqual(["Eingangsbestätigung"]);
     await expect(listReplyTemplates(f.agentCtx)).rejects.toBeInstanceOf(ForbiddenError);
     expect((await listReplyTemplates(f.adminCtx)).map((t) => [t.name, t.isActive, t.bodyHtml])).toEqual([["Abschluss", false, "<p>Neu</p>"], ["Eingangsbestätigung", true, "<p>Vielen Dank für Ihre Anfrage.</p>"]]);
     await deleteReplyTemplate(f.adminCtx, greeting.id);
     await expect(deleteReplyTemplate(f.adminCtx, greeting.id)).rejects.toBeInstanceOf(NotFoundError);
-    expect((await prisma.auditLog.findMany({ where: { entityType: "reply_template" }, orderBy: { at: "asc" } })).map((a) => a.action)).toEqual(["reply_template.create", "reply_template.create", "reply_template.update", "reply_template.delete"]);
+    expect((await prisma.auditLog.findMany({ where: { entityType: "reply_template" }, orderBy: { at: "asc" } })).map((a) => a.action)).toEqual(["reply_template.create", "reply_template.create", "reply_template.update", "reply_template.update", "reply_template.update", "reply_template.delete"]);
   });
 
   it("lässt die Health-Probe und die übrige Anwendung von Störungen der E-Mail-Anbindung unberührt", async () => {

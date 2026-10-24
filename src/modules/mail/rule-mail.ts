@@ -1,12 +1,13 @@
 import type { Prisma } from "@/generated/prisma/client";
 import type { Ctx } from "@/lib/context";
 import { sanitizeRichText } from "@/lib/html";
+import type { Lang } from "@/lib/language";
 import { audit } from "@/modules/audit/audit";
 import { emit } from "@/modules/events/outbox";
 import { portalLinkHtml } from "@/modules/portal/mail-link";
 import { addRuleComment } from "@/modules/tickets/service";
 import { normalizeAddress } from "./addresses";
-import { composeMailHtml, insertOutboundMessage, outboundSubject, renderSignature } from "./compose";
+import { composeMailHtml, insertOutboundMessage, outboundSubject, renderSignature, signatureFor } from "./compose";
 import { ensureMailbox, mailConfig } from "./mailbox";
 
 /**
@@ -46,6 +47,8 @@ export async function queueRuleMail(
     contact: { email: string | null; isActive: boolean } | null;
     /** Text der Vorlage mit eingesetzten Platzhaltern. */
     bodyHtml: string;
+    /** Sprache der verwendeten Fassung der Vorlage – Betreff-Präfix, Signatur und Portal-Hinweis folgen ihr. */
+    language?: Lang;
     /** Für die Signatur: der Bearbeiter des Tickets, sonst der Anzeigename des Postfachs. */
     agent: { name: string; email: string } | null;
     now: Date;
@@ -60,14 +63,15 @@ export async function queueRuleMail(
 
   const comment = await addRuleComment(tx, ctx, input.ticket, { visibility: "PUBLIC", bodyHtml: sanitizeRichText(input.bodyHtml), rule: input.rule, now: input.now, auditMetadata: { mailTo: [to] } });
   const agent = input.agent ?? { name: mailbox.displayName ?? "Ihr Support-Team", email: mailbox.address };
-  const portalLink = await portalLinkHtml(tx, input.ticket, [to]);
+  const language = input.language ?? "DE";
+  const portalLink = await portalLinkHtml(tx, input.ticket, [to], language);
   const message = await insertOutboundMessage(tx, {
     mailbox,
     ticket: input.ticket,
     commentId: comment.id,
     recipients: { to: [to], cc: [] },
-    subject: await outboundSubject(tx, input.ticket),
-    bodyHtml: composeMailHtml(comment.bodyHtml, renderSignature(mailbox.signatureHtml, agent), portalLink),
+    subject: await outboundSubject(tx, input.ticket, language),
+    bodyHtml: composeMailHtml(comment.bodyHtml, renderSignature(signatureFor(mailbox, language), agent), portalLink),
     hasAttachments: false,
     now: input.now,
   });

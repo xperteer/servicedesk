@@ -5,7 +5,7 @@ import { ValidationError } from "@/lib/errors";
 import { isEmptyHtml, sanitizeRichText } from "@/lib/html";
 import { audit } from "@/modules/audit/audit";
 import { assertCan, can, canTriageMail, orgScopeWhere, requireUser } from "@/modules/auth/permissions";
-import { ACKNOWLEDGEMENT_INTERVAL_MINUTES, ACKNOWLEDGEMENT_PLACEHOLDERS, acknowledgementExample, cleanAcknowledgementHtml, DEFAULT_ACKNOWLEDGEMENT_HTML } from "./acknowledgement";
+import { ACKNOWLEDGEMENT_INTERVAL_MINUTES, ACKNOWLEDGEMENT_PLACEHOLDERS, acknowledgementExample, cleanAcknowledgementHtml, DEFAULT_ACKNOWLEDGEMENT_HTML, DEFAULT_ACKNOWLEDGEMENT_HTML_EN } from "./acknowledgement";
 import { renderSignature } from "./compose";
 import { describeMailError, tokenRoles } from "./graph";
 import { ensureMailbox, findConfiguredMailbox, graphClient, mailConfig, requireMailConfig } from "./mailbox";
@@ -68,6 +68,8 @@ export async function getMailSettings(ctx: Ctx) {
     /** false = pausiert: kein Abruf, kein Versand; vorgemerkte E-Mails bleiben liegen. */
     isActive: mailbox?.isActive ?? true,
     signatureHtml: mailbox?.signatureHtml ?? null,
+    /** Englische Fassung der Signatur (`null` = keine; englischsprachige Empfänger erhalten dann die deutsche). */
+    signatureHtmlEn: mailbox?.signatureHtmlEn ?? null,
     /** Vorschau mit den Angaben des angemeldeten Benutzers. */
     signaturePreviewHtml: ctx.user ? renderSignature(mailbox?.signatureHtml, ctx.user) : "",
     placeholders: SIGNATURE_PLACEHOLDERS,
@@ -77,15 +79,25 @@ export async function getMailSettings(ctx: Ctx) {
       enabled: mailbox?.acknowledgementEnabled ?? false,
       /** Gespeicherter Text (`null` = noch keiner). Zum Einschalten muss ein Text gespeichert sein. */
       bodyHtml: mailbox?.acknowledgementHtml ?? null,
-      /** Vorschlag für den ersten Text. */
+      /** Englische Fassung (optional). */
+      bodyHtmlEn: mailbox?.acknowledgementHtmlEn ?? null,
+      /** Vorschläge für den ersten Text (deutsch) bzw. die englische Fassung. */
       defaultBodyHtml: DEFAULT_ACKNOWLEDGEMENT_HTML,
+      defaultBodyHtmlEn: DEFAULT_ACKNOWLEDGEMENT_HTML_EN,
       placeholders: ACKNOWLEDGEMENT_PLACEHOLDERS,
       /** Höchstens eine Bestätigung je Empfängeradresse in diesem Zeitraum. */
       intervalMinutes: ACKNOWLEDGEMENT_INTERVAL_MINUTES,
       /** Beispielwerte (Platzhalter ohne Klammern → Wert) und Betreff für die Vorschau. */
       example: acknowledgementExample(),
+      exampleEn: acknowledgementExample("EN"),
     },
   };
+}
+
+/** Bereinigte Signatur; `null`, wenn sie leer ist. */
+function cleanSignature(html: string | null): string | null {
+  const clean = html === null ? "" : sanitizeRichText(html);
+  return isEmptyHtml(clean) ? null : clean;
 }
 export type MailSettings = Awaited<ReturnType<typeof getMailSettings>>;
 
@@ -93,14 +105,21 @@ export async function updateMailSettings(ctx: Ctx, patch: z.output<typeof mailSe
   assertCan(ctx, "mail.manage");
   requireMailConfig();
   const mailbox = await ensureMailbox();
-  const data: { displayName?: string | null; signatureHtml?: string | null; isActive?: boolean; acknowledgementEnabled?: boolean; acknowledgementHtml?: string | null } = {};
+  const data: {
+    displayName?: string | null;
+    signatureHtml?: string | null;
+    signatureHtmlEn?: string | null;
+    isActive?: boolean;
+    acknowledgementEnabled?: boolean;
+    acknowledgementHtml?: string | null;
+    acknowledgementHtmlEn?: string | null;
+  } = {};
   if (patch.displayName !== undefined) data.displayName = patch.displayName;
   if (patch.isActive !== undefined) data.isActive = patch.isActive;
-  if (patch.signatureHtml !== undefined) {
-    const clean = patch.signatureHtml === null ? "" : sanitizeRichText(patch.signatureHtml);
-    data.signatureHtml = isEmptyHtml(clean) ? null : clean;
-  }
+  if (patch.signatureHtml !== undefined) data.signatureHtml = cleanSignature(patch.signatureHtml);
+  if (patch.signatureHtmlEn !== undefined) data.signatureHtmlEn = cleanSignature(patch.signatureHtmlEn);
   if (patch.acknowledgementHtml !== undefined) data.acknowledgementHtml = cleanAcknowledgementHtml(patch.acknowledgementHtml);
+  if (patch.acknowledgementHtmlEn !== undefined) data.acknowledgementHtmlEn = cleanAcknowledgementHtml(patch.acknowledgementHtmlEn);
   if (patch.acknowledgementEnabled !== undefined) data.acknowledgementEnabled = patch.acknowledgementEnabled;
   const ackEnabled = data.acknowledgementEnabled ?? mailbox.acknowledgementEnabled;
   const ackHtml = data.acknowledgementHtml !== undefined ? data.acknowledgementHtml : mailbox.acknowledgementHtml;
@@ -116,6 +135,8 @@ export async function updateMailSettings(ctx: Ctx, patch: z.output<typeof mailSe
       ...(data.displayName !== undefined && data.displayName !== mailbox.displayName ? { displayName: data.displayName } : {}),
       ...(data.isActive !== undefined && data.isActive !== mailbox.isActive ? { isActive: data.isActive } : {}),
       ...(data.signatureHtml !== undefined && data.signatureHtml !== mailbox.signatureHtml ? { signatureChanged: true } : {}),
+      ...(data.signatureHtmlEn !== undefined && data.signatureHtmlEn !== mailbox.signatureHtmlEn ? { signatureEnChanged: true } : {}),
+      ...(data.acknowledgementHtmlEn !== undefined && data.acknowledgementHtmlEn !== mailbox.acknowledgementHtmlEn ? { acknowledgementTextEnChanged: true } : {}),
       ...(data.acknowledgementEnabled !== undefined && data.acknowledgementEnabled !== mailbox.acknowledgementEnabled ? { acknowledgementEnabled: data.acknowledgementEnabled } : {}),
       ...(data.acknowledgementHtml !== undefined && data.acknowledgementHtml !== mailbox.acknowledgementHtml ? { acknowledgementTextChanged: true } : {}),
     },

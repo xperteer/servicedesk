@@ -5,19 +5,20 @@ import { inTransaction, prisma, type Db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { ConflictError, ForbiddenError, NotFoundError } from "@/lib/errors";
 import { SATISFACTION_LABEL } from "@/lib/labels";
+import { effectiveLanguage, pickVariant, type Lang } from "@/lib/language";
 import { logger } from "@/lib/logger";
 import { audit } from "@/modules/audit/audit";
 import { assertCan } from "@/modules/auth/permissions";
 import { emit } from "@/modules/events/outbox";
 import { ticketReference } from "@/modules/mail/acknowledgement";
-import { composeMailHtml, insertOutboundMessage, renderSignature } from "@/modules/mail/compose";
+import { composeMailHtml, insertOutboundMessage, renderSignature, signatureFor } from "@/modules/mail/compose";
 import { ensureMailbox, mailConfig } from "@/modules/mail/mailbox";
 import { ticketToken } from "@/modules/mail/subject";
 import { assigneeOrAdmins, notify } from "@/modules/notifications/service";
 import { addAcknowledgementComment, contactTicketWhere } from "@/modules/tickets/service";
 import { cleanFeedback, SURVEY_CHANGE_DAYS, SURVEY_VALID_DAYS, surveyExpiry, surveySkipReason, surveyWindow, throttleSince, type SurveySkipReason } from "./policy";
 import type { SurveyResponseInput, SurveySettingsInput } from "./schemas";
-import { cleanSurveyHtml, DEFAULT_SURVEY_HTML, injectSurveyToken, renderSurveyHtml, SURVEY_PLACEHOLDERS } from "./template";
+import { cleanSurveyHtml, DEFAULT_SURVEY_HTML, DEFAULT_SURVEY_HTML_EN, injectSurveyToken, renderSurveyHtml, SURVEY_PLACEHOLDERS } from "./template";
 import { signSurveyToken, verifySurveyToken } from "./token";
 
 /**
@@ -35,7 +36,7 @@ type Tx = Prisma.TransactionClient;
 
 // ───────────────────────────── Einstellungen ─────────────────────────────
 
-export type SurveySettingsRow = { enabled: boolean; intervalDays: number; bodyHtml: string | null; tokenSecret: string };
+export type SurveySettingsRow = { enabled: boolean; intervalDays: number; bodyHtml: string | null; bodyHtmlEn: string | null; tokenSecret: string };
 
 /** Einstellungen lesen; die Zeile (mit zufälligem Schlüssel) entsteht beim ersten Zugriff. */
 export async function loadSurveySettings(db: Db = prisma): Promise<SurveySettingsRow> {
@@ -62,11 +63,15 @@ export async function getSurveySettings(ctx: Ctx) {
   const settings = await loadSurveySettings();
   const excluded = await prisma.organization.findMany({ where: { surveyOptOut: true }, select: { id: true, name: true }, orderBy: { name: "asc" } });
   const subject = "Lieferschein wird nicht gedruckt";
+  const subjectEn = "Delivery note does not print";
   return {
     enabled: settings.enabled,
     intervalDays: settings.intervalDays,
     bodyHtml: settings.bodyHtml,
+    /** Englische Fassung (optional; ohne sie erhalten englischsprachige Ansprechpartner die deutsche). */
+    bodyHtmlEn: settings.bodyHtmlEn,
     defaultBodyHtml: DEFAULT_SURVEY_HTML,
+    defaultBodyHtmlEn: DEFAULT_SURVEY_HTML_EN,
     placeholders: [...SURVEY_PLACEHOLDERS],
     /** Ohne eingerichtete E-Mail-Anbindung gibt es nur die Umfrage im Kundenportal. */
     mailEnabled: mailConfig() !== null,
@@ -79,6 +84,11 @@ export async function getSurveySettings(ctx: Ctx) {
       /** Vorschau des festen Teils (Bewertungslinks ohne Token, Hinweis „automatisch gesendet“). */
       footerHtml: renderSurveyHtml("", { ticketReference: ticketReference(1042), ticketSubject: subject, contactName: "Anna Albrecht" }, surveyPageBase()),
     },
+    exampleEn: {
+      values: { "ticket.number": ticketReference(1042), "ticket.subject": subjectEn, "contact.name": "Anna Albright" },
+      subject: surveySubject({ number: 1042, subject: subjectEn }, "EN"),
+      footerHtml: renderSurveyHtml("", { ticketReference: ticketReference(1042), ticketSubject: subjectEn, contactName: "Anna Albright" }, surveyPageBase(), "EN"),
+    },
   };
 }
 export type SurveySettingsView = Awaited<ReturnType<typeof getSurveySettings>>;
@@ -88,6 +98,7 @@ export async function updateSurveySettings(ctx: Ctx, patch: SurveySettingsInput)
   const current = await loadSurveySettings();
   const data: Prisma.SurveySettingsUpdateInput = {};
   if (patch.bodyHtml !== undefined) data.bodyHtml = cleanSurveyHtml(patch.bodyHtml);
+  if (patch.bodyHtmlEn !== undefined) data.bodyHtmlEn = cleanSurveyHtml(patch.bodyHtmlEn);
   if (patch.intervalDays !== undefined) data.intervalDays = patch.intervalDays;
   if (patch.enabled !== undefined) data.enabled = patch.enabled;
   const enabled = data.enabled ?? current.enabled;
@@ -104,15 +115,16 @@ export async function updateSurveySettings(ctx: Ctx, patch: SurveySettingsInput)
       ...(patch.enabled !== undefined && patch.enabled !== current.enabled ? { enabled: patch.enabled } : {}),
       ...(patch.intervalDays !== undefined && patch.intervalDays !== current.intervalDays ? { intervalDays: patch.intervalDays } : {}),
       ...(data.bodyHtml !== undefined && data.bodyHtml !== current.bodyHtml ? { textChanged: true } : {}),
+      ...(data.bodyHtmlEn !== undefined && data.bodyHtmlEn !== current.bodyHtmlEn ? { textEnChanged: true } : {}),
     },
   });
   return getSurveySettings(ctx);
 }
 
-/** Betreff der Umfrage-E-Mail – mit Ticketkennung, damit eine Antwort darauf im Ticket landet. */
-export function surveySubject(ticket: { number: number; subject: string }): string {
+/** Betreff der Umfrage-E-Mail – mit Ticketkennung, damit eine Antwort darauf im Ticket landet; deutsch oder englisch. */
+export function surveySubject(ticket: { number: number; subject: string }, language: Lang = "DE"): string {
   const tag = ticketToken(env().MAIL_TICKET_TAG, ticket.number);
-  const text = `Wie zufrieden waren Sie? – ${ticket.subject}`;
+  const text = `${language === "EN" ? "How satisfied were you?" : "Wie zufrieden waren Sie?"} – ${ticket.subject}`;
   const max = 250 - tag.length - 1;
   return `${text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text} ${tag}`;
 }
@@ -132,8 +144,8 @@ const ticketFactsSelect = {
   assigneeId: true,
   lastCustomerMessageAt: true,
   lastAgentReplyAt: true,
-  organization: { select: { isActive: true, surveyOptOut: true } },
-  contact: { select: { id: true, firstName: true, lastName: true, email: true, isActive: true } },
+  organization: { select: { isActive: true, surveyOptOut: true, defaultLanguage: true } },
+  contact: { select: { id: true, firstName: true, lastName: true, email: true, isActive: true, language: true } },
   assignee: { select: { name: true, email: true } },
   survey: { select: { id: true } },
 } satisfies Prisma.TicketSelect;
@@ -170,7 +182,9 @@ export async function queueSurveyForSolvedTicket(ticketId: string, now = new Dat
         data: { ticketId: ticket.id, organizationId: ticket.organizationId, contactId: contact.id, channel: "EMAIL", sentAt: now, expiresAt: surveyExpiry(now) },
       });
       const contactName = [contact.firstName, contact.lastName].filter(Boolean).join(" ");
-      const bodyHtml = renderSurveyHtml(settings.bodyHtml ?? DEFAULT_SURVEY_HTML, { ticketReference: ticketReference(ticket.number), ticketSubject: ticket.subject, contactName }, surveyPageBase());
+      // Sprache des Ansprechpartners; ohne englische Fassung bleibt die ganze Umfrage deutsch (Betreff, Links, Hinweis).
+      const variant = pickVariant(settings.bodyHtml ?? DEFAULT_SURVEY_HTML, settings.bodyHtmlEn, effectiveLanguage(contact.language, ticket.organization.defaultLanguage));
+      const bodyHtml = renderSurveyHtml(variant.text, { ticketReference: ticketReference(ticket.number), ticketSubject: ticket.subject, contactName }, surveyPageBase(), variant.language);
       const comment = await addAcknowledgementComment(tx, ticket, bodyHtml, now, "der Zufriedenheitsumfrage");
       await tx.satisfactionSurvey.update({ where: { id: survey.id }, data: { commentId: comment.id } });
       // Signatur wie bei Antworten – im Namen des Bearbeiters, sonst des Postfachs.
@@ -180,13 +194,13 @@ export async function queueSurveyForSolvedTicket(ticketId: string, now = new Dat
         ticket,
         commentId: comment.id,
         recipients: { to: [to], cc: [] },
-        subject: surveySubject(ticket),
-        bodyHtml: composeMailHtml(comment.bodyHtml, renderSignature(mailbox.signatureHtml, signer)),
+        subject: surveySubject(ticket, variant.language),
+        bodyHtml: composeMailHtml(comment.bodyHtml, renderSignature(signatureFor(mailbox, variant.language), signer)),
         hasAttachments: false,
         now,
         isSurvey: true,
       });
-      await audit(tx, systemCtx(), { action: "survey.send", entityType: "satisfaction_survey", entityId: survey.id, organizationId: ticket.organizationId, ticketId: ticket.id, metadata: { to, mailMessageId: message.id } });
+      await audit(tx, systemCtx(), { action: "survey.send", entityType: "satisfaction_survey", entityId: survey.id, organizationId: ticket.organizationId, ticketId: ticket.id, metadata: { to, mailMessageId: message.id, language: variant.language } });
       await emit(tx, { type: "mail.queued", ticketId: ticket.id, organizationId: ticket.organizationId, mailMessageId: message.id });
       return { queued: true, surveyId: survey.id, mailMessageId: message.id } as const;
     });
@@ -230,9 +244,11 @@ export async function surveyMailBodyForSend(message: { commentId: string | null;
 // ───────────────────────────── Antworten ─────────────────────────────
 
 /** Was die öffentliche Seite bzw. das Portal von einer Umfrage zeigt – nie Interna des Tickets. */
-function publicView(survey: Pick<SatisfactionSurvey, "rating" | "feedback" | "expiresAt" | "firstRespondedAt" | "respondedAt">, ticket: { number: number; subject: string }, now: Date) {
+function publicView(survey: Pick<SatisfactionSurvey, "rating" | "feedback" | "expiresAt" | "firstRespondedAt" | "respondedAt">, ticket: { number: number; subject: string }, now: Date, language: Lang = "DE") {
   const window = surveyWindow(survey, now);
   return {
+    /** Sprache der öffentlichen Seite: die des Ansprechpartners, an den die Umfrage ging. */
+    language,
     state: window.state,
     changeableUntil: window.state === "changeable" ? window.until : null,
     expiresAt: survey.expiresAt,
@@ -249,15 +265,19 @@ export async function getSurveyByToken(token: string, now = new Date()): Promise
   const settings = await loadSurveySettings();
   const check = verifySurveyToken(settings.tokenSecret, token, now);
   if (!check.ok && check.reason === "invalid") return { state: "invalid" };
-  const survey = await prisma.satisfactionSurvey.findUnique({ where: { id: check.surveyId }, include: { ticket: { select: { number: true, subject: true, deletedAt: true } } } });
+  const survey = await prisma.satisfactionSurvey.findUnique({
+    where: { id: check.surveyId },
+    include: { ticket: { select: { number: true, subject: true, deletedAt: true } }, contact: { select: { language: true } }, organization: { select: { defaultLanguage: true } } },
+  });
   // Der Ablauf im Token muss zur Umfrage passen (auf Sekunden genau, wie beim Signieren).
   if (!survey || survey.ticket.deletedAt || Math.floor(survey.expiresAt.getTime() / 1000) * 1000 !== check.expiresAt.getTime()) return { state: "invalid" };
-  return publicView(survey, survey.ticket, now);
+  return publicView(survey, survey.ticket, now, effectiveLanguage(survey.contact.language, survey.organization.defaultLanguage));
 }
 
 const respondInclude = {
   ticket: { select: { id: true, number: true, subject: true, assigneeId: true, deletedAt: true, organizationId: true } },
-  contact: { select: { firstName: true, lastName: true } },
+  contact: { select: { firstName: true, lastName: true, language: true } },
+  organization: { select: { defaultLanguage: true } },
 } satisfies Prisma.SatisfactionSurveyInclude;
 
 /** Gemeinsamer Kern: Zeile sperren, Fenster prüfen, speichern, protokollieren, bei „Unzufrieden“ benachrichtigen. */
@@ -300,7 +320,7 @@ async function respondCore(tx: Tx, ctx: Ctx, surveyId: string, input: SurveyResp
       );
     }
   }
-  return publicView(updated, survey.ticket, now);
+  return publicView(updated, survey.ticket, now, effectiveLanguage(survey.contact.language, survey.organization.defaultLanguage));
 }
 
 /** Öffentliche Seite: Bewertung über den Link speichern (POST „Bewertung senden“). */

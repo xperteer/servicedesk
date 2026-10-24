@@ -1,5 +1,8 @@
+import { FORWARD_PREFIX, REPLY_PREFIX as REPLY_PREFIX_OF, type Lang } from "@/lib/language";
+
 /**
  * Betreffzeilen: Ticketkennung „[TAG-<Nummer>]“ lesen und schreiben, Antwort-/Weiterleitungspräfixe entfernen.
+ * Präfixe beim Schreiben folgen der Sprache des Empfängers („AW:“/„WG:“ bzw. „RE:“/„FW:“).
  */
 
 /** Übliche Präfixe deutscher und englischer Programme, auch mit Zähler („Re[2]:“, „AW (3):“). */
@@ -67,10 +70,11 @@ export function ticketSubjectFromMail(subject: string | null | undefined, tag: s
  * Betreff einer ausgehenden Antwort. Mit E-Mail-Verlauf: „AW: <Betreff des Verlaufs> [TAG-Nr]“ – Präfixe werden
  * nicht gestapelt. Ohne Verlauf: „<Ticketbetreff> [TAG-Nr]“. Die Kennung steht immer genau einmal im Betreff.
  */
-export function buildOutboundSubject(input: { ticketSubject: string; ticketNumber: number; threadSubject?: string | null; tag: string }): string {
+export function buildOutboundSubject(input: { ticketSubject: string; ticketNumber: number; threadSubject?: string | null; tag: string; language?: Lang }): string {
   const token = ticketToken(input.tag, input.ticketNumber);
-  const prefix = input.threadSubject != null ? "AW: " : "";
-  const base = baseSubject(input.threadSubject ?? input.ticketSubject, input.tag) || baseSubject(input.ticketSubject, input.tag) || "Ihre Anfrage";
+  // Englisch: „RE:“ statt „AW:“.
+  const prefix = input.threadSubject != null ? REPLY_PREFIX_OF[input.language ?? "DE"] : "";
+  const base = baseSubject(input.threadSubject ?? input.ticketSubject, input.tag) || baseSubject(input.ticketSubject, input.tag) || (input.language === "EN" ? "Your request" : "Ihre Anfrage");
   return `${prefix}${truncate(base, MAX_SUBJECT_LENGTH - prefix.length - token.length - 1)} ${token}`;
 }
 
@@ -78,9 +82,10 @@ export function buildOutboundSubject(input: { ticketSubject: string; ticketNumbe
  * Betreff einer Weiterleitung an Dritte: „WG: <Ticketbetreff> [TAG-Nr]“. Die Kennung bleibt erhalten, damit Antworten
  * des Empfängers dem Ticket zugeordnet werden (siehe `inbound.ts`, Antworten auf Weiterleitungen).
  */
-export function buildForwardSubject(input: { ticketSubject: string; ticketNumber: number; tag: string }): string {
+export function buildForwardSubject(input: { ticketSubject: string; ticketNumber: number; tag: string; language?: Lang }): string {
   const token = ticketToken(input.tag, input.ticketNumber);
-  const prefix = "WG: ";
-  const base = baseSubject(input.ticketSubject, input.tag) || "Weitergeleitete Anfrage";
+  // Englisch: „FW:“ statt „WG:“.
+  const prefix = FORWARD_PREFIX[input.language ?? "DE"];
+  const base = baseSubject(input.ticketSubject, input.tag) || (input.language === "EN" ? "Forwarded request" : "Weitergeleitete Anfrage");
   return `${prefix}${truncate(base, MAX_SUBJECT_LENGTH - prefix.length - token.length - 1)} ${token}`;
 }
