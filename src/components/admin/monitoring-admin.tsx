@@ -637,7 +637,7 @@ export function MonitoringTab() {
       <Panel title="Agent-Datei" description="Woher die Agent-Datei kommt und was der Kunde freigeben muss.">
         <div className="space-y-2 px-4 py-3 text-[13px] text-ink-2">
           <p>
-            Die Dateien <span className={code}>{data.binaries.windows}</span> (Windows, 64 Bit) und <span className={code}>{data.binaries.linux}</span> (Linux, amd64/arm64) baut GitHub Actions aus dem Verzeichnis <span className={code}>agent/</span> und hängt sie mit Prüfsummen (SHA-256) an ein Release
+            Die Dateien <span className={code}>{data.binaries.windows}</span> (Windows, 64 Bit) und <span className={code}>{data.binaries.linux}</span> (Linux amd64; für ARM-Server <span className={code}>xperteer-agent-linux-arm64</span>) baut GitHub Actions aus dem Verzeichnis <span className={code}>agent/</span> und hängt sie mit Prüfsummen (SHA-256) an ein Release
             „agent-v…“ des Repositorys. Laden Sie sie dort herunter und übergeben Sie sie dem Kunden auf einem vertrauenswürdigen Weg; prüfen Sie die Prüfsumme vor der Installation.
           </p>
           <p>

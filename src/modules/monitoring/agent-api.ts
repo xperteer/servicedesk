@@ -3,7 +3,7 @@ import { inTransaction, prisma, type Db } from "@/lib/db";
 import { AppError, UnauthorizedError } from "@/lib/errors";
 import { audit } from "@/modules/audit/audit";
 import type { MonitorCheckType, MonitorResultStatus } from "@/generated/prisma/enums";
-import { MAX_RESULTS_PER_REQUEST, type enrollSchema, type resultsSchema } from "./schemas";
+import { INVENTORY_INTERVAL_SECONDS, MAX_RESULTS_PER_REQUEST, type enrollSchema, type inventorySchema, type resultsSchema } from "./schemas";
 import { loadMonitorSettings } from "./settings";
 import { acceptableResultTime, applyResult, HEARTBEAT_SECONDS, utcDay, type CheckStateSnapshot } from "./state";
 import { agentTokenMatches, bearerToken, enrollmentCodeHash, newAgentToken, parseAgentToken, sha256Hex } from "./tokens";
@@ -152,6 +152,9 @@ export type AgentConfig = {
   heartbeatSeconds: number;
   configRefreshSeconds: number;
   maxResultsPerRequest: number;
+  /** Im ServiceDesk wurde „Systemdiagnose aktualisieren“ gewählt – der Agent sendet sofort eine neue Diagnose. */
+  inventoryRequested: boolean;
+  inventoryIntervalSeconds: number;
   checks: { id: string; name: string; type: MonitorCheckType; intervalSeconds: number; params: unknown }[];
 };
 
@@ -163,6 +166,7 @@ export async function agentConfig(agent: AgentPrincipal, ip?: string, now = new 
     orderBy: { createdAt: "asc" },
   });
   await touchAgent(prisma, agent.id, now, ip);
+  const inventoryRequested = await isInventoryRequested(prisma, agent.id);
   return {
     agentId: agent.id,
     name: agent.name,
@@ -170,13 +174,15 @@ export async function agentConfig(agent: AgentPrincipal, ip?: string, now = new 
     heartbeatSeconds: HEARTBEAT_SECONDS,
     configRefreshSeconds: CONFIG_REFRESH_SECONDS,
     maxResultsPerRequest: MAX_RESULTS_PER_REQUEST,
+    inventoryRequested,
+    inventoryIntervalSeconds: INVENTORY_INTERVAL_SECONDS,
     checks,
   };
 }
 
 // ───────────────────────────── Ergebnisse ─────────────────────────────
 
-export type IngestOutcome = { accepted: number; rejected: { index: number; checkId: string; reason: "unknown_check" | "time_out_of_range" }[]; serverTime: string };
+export type IngestOutcome = { accepted: number; rejected: { index: number; checkId: string; reason: "unknown_check" | "time_out_of_range" }[]; serverTime: string; inventoryRequested: boolean };
 
 /**
  * Nimmt Ergebnisse und Lebenszeichen entgegen (auch ohne Ergebnisse). Ergebnisse zu Prüfungen, die nicht zu diesem
@@ -253,6 +259,23 @@ export async function ingestResults(agent: AgentPrincipal, input: z.output<typeo
     }
 
     await touchAgent(tx, agent.id, now, ip, input.agent);
-    return { accepted: accepted.length, rejected, serverTime: now.toISOString() };
+    return { accepted: accepted.length, rejected, serverTime: now.toISOString(), inventoryRequested: await isInventoryRequested(tx, agent.id) };
   });
+}
+
+// ───────────────────────────── Systemdiagnose ─────────────────────────────
+
+/** Liegt eine Anforderung vor, die noch nicht mit einer neueren Diagnose beantwortet ist? */
+async function isInventoryRequested(db: Db, agentId: string): Promise<boolean> {
+  const row = await db.monitorAgent.findUnique({ where: { id: agentId }, select: { inventoryRequestedAt: true, inventoryAt: true } });
+  return Boolean(row?.inventoryRequestedAt && (!row.inventoryAt || row.inventoryAt < row.inventoryRequestedAt));
+}
+
+/** Systemdiagnose des Agenten speichern (ersetzt die vorige). Zählt als Lebenszeichen. */
+export async function ingestInventory(agent: AgentPrincipal, input: z.output<typeof inventorySchema>, ip?: string, now = new Date()): Promise<{ ok: true; serverTime: string }> {
+  await prisma.monitorAgent.update({
+    where: { id: agent.id },
+    data: { inventory: input as object, inventoryAt: now, lastSeenAt: now, lastIp: ip ?? null, offlineSince: null, ...(input.hostname ? { hostname: input.hostname } : {}) },
+  });
+  return { ok: true, serverTime: now.toISOString() };
 }

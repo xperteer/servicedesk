@@ -10,6 +10,9 @@ import { useOrganization, useTickets, type TicketDto } from "@/lib/client/querie
 import { formatDate, formatMinutes, formatMoney, formatRelative } from "@/lib/format";
 import { ACTIVE_STATUSES, QUOTA_PERIOD_LABEL } from "@/lib/labels";
 import { cn } from "@/lib/utils";
+import { DiagnosisView, VaultLinkButtons } from "@/components/customers/steckbrief";
+import { useOrganizationDiagnosis } from "@/lib/client/monitoring";
+import { useVaultLinks } from "@/lib/client/vault";
 
 /**
  * Verbrauch des Supportkontingents in der laufenden Periode: verbraucht/verbleibend, Markierung bei 80 %, Zustand
@@ -45,6 +48,21 @@ export function QuotaBar({ usage }: { usage: { includedMinutes: number | null; u
 }
 
 /** Rechte Spalte: Kontext zum Kunden – Ansprechpartner, Vertrag und Kontingent, Systemlandschaft, weitere offene Tickets. */
+function SteckbriefSection({ ticket }: { ticket: TicketDto }) {
+  const links = useVaultLinks(ticket.organization.id);
+  const diagnosis = useOrganizationDiagnosis(ticket.organization.id);
+  if (!links.data?.links.length && !diagnosis.data?.agents.length) return null;
+  return (
+    <section aria-labelledby="steckbrief-title" className="space-y-2.5">
+      <h2 id="steckbrief-title" className="font-semibold">
+        Steckbrief
+      </h2>
+      <VaultLinkButtons organizationId={ticket.organization.id} ticketId={ticket.id} />
+      <DiagnosisView organizationId={ticket.organization.id} compact />
+    </section>
+  );
+}
+
 export function CustomerPanel({ ticket }: { ticket: TicketDto }) {
   const org = useOrganization(ticket.organization.id);
   const others = useTickets({ filter: { organizationId: [ticket.organization.id], status: ACTIVE_STATUSES }, sort: "updatedAt", dir: "desc", page: 1, pageSize: 8 });
@@ -90,6 +108,9 @@ export function CustomerPanel({ ticket }: { ticket: TicketDto }) {
           <p className="mt-1.5 text-[12px] text-ink-3">Kein Ansprechpartner am Ticket hinterlegt.</p>
         )}
       </section>
+
+      {/* Steckbrief: Zugangsdaten (Keeper) und Systemdiagnose – nur, wenn hinterlegt bzw. ein Agent eingerichtet ist. */}
+      <SteckbriefSection ticket={ticket} />
 
       <section aria-labelledby="contract-title">
         <h2 id="contract-title" className="mb-2 font-semibold">

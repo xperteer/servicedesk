@@ -1,0 +1,71 @@
+# Monitoring-Agent (Verzeichnis agent/): Tests bei Änderungen; bei einem Tag „agent-v1.2.3“ zusätzlich die Dateien für
+# Windows (amd64) und Linux (amd64, arm64) bauen und mit Prüfsummen (SHA-256) an ein Release dieses Repositorys hängen.
+#
+#   git tag agent-v1.1.0 && git push origin agent-v1.1.0
+#
+# Die Dateien sind nicht code-signiert; Windows SmartScreen kann beim ersten Start warnen (docs/MONITORING.md).
+name: Monitoring-Agent
+
+on:
+  push:
+    tags: ["agent-v*"]
+    paths: ["agent/**", ".github/workflows/agent.yml"]
+  pull_request:
+    paths: ["agent/**", ".github/workflows/agent.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: agent
+    env:
+      GOTOOLCHAIN: auto
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Prüfen
+        run: |
+          go version
+          test -z "$(gofmt -l .)" || { gofmt -l .; echo "::error::gofmt meldet unformatierte Dateien"; exit 1; }
+          go vet ./...
+          GOOS=windows go vet ./...
+          go test ./...
+
+  release:
+    name: Dateien bauen und veröffentlichen
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/agent-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GOTOOLCHAIN: auto
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Bauen
+        working-directory: agent
+        run: |
+          version="${GITHUB_REF_NAME#agent-v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Tag muss agent-vX.Y.Z lauten"; exit 1; }
+          mkdir -p ../dist
+          ldflags="-s -w -X main.Version=${version}"
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$ldflags" -o ../dist/xperteer-agent.exe ./cmd/xperteer-agent
+          GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$ldflags" -o ../dist/xperteer-agent-linux-amd64 ./cmd/xperteer-agent
+          GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o ../dist/xperteer-agent-linux-arm64 ./cmd/xperteer-agent
+          cd ../dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - name: Release anlegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Monitoring-Agent ${GITHUB_REF_NAME#agent-v}" --notes "Dateien für Windows (amd64) und Linux (amd64, arm64). Prüfsummen in SHA256SUMS. Installation: docs/MONITORING.md."

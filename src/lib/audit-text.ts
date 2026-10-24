@@ -153,6 +153,11 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   "monitoring.maintenance_delete": "Wartungsfenster gelöscht",
   "monitoring.incident_open": "Monitoring: Störung",
   "monitoring.incident_close": "Monitoring: Störung beendet",
+  "monitoring.diagnosis_request": "Systemdiagnose angefordert",
+  "vault_link.create": "Keeper-Verweis angelegt",
+  "vault_link.update": "Keeper-Verweis geändert",
+  "vault_link.delete": "Keeper-Verweis entfernt",
+  "vault_link.open": "Zugangsdaten in Keeper geöffnet",
 };
 
 export function auditActionLabel(action: string): string {

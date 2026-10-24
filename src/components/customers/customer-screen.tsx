@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { PriorityMark, StatusBadge, VipBadge } from "@/components/common/badges";
 import { OrgLogo } from "@/components/common/org-logo";
 import { CustomerMonitoringSection } from "@/components/monitoring/monitoring-screen";
+import { DiagnosisView, VaultLinksManager } from "./steckbrief";
 import { QuotaBar } from "@/components/tickets/customer-panel";
 import { Button } from "@/components/ui/button";
 import { EmptyState, Skeleton } from "@/components/ui/misc";
@@ -159,6 +160,10 @@ export function CustomerScreen({ id }: { id: string }) {
               ) : (
                 <p className="px-4 py-6 text-center text-ink-3">{tickets.isLoading ? "Wird geladen …" : "Für diesen Kunden gibt es noch keine Tickets."}</p>
               )}
+            </Section>
+
+            <Section title="Systemdiagnose">
+              <DiagnosisView organizationId={org.id} emptyHint />
             </Section>
 
             {/* Nur sichtbar, wenn für den Kunden ein Monitoring-Agent eingerichtet ist. */}
@@ -350,6 +355,9 @@ export function CustomerScreen({ id }: { id: string }) {
             </Section>
             <Section title="Logo">
               <LogoPanel organization={org} canWrite={canWrite} />
+            </Section>
+            <Section title="Zugangsdaten (Keeper)">
+              <VaultLinksManager organizationId={org.id} />
             </Section>
             <Section title="Systemlandschaft">
               <p className={cn("px-4 py-3 whitespace-pre-line", !org.technicalNotes && "text-ink-3")}>{org.technicalNotes ?? "Noch nichts hinterlegt. Hier gehören SAP-Version, Datenbank, Schnittstellen und Zugangswege hin."}</p>

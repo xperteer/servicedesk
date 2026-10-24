@@ -272,3 +272,46 @@ export const resultsSchema = z.object({
   results: z.array(agentResultSchema).max(MAX_RESULTS_PER_REQUEST, `höchstens ${MAX_RESULTS_PER_REQUEST} Ergebnisse je Anfrage`).default([]),
 });
 export type ResultsInput = z.input<typeof resultsSchema>;
+
+// ───────────────────────────── Systemdiagnose ─────────────────────────────
+
+/** Abstand der regelmäßigen Systemdiagnose des Agenten (zusätzlich auf Anforderung). */
+export const INVENTORY_INTERVAL_SECONDS = 6 * 60 * 60;
+
+const text = (max: number) =>
+  z
+    .string()
+    .max(10_000)
+    .transform((v) => cleanAgentText(v, max));
+const optText = (max: number) =>
+  text(max)
+    .optional()
+    .transform((v) => (v ? v : undefined));
+const megabytes = z.number().int().min(0).max(1e12);
+
+/**
+ * Systemdiagnose, wie der Agent sie meldet – nicht vertrauenswürdig: Längen und Anzahlen sind begrenzt, Texte werden
+ * bereinigt, unbekannte Felder verworfen. Enthält nur Namen, Versionen und Zustände – keine Zugangsdaten oder Inhalte.
+ */
+export const inventorySchema = z.object({
+  collectedAt: isoDateTime,
+  hostname: text(255),
+  os: z.object({ name: text(120), version: optText(40), build: optText(80), arch: text(20) }),
+  uptimeSeconds: z.number().int().min(0).max(1e10).optional(),
+  cpuCount: z.number().int().min(0).max(4096),
+  memory: z.object({ totalMb: megabytes, freeMb: megabytes }).optional(),
+  disks: z.array(z.object({ mount: text(200), totalMb: megabytes, freeMb: megabytes })).max(26),
+  services: z
+    .array(
+      z.object({
+        name: text(256),
+        displayName: optText(256),
+        state: z.enum(["running", "stopped", "starting", "stopping", "paused", "other"]),
+        startType: z.enum(["auto", "manual", "disabled", "other"]).optional(),
+      }),
+    )
+    .max(80),
+  software: z.array(z.object({ name: text(200), version: optText(60), publisher: optText(120) })).max(80),
+  notes: z.array(text(300)).max(10).optional(),
+});
+export type Inventory = z.output<typeof inventorySchema>;

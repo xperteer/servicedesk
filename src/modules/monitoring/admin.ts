@@ -16,7 +16,7 @@ import { enrollmentCodeHash, ENROLLMENT_CODE_TTL_MS, newEnrollmentCode } from ".
  */
 
 /** Dateiname der Agent-Dateien (Build: .github/workflows/agent.yml, siehe docs/MONITORING.md). */
-export const AGENT_BINARY = { windows: "xperteer-agent.exe", linux: "xperteer-agent" } as const;
+export const AGENT_BINARY = { windows: "xperteer-agent.exe", linux: "xperteer-agent-linux-amd64" } as const;
 
 function enrollmentInfo(code: string, expiresAt: Date) {
   const server = env().APP_URL.replace(/\/+$/, "");

@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Serialized } from "@/lib/utils";
 import type { EnrollmentInfo, MonitoringAdminView } from "@/modules/monitoring/admin";
+import type { OrganizationDiagnosis } from "@/modules/monitoring/diagnosis";
 import type { CreateAgentInput, CreateCheckInput, CreateMaintenanceInput, MonitorSettingsInput, UpdateAgentInput, UpdateCheckInput } from "@/modules/monitoring/schemas";
 import type { MonitorCheckDetail, MonitoringOverview } from "@/modules/monitoring/service";
 import { apiFetch } from "./api";
@@ -73,3 +74,28 @@ export const useUpdateCheck = () => useAdminMutation(({ id, ...body }: UpdateChe
 export const useDeleteCheck = () => useAdminMutation((id: string) => apiFetch(`/api/v1/admin/monitoring/checks/${id}`, { method: "DELETE" }));
 export const useCreateMaintenance = () => useAdminMutation((body: CreateMaintenanceInput) => apiFetch<{ id: string }>("/api/v1/admin/monitoring/maintenance", { method: "POST", body }));
 export const useDeleteMaintenance = () => useAdminMutation((id: string) => apiFetch(`/api/v1/admin/monitoring/maintenance/${id}`, { method: "DELETE" }));
+
+// ───────────────────────────── Systemdiagnose ─────────────────────────────
+
+export type OrganizationDiagnosisDto = Serialized<OrganizationDiagnosis>;
+export type DiagnosisAgentDto = OrganizationDiagnosisDto["agents"][number];
+
+export const diagnosisKeys = { organization: (id: string) => ["monitoring", "diagnosis", id] as const };
+
+/** Diagnose eines Kunden; solange eine Anforderung offen ist, alle 5 Sekunden nachladen. */
+export function useOrganizationDiagnosis(organizationId: string | null | undefined) {
+  return useQuery({
+    queryKey: diagnosisKeys.organization(organizationId ?? ""),
+    queryFn: () => apiFetch<OrganizationDiagnosisDto>(`/api/v1/organizations/${organizationId}/diagnosis`),
+    enabled: Boolean(organizationId),
+    refetchInterval: (query) => (query.state.data?.agents.some((a) => a.pending) ? 5_000 : false),
+  });
+}
+
+export function useRequestDiagnosis(organizationId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (agentId: string) => apiFetch<OrganizationDiagnosisDto>(`/api/v1/monitoring/agents/${agentId}/diagnosis`, { method: "POST" }),
+    onSuccess: (data) => qc.setQueryData(diagnosisKeys.organization(organizationId), data),
+  });
+}

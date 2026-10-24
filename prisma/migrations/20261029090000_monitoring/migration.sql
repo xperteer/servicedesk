@@ -42,6 +42,9 @@ CREATE TABLE "MonitorAgent" (
     "offlineSince" TIMESTAMP(3),
     "rateWindowStart" TIMESTAMP(3),
     "rateCount" INTEGER NOT NULL DEFAULT 0,
+    "inventory" JSONB,
+    "inventoryAt" TIMESTAMP(3),
+    "inventoryRequestedAt" TIMESTAMP(3),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 

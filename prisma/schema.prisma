@@ -210,6 +210,7 @@ model Organization {
   surveys      SatisfactionSurvey[]
   quotaAlerts  QuotaAlert[]
   notifications Notification[]
+  vaultLinks          OrganizationVaultLink[]
   monitorAgents       MonitorAgent[]
   monitorChecks       MonitorCheck[]
   monitorIncidents    MonitorIncident[]
@@ -1270,6 +1271,27 @@ model LexwareSettings {
   updatedAt          DateTime  @updatedAt
 }
 
+// ───────────────────────────── Kundensteckbrief: Zugangsdaten in Keeper ─────────────────────────────
+
+/**
+ * Verweis auf Zugangsdaten eines Kunden im Passwort-Tresor (Keeper). Gespeichert wird nur der Link (https, nur
+ * Keeper-Adressen) mit Bezeichnung – nie ein Passwort. Rechte, Zwei-Faktor-Anmeldung und Protokoll bleiben in Keeper.
+ */
+model OrganizationVaultLink {
+  id             String   @id @default(cuid())
+  organizationId String
+  label          String
+  url            String
+  position       Int      @default(0)
+  createdById    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, position])
+}
+
 // ───────────────────────────── Fernwartung (TeamViewer) ─────────────────────────────
 
 /// Anbindung an TeamViewer (Web API, Servicefälle). Ein Datensatz („default“).
@@ -1890,6 +1912,12 @@ model MonitorAgent {
   /// Einfache Ratenbegrenzung je Agent: Anfragen im laufenden Minutenfenster.
   rateWindowStart     DateTime?
   rateCount           Int       @default(0)
+  /// Systemdiagnose (vom Agenten gemeldet, nicht vertrauenswürdig; geprüft mit inventorySchema): Betriebssystem,
+  /// Laufzeit, Speicher, Laufwerke, relevante Dienste und SAP-/SQL-/HANA-Komponenten mit Versionen.
+  inventory            Json?
+  inventoryAt          DateTime?
+  /// „Systemdiagnose aktualisieren“ im ServiceDesk: Der Agent liefert beim nächsten Kontakt eine neue Diagnose.
+  inventoryRequestedAt DateTime?
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 
