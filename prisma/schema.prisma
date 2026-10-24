@@ -69,6 +69,7 @@ model User {
   macros             Macro[]                  @relation("MacroOwner")
   requestedAnalyses  TicketAnalysis[]
   aiFeedback         AiFeedback[]
+  aiDrafts           AiDraft[]
   authoredArticles   KnowledgeArticle[]       @relation("KnowledgeAuthor")
   editedArticles     KnowledgeArticle[]       @relation("KnowledgeEditor")
   notificationSettings UserNotificationSettings?
@@ -186,6 +187,8 @@ model Organization {
   isVip                 Boolean            @default(false)
   /// Keine Zufriedenheitsumfragen an Ansprechpartner dieses Kunden (docs/AUSWERTUNG.md, Abschnitt „Zufriedenheitsumfrage“).
   surveyOptOut          Boolean            @default(false)
+  /// Standardsprache der Kundenkommunikation (E-Mails, Vorlagen, Kundenportal) für Ansprechpartner ohne eigene Sprache.
+  defaultLanguage       Language           @default(DE)
 
   contacts     Contact[]
   contracts    SupportContract[]
@@ -201,6 +204,14 @@ model Organization {
   notifications Notification[]
 
   @@index([name])
+}
+
+/// Sprache der Kundenkommunikation (docs/MAIL.md, Abschnitt „Sprachen“). Die Oberfläche der Mitarbeiter bleibt deutsch.
+enum Language {
+  /// Deutsch – Pflichttext jeder Vorlage und Rückfall, wenn eine englische Fassung fehlt.
+  DE
+  /// Englisch – optionale Fassung von Vorlagen, Eingangsbestätigung, Umfrage und Signatur.
+  EN
 }
 
 enum AiProcessingPolicy {
@@ -231,6 +242,8 @@ model Contact {
   isActive       Boolean  @default(true)
   /// Zuletzt aus Lexware Office angelegt oder geändert (null: nur im ServiceDesk gepflegt).
   lexwareSyncedAt DateTime?
+  /// Sprache für E-Mails und Kundenportal; null = Standardsprache des Kunden (Organization.defaultLanguage).
+  language       Language?
 
   // Kundenportal (docs/PORTAL.md): Anmeldung mit einem Microsoft-Geschäftskonto, dessen E-Mail-Adresse der des
   // Ansprechpartners entspricht. Beim ersten Login werden Mandant (tid) und Objekt-ID (oid) des Kontos gespeichert;
@@ -535,6 +548,7 @@ model Ticket {
   notifications Notification[]
   mailMessages  MailMessage[]
   analyses      TicketAnalysis[]
+  aiDrafts      AiDraft[]
   knowledgeArticles KnowledgeArticle[]
   ruleExecutions AutomationRuleExecution[]
   scheduledReplies ScheduledReply[]
@@ -1042,10 +1056,14 @@ model Mailbox {
   syncFromAt      DateTime
   /// Bereinigtes HTML; Platzhalter {{agent.name}} und {{agent.email}}.
   signatureHtml   String?
+  /// Englische Fassung der Signatur (optional; ohne sie gilt die deutsche).
+  signatureHtmlEn String?
   /// Automatische Eingangsbestätigung an den Absender, wenn aus seiner E-Mail ein neues Ticket entsteht.
   acknowledgementEnabled Boolean @default(false)
   /// Bereinigtes HTML der Eingangsbestätigung; Platzhalter {{ticket.number}}, {{ticket.subject}}, {{contact.name}}.
   acknowledgementHtml    String?
+  /// Englische Fassung der Eingangsbestätigung (optional; ohne sie erhalten englischsprachige Absender die deutsche).
+  acknowledgementHtmlEn  String?
   /// Letzte erfolgreiche Synchronisation.
   lastSyncAt      DateTime?
   lastSyncError   String?
@@ -1166,8 +1184,10 @@ model MailMessage {
 model ReplyTemplate {
   id          String   @id @default(cuid())
   name        String   @unique
-  /// Bereinigtes HTML.
+  /// Bereinigtes HTML (deutsche Fassung, Pflicht).
   bodyHtml    String
+  /// Englische Fassung (optional; ohne sie gilt auch für englischsprachige Ansprechpartner die deutsche).
+  bodyHtmlEn  String?
   isActive    Boolean  @default(true)
   sortOrder   Int      @default(0)
   createdById String?
@@ -1240,6 +1260,10 @@ enum AiPurpose {
   /// Embedding einer Suchanfrage (semantische Suche).
   EMBEDDING_QUERY
   CONNECTION_TEST
+  /// Copilot: Antwortentwurf („Entwurf mit KI“).
+  COPILOT_DRAFT
+  /// Copilot: markierten Text umschreiben („Umschreiben“).
+  COPILOT_REWRITE
 }
 
 enum AiCallStatus {
@@ -1373,19 +1397,53 @@ enum AiFeedbackRating {
   DOWN
 }
 
+/// Rückmeldung (hilfreich / nicht hilfreich) je Benutzer – zu einer Analyse ODER zu einem Copilot-Entwurf.
 model AiFeedback {
   id         String           @id @default(cuid())
-  analysisId String
+  analysisId String?
+  draftId    String?
   userId     String
   rating     AiFeedbackRating
   comment    String?
   createdAt  DateTime         @default(now())
   updatedAt  DateTime         @updatedAt
 
-  analysis TicketAnalysis @relation(fields: [analysisId], references: [id], onDelete: Cascade)
-  user     User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  analysis TicketAnalysis? @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+  draft    AiDraft?        @relation(fields: [draftId], references: [id], onDelete: Cascade)
+  user     User            @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([analysisId, userId])
+  @@unique([draftId, userId])
+}
+
+/**
+ * Copilot-Antwortentwurf („Entwurf mit KI“): je Entwurf eine Zeile mit den Angaben für Rückmeldung und Auswertung –
+ * ohne den Text selbst (der steht nur im Editor des Mitarbeiters und wird erst durch dessen Senden zur Nachricht).
+ */
+model AiDraft {
+  id             String      @id @default(cuid())
+  ticketId       String
+  organizationId String
+  userId         String?
+  /// Ton (FACTUAL, FRIENDLY, SHORT) und Sprache des Entwurfs; `instruction`: ob eine Anweisung mitgegeben wurde.
+  tone           String
+  language       Language
+  withInstruction Boolean    @default(false)
+  provider       AiProvider?
+  model          String?
+  aiCallId       String?
+  /// Verwendete Quellen [{type, id, number, title}] – nur aus dem Angebotenen (Tickets desselben Kunden, freigegebene Artikel).
+  sources        Json        @default("[]")
+  confidence     Float
+  openQuestions  Int         @default(0)
+  createdAt      DateTime    @default(now())
+
+  ticket   Ticket       @relation(fields: [ticketId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  user     User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+  feedback AiFeedback[]
+
+  @@index([ticketId, createdAt])
+  @@index([createdAt])
 }
 
 enum KnowledgeArticleStatus {
@@ -1637,6 +1695,8 @@ model SurveySettings {
   intervalDays Int      @default(14)
   /// Bereinigtes HTML des Einleitungstextes; Platzhalter {{ticket.number}}, {{ticket.subject}}, {{contact.name}}.
   bodyHtml     String?
+  /// Englische Fassung des Einleitungstextes (optional; ohne sie erhalten englischsprachige Ansprechpartner die deutsche).
+  bodyHtmlEn   String?
   /// Zufälliger Schlüssel (32 Byte, Base64url) für die Signatur der Umfrage-Links; verlässt den Server nie.
   tokenSecret  String
   updatedById  String?
