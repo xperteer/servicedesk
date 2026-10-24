@@ -3,6 +3,7 @@ import type { AuthMethod } from "@/generated/prisma/enums";
 import type { PortalContact } from "@/lib/context";
 import { prisma, type Db } from "@/lib/db";
 import { env } from "@/lib/env";
+import { effectiveLanguage, type Lang } from "@/lib/language";
 import { PORTAL_SESSION_COOKIE, PORTAL_SESSION_COOKIE_SECURE } from "@/lib/portal-host";
 import { hashToken } from "@/modules/auth/session";
 
@@ -55,14 +56,15 @@ export function contactDisplayName(c: { firstName: string | null; lastName: stri
   return [c.firstName, c.lastName].filter(Boolean).join(" ");
 }
 
-export type ResolvedPortalSession = { contact: PortalContact & { organizationName: string }; expiresAt: Date };
+/** `language`: Sprache des Ansprechpartners (eigene, sonst Standard seines Kunden) – Vorgabe für das Portal. */
+export type ResolvedPortalSession = { contact: PortalContact & { organizationName: string; language: Lang }; expiresAt: Date };
 
 /** Löst ein Token auf. null bei unbekannter oder abgelaufener Sitzung und bei entzogenem Zugang. */
 export async function resolvePortalSession(token: string | undefined | null): Promise<ResolvedPortalSession | null> {
   if (!token) return null;
   const session = await prisma.portalSession.findUnique({
     where: { tokenHash: hashToken(token) },
-    include: { contact: { include: { organization: { select: { name: true, isActive: true } } } } },
+    include: { contact: { include: { organization: { select: { name: true, isActive: true, defaultLanguage: true } } } } },
   });
   if (!session) return null;
   const now = Date.now();
@@ -86,6 +88,7 @@ export async function resolvePortalSession(token: string | undefined | null): Pr
       name: contactDisplayName(c),
       email: c.email,
       seesAllCompanyTickets: c.portalSeesAllCompanyTickets,
+      language: effectiveLanguage(c.language, c.organization.defaultLanguage),
     },
     expiresAt,
   };

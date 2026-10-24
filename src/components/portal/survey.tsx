@@ -4,8 +4,10 @@ import { CheckCircle2 } from "lucide-react";
 import * as React from "react";
 import type { SatisfactionRating } from "@/generated/prisma/enums";
 import { toError } from "@/lib/client/api";
-import { SATISFACTION_EMOJI, SATISFACTION_LABEL, SATISFACTION_ORDER } from "@/lib/labels";
+import { SATISFACTION_EMOJI, SATISFACTION_ORDER } from "@/lib/labels";
+import type { Lang } from "@/lib/language";
 import { cn } from "@/lib/utils";
+import { usePortalText } from "./context";
 
 /** Was Seite und Portal von einer Umfrage kennen (Antwort von `GET`/`POST` der Umfrage-API). */
 export type SurveyViewDto = {
@@ -16,8 +18,6 @@ export type SurveyViewDto = {
   ticket: { reference: string; subject: string };
 };
 
-const dayFmt = new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "long", year: "numeric" });
-
 const TONE: Record<SatisfactionRating, string> = {
   SATISFIED: "peer-checked:border-ok peer-checked:bg-ok-soft peer-checked:text-ok",
   NEUTRAL: "peer-checked:border-ink-2 peer-checked:bg-surface-2 peer-checked:text-ink",
@@ -26,9 +26,12 @@ const TONE: Record<SatisfactionRating, string> = {
 
 /**
  * Bewertung abgeben bzw. ändern – öffentliche Seite (`/umfrage/<Token>`) und Kundenportal. Die Vorauswahl aus dem Link
- * wird nur angezeigt; gespeichert wird erst mit „Bewertung senden“ (POST an `action`).
+ * wird nur angezeigt; gespeichert wird erst mit „Bewertung senden“ (POST an `action`). `lang`: Sprache außerhalb des
+ * Portals (öffentliche Seite), sonst die des Portals.
  */
-export function SurveyForm({ initial, preselect, action, compact = false }: { initial: SurveyViewDto; preselect?: SatisfactionRating | null; action: string; compact?: boolean }) {
+export function SurveyForm({ initial, preselect, action, compact = false, lang }: { initial: SurveyViewDto; preselect?: SatisfactionRating | null; action: string; compact?: boolean; lang?: Lang }) {
+  const { t: all, fmt, lang: activeLang } = usePortalText(lang);
+  const t = all.survey;
   const [view, setView] = React.useState(initial);
   const [rating, setRating] = React.useState<SatisfactionRating | null>(preselect ?? initial.rating);
   const [feedback, setFeedback] = React.useState(initial.feedback ?? "");
@@ -41,7 +44,7 @@ export function SurveyForm({ initial, preselect, action, compact = false }: { in
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!rating) {
-      setError("Bitte wählen Sie eine Bewertung.");
+      setError(t.chooseRating);
       return;
     }
     setPending(true);
@@ -53,14 +56,14 @@ export function SurveyForm({ initial, preselect, action, compact = false }: { in
       setJustSaved(true);
       setEditing(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Die Bewertung konnte nicht gespeichert werden.");
+      setError(err instanceof Error ? err.message : t.saveFailed);
     } finally {
       setPending(false);
     }
   };
 
   if (view.state === "expired") {
-    return <p className="text-ink-2">Diese Umfrage ist abgelaufen. Vielen Dank für Ihr Interesse – bei Fragen melden Sie sich gern jederzeit beim Support.</p>;
+    return <p className="text-ink-2">{t.expired}</p>;
   }
 
   if (!editing && view.rating) {
@@ -68,17 +71,17 @@ export function SurveyForm({ initial, preselect, action, compact = false }: { in
       <div role="status" aria-live="polite">
         <p className="flex items-start gap-2 text-[16px] font-medium">
           <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-ok" aria-hidden />
-          {justSaved ? "Vielen Dank für Ihre Bewertung!" : "Ihre Bewertung ist gespeichert."}
+          {justSaved ? t.thanks : t.saved}
         </p>
         <p className="mt-2 text-ink-2">
-          Sie haben angegeben: <span className="font-medium text-ink">{SATISFACTION_EMOJI[view.rating]} {SATISFACTION_LABEL[view.rating]}</span>
+          {t.youSaid} <span className="font-medium text-ink">{SATISFACTION_EMOJI[view.rating]} {t.rating[view.rating]}</span>
         </p>
-        {view.feedback ? <p className="mt-1 text-ink-2 whitespace-pre-line wrap-anywhere">„{view.feedback}“</p> : null}
+        {view.feedback ? <p className="mt-1 text-ink-2 whitespace-pre-line wrap-anywhere">{activeLang === "EN" ? `“${view.feedback}”` : `„${view.feedback}“`}</p> : null}
         {view.state === "changeable" && view.changeableUntil ? (
           <p className="mt-3 text-[14px] text-ink-3">
-            Sie können Ihre Bewertung bis zum {dayFmt.format(new Date(view.changeableUntil))} ändern.{" "}
+            {t.changeUntil(fmt.longDay(view.changeableUntil))}{" "}
             <button type="button" onClick={() => setEditing(true)} className="font-medium text-accent underline-offset-2 hover:underline">
-              Bewertung ändern
+              {t.change}
             </button>
           </p>
         ) : null}
@@ -89,7 +92,7 @@ export function SurveyForm({ initial, preselect, action, compact = false }: { in
   return (
     <form onSubmit={submit} noValidate>
       <fieldset>
-        <legend className={cn("font-medium", compact ? "text-[15px]" : "text-[17px]")}>Wie zufrieden sind Sie mit der Lösung?</legend>
+        <legend className={cn("font-medium", compact ? "text-[15px]" : "text-[17px]")}>{t.question}</legend>
         <div className="mt-3 grid grid-cols-3 gap-2 sm:gap-3">
           {SATISFACTION_ORDER.map((r) => (
             <label key={r} className="relative">
@@ -104,7 +107,7 @@ export function SurveyForm({ initial, preselect, action, compact = false }: { in
                 <span className={cn("leading-none", compact ? "text-[26px]" : "text-[32px] sm:text-[40px]")} aria-hidden>
                   {SATISFACTION_EMOJI[r]}
                 </span>
-                <span className="text-[14px] font-medium">{SATISFACTION_LABEL[r]}</span>
+                <span className="text-[14px] font-medium">{t.rating[r]}</span>
               </span>
             </label>
           ))}
@@ -112,7 +115,7 @@ export function SurveyForm({ initial, preselect, action, compact = false }: { in
       </fieldset>
       <label className="mt-4 block">
         <span className="text-[14px] font-medium">
-          Möchten Sie uns noch etwas mitteilen? <span className="font-normal text-ink-3">(freiwillig)</span>
+          {t.comment} <span className="font-normal text-ink-3">{t.optional}</span>
         </span>
         <textarea
           value={feedback}
@@ -120,7 +123,7 @@ export function SurveyForm({ initial, preselect, action, compact = false }: { in
           maxLength={2000}
           rows={compact ? 3 : 4}
           className="mt-1.5 block w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-[15px] outline-none focus:border-accent focus:ring-2 focus:ring-accent/25"
-          placeholder="Was war gut, was können wir besser machen?"
+          placeholder={t.commentPlaceholder}
         />
       </label>
       {error ? (
@@ -130,11 +133,11 @@ export function SurveyForm({ initial, preselect, action, compact = false }: { in
       ) : null}
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <button type="submit" disabled={pending} className="inline-flex h-11 items-center justify-center rounded-lg bg-accent px-5 text-[15px] font-medium text-accent-ink hover:bg-accent-hover disabled:opacity-60 max-sm:w-full">
-          {pending ? "Wird gesendet …" : "Bewertung senden"}
+          {pending ? t.sending : t.submit}
         </button>
         {view.rating && view.state === "changeable" ? (
           <button type="button" onClick={() => setEditing(false)} className="text-[14px] text-ink-2 hover:text-ink max-sm:w-full">
-            Abbrechen
+            {t.cancel}
           </button>
         ) : null}
       </div>

@@ -7,13 +7,14 @@ import { RichHtml } from "@/components/common/rich-html";
 import { ErrorNote, Skeleton } from "@/components/ui/misc";
 import { ApiError } from "@/lib/client/api";
 import { usePortalArticle, usePortalArticles } from "@/lib/client/portal";
-import { formatDate } from "@/lib/format";
-import { usePortal } from "./context";
+import { usePortal, usePortalText } from "./context";
 import { PortalBand, PortalFooter, PortalMain } from "./shell";
 
 /** Wissensartikel: freigegebene Artikel für alle Kunden und für die eigene Firma, mit Suche. */
 export function PortalKnowledgeList() {
   const { href, loginPath } = usePortal();
+  const { t: all } = usePortalText();
+  const t = all.knowledge;
   const [text, setText] = React.useState("");
   const [q, setQ] = React.useState("");
   React.useEffect(() => {
@@ -23,15 +24,15 @@ export function PortalKnowledgeList() {
   const articles = usePortalArticles(loginPath, q);
   return (
     <>
-      <PortalBand title="Wissen" subtitle="Anleitungen und Lösungen des xperteer Supports – vielleicht ist Ihre Frage schon beantwortet.">
+      <PortalBand title={t.title} subtitle={t.subtitle}>
         <label className="relative mt-6 block max-w-xl">
-          <span className="sr-only">Wissensartikel durchsuchen</span>
+          <span className="sr-only">{t.search}</span>
           <Search className="pointer-events-none absolute top-1/2 left-4 size-[18px] -translate-y-1/2 text-ink-3" aria-hidden />
           <input
             type="search"
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder="Wonach suchen Sie?"
+            placeholder={t.searchPlaceholder}
             className="h-12 w-full rounded-full border-0 bg-surface pr-5 pl-11 text-[15px] text-ink shadow-sm placeholder:text-ink-3 focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:outline-none"
           />
         </label>
@@ -50,7 +51,7 @@ export function PortalKnowledgeList() {
                 <Link href={href(`/wissen/${a.number}`)} className="group block px-5 py-4 transition-colors hover:bg-surface-2/60">
                   <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                     <span className="font-semibold group-hover:text-accent">{a.title}</span>
-                    {a.forYourCompany ? <span className="rounded-full bg-progress-soft px-2 py-px text-[12px] font-medium text-progress">Für Ihr Unternehmen</span> : null}
+                    {a.forYourCompany ? <span className="rounded-full bg-progress-soft px-2 py-px text-[12px] font-medium text-progress">{t.forYourCompany}</span> : null}
                   </span>
                   <span className="mt-1 line-clamp-2 block text-[14px] text-ink-2">{a.excerpt}</span>
                 </Link>
@@ -59,11 +60,11 @@ export function PortalKnowledgeList() {
           </ul>
         ) : (
           <div className="rounded-xl border border-line bg-surface px-6 py-12 text-center">
-            <p className="text-[17px] font-medium">{q ? "Dazu haben wir noch keinen Artikel." : "Noch keine Artikel veröffentlicht."}</p>
+            <p className="text-[17px] font-medium">{q ? t.noneFound : t.none}</p>
             <p className="mt-1.5 text-ink-3">
-              Fragen Sie uns direkt:{" "}
+              {t.askUs}{" "}
               <Link href={href("/tickets/neu")} className="font-medium text-accent underline underline-offset-2">
-                neues Ticket eröffnen
+                {t.newTicket}
               </Link>
               .
             </p>
@@ -77,6 +78,8 @@ export function PortalKnowledgeList() {
 
 export function PortalArticleView({ number }: { number: number }) {
   const { href, loginPath } = usePortal();
+  const { t: all, fmt } = usePortalText();
+  const t = all.knowledge;
   const article = usePortalArticle(loginPath, number);
   const notFound = article.error instanceof ApiError && article.error.status === 404;
   const a = article.data;
@@ -85,11 +88,11 @@ export function PortalArticleView({ number }: { number: number }) {
       <PortalBand
         eyebrow={
           <Link href={href("/wissen")} className="inline-flex items-center gap-1.5 hover:text-band-ink">
-            <ArrowLeft className="size-4" /> Wissen
+            <ArrowLeft className="size-4" /> {t.back}
           </Link>
         }
-        title={notFound ? "Artikel nicht gefunden" : a ? a.title : <Skeleton className="h-9 w-72 bg-white/15" />}
-        subtitle={a ? `Aktualisiert am ${formatDate(a.updatedAt)}${a.forYourCompany ? " · für Ihr Unternehmen" : ""}` : undefined}
+        title={notFound ? t.notFound : a ? a.title : <Skeleton className="h-9 w-72 bg-white/15" />}
+        subtitle={a ? `${t.updated(fmt.date(a.updatedAt))}${a.forYourCompany ? t.forYourCompanySuffix : ""}` : undefined}
       />
       <PortalMain>
         <ErrorNote error={notFound ? null : article.error} />

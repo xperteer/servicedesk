@@ -3,13 +3,16 @@ import { assertHostAllowed, clientIp, errorResponse, requestIdOf, toResponse } f
 import { contactCtx, type Ctx, type PortalContact } from "@/lib/context";
 import { env } from "@/lib/env";
 import { ForbiddenError, UnauthorizedError } from "@/lib/errors";
+import { PORTAL_LANG_COOKIE, resolvePortalLang } from "@/lib/i18n/portal";
+import type { Lang } from "@/lib/language";
 import { logger } from "@/lib/logger";
 import { PORTAL_SESSION_COOKIE, PORTAL_SESSION_COOKIE_SECURE } from "@/lib/portal-host";
 import { resolvePortalSession } from "./session";
 
 type RouteParams = Record<string, string>;
 export type PortalCtx = Ctx & { contact: PortalContact };
-type PortalHandler<P extends RouteParams> = (args: { req: NextRequest; ctx: PortalCtx; organizationName: string; params: P }) => Promise<unknown>;
+/** `language`: Sprache des Portals für diese Anfrage (Wahl im Portal, sonst die des Ansprechpartners). */
+type PortalHandler<P extends RouteParams> = (args: { req: NextRequest; ctx: PortalCtx; organizationName: string; language: Lang; params: P }) => Promise<unknown>;
 type PublicHandler<P extends RouteParams> = (args: { req: NextRequest; params: P; requestId: string; ip?: string }) => Promise<unknown>;
 
 /**
@@ -47,9 +50,10 @@ export function portalApi<P extends RouteParams = RouteParams>(handler: PortalHa
       assertPortalOrigin(req);
       const session = await resolvePortalSession(portalToken(req));
       if (!session) throw new UnauthorizedError();
-      const { organizationName, ...contact } = session.contact;
+      const { organizationName, language: contactLanguage, ...contact } = session.contact;
       const ctx = contactCtx(contact, { requestId, ip: clientIp(req) });
-      const res = toResponse(await handler({ req, ctx, organizationName, params: await route.params }), requestId);
+      const language = resolvePortalLang({ cookie: req.cookies.get(PORTAL_LANG_COOKIE)?.value, contact: contactLanguage });
+      const res = toResponse(await handler({ req, ctx, organizationName, language, params: await route.params }), requestId);
       status = res.status;
       return res;
     } catch (err) {

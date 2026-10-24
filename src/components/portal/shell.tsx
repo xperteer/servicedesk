@@ -9,7 +9,7 @@ import * as React from "react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/overlays";
 import { cn } from "@/lib/utils";
 import { BrandX } from "./brand-x";
-import { usePortal } from "./context";
+import { PortalLanguageSwitch, usePortal, usePortalText } from "./context";
 
 function useLogout() {
   const { loginPath } = usePortal();
@@ -23,6 +23,7 @@ const subscribeNever = () => () => undefined;
 
 function ThemeButton({ className }: { className?: string }) {
   const { resolvedTheme, setTheme } = useTheme();
+  const { t } = usePortalText();
   // Erst nach dem Hydrieren ist das Farbschema bekannt (auf dem Server ist es offen).
   const mounted = React.useSyncExternalStore(subscribeNever, () => true, () => false);
   const dark = mounted && resolvedTheme === "dark";
@@ -31,8 +32,8 @@ function ThemeButton({ className }: { className?: string }) {
       type="button"
       onClick={() => setTheme(dark ? "light" : "dark")}
       className={cn("inline-flex size-9 items-center justify-center rounded-full text-band-ink-2 transition-colors hover:bg-white/10 hover:text-band-ink", className)}
-      aria-label={dark ? "Helle Darstellung" : "Dunkle Darstellung"}
-      title={dark ? "Helle Darstellung" : "Dunkle Darstellung"}
+      aria-label={dark ? t.shell.light : t.shell.dark}
+      title={dark ? t.shell.light : t.shell.dark}
     >
       {dark ? <Sun className="size-[18px]" /> : <Moon className="size-[18px]" />}
     </button>
@@ -44,18 +45,19 @@ export function PortalHeader() {
   const { href, me } = usePortal();
   const pathname = usePathname();
   const logout = useLogout();
+  const { t, lang } = usePortalText();
   const nav = [
-    { label: "Meine Tickets", path: "/", active: (p: string) => p === href("/") || p.startsWith(href("/tickets")) },
-    { label: "Wissen", path: "/wissen", active: (p: string) => p.startsWith(href("/wissen")) },
+    { label: t.shell.myTickets, path: "/", active: (p: string) => p === href("/") || p.startsWith(href("/tickets")) },
+    { label: t.shell.knowledge, path: "/wissen", active: (p: string) => p.startsWith(href("/wissen")) },
   ];
   return (
     <header className="relative z-10">
       <div className="mx-auto flex h-16 max-w-5xl items-center gap-6 px-4 sm:px-6">
-        <Link href={href("/")} className="flex shrink-0 items-center gap-3 rounded-sm" aria-label="xperteer Kundenportal – Startseite">
+        <Link href={href("/")} className="flex shrink-0 items-center gap-3 rounded-sm" aria-label={t.shell.home}>
           <img src="/brand/xperteer-logo-white.webp" alt="" width={124} height={25} className="block" />
-          <span className="hidden border-l border-band-line pl-3 text-[14px] font-normal text-band-ink-2 sm:inline">Kundenportal</span>
+          <span className="hidden border-l border-band-line pl-3 text-[14px] font-normal text-band-ink-2 sm:inline">{t.shell.portal}</span>
         </Link>
-        <nav aria-label="Hauptnavigation" className="hidden items-center gap-1 md:flex">
+        <nav aria-label={t.shell.mainNav} className="hidden items-center gap-1 md:flex">
           {nav.map((item) => {
             const active = item.active(pathname);
             return (
@@ -71,10 +73,11 @@ export function PortalHeader() {
           })}
         </nav>
         <div className="ml-auto flex items-center gap-1">
+          <PortalLanguageSwitch lang={lang} className="mr-1" />
           <ThemeButton />
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button type="button" className="flex items-center gap-2.5 rounded-full py-1 pr-1 pl-3 text-left text-band-ink transition-colors hover:bg-white/10" aria-label="Konto und Navigation">
+              <button type="button" className="flex items-center gap-2.5 rounded-full py-1 pr-1 pl-3 text-left text-band-ink transition-colors hover:bg-white/10" aria-label={t.shell.account}>
                 <span className="hidden max-w-48 truncate text-[14px] leading-tight sm:block">
                   {me?.name}
                   <span className="block truncate text-[12px] text-band-ink-2">{me?.organizationName}</span>
@@ -100,7 +103,7 @@ export function PortalHeader() {
               </div>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => void logout()}>
-                <LogOut className="size-4" /> Abmelden
+                <LogOut className="size-4" /> {t.shell.logout}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -146,11 +149,12 @@ export function PortalMain({ children, className }: { children: React.ReactNode;
 
 /** Fußzeile. */
 export function PortalFooter() {
+  const { t } = usePortalText();
   return (
     <footer className="mx-auto max-w-5xl px-4 pb-10 text-[13px] text-ink-3 sm:px-6">
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5">
-        <span>xperteer GmbH</span>
-        <span>Fragen zum Kundenportal? Ihr Ansprechpartner bei xperteer hilft gern weiter.</span>
+        <span>{t.shell.footerCompany}</span>
+        <span>{t.shell.footerHelp}</span>
       </div>
     </footer>
   );

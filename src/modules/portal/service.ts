@@ -6,6 +6,7 @@ import { env } from "@/lib/env";
 import { ForbiddenError, NotFoundError, ValidationError } from "@/lib/errors";
 import { portalMessageHtml, replaceInlineImages, sanitizeRichText, textToHtml } from "@/lib/html";
 import { portalStatus, type PortalStatus } from "@/lib/labels";
+import type { Lang } from "@/lib/language";
 import { audit } from "@/modules/audit/audit";
 import { attachStoredFiles, discardStoredFiles, INLINE_MIME_TYPES, storeInboundFile, type StoredFile } from "@/modules/attachments/service";
 import { storage } from "@/modules/attachments/storage";
@@ -104,6 +105,8 @@ export async function listPortalTickets(ctx: Ctx, query: { status: "open" | "don
       lastActivityAt: activity.get(t.id)!,
       /** Nur mit „Sieht alle Tickets der Firma“: wer das Ticket eröffnet hat. */
       openedBy: contact.seesAllCompanyTickets && t.contact ? (t.contact.id === contact.id ? "Sie" : contactDisplayName(t.contact)) : null,
+      /** Vom angemeldeten Ansprechpartner selbst eröffnet (das Portal zeigt dann „Sie“ bzw. „You“). */
+      openedByYou: contact.seesAllCompanyTickets && t.contact?.id === contact.id,
     })),
     total,
     page: query.page,
@@ -120,6 +123,8 @@ export type PortalTicketDetail = {
   createdAt: Date;
   lastActivityAt: Date;
   openedBy: string | null;
+  /** Vom angemeldeten Ansprechpartner selbst eröffnet. */
+  openedByYou: boolean;
   requestedPriority: TicketPriority | null;
   canReply: boolean;
   canMarkSolved: boolean;
@@ -143,14 +148,17 @@ export type PortalTicketDetail = {
 };
 
 /** Antwortzeit-Versprechen: nur für offene Tickets ohne Antwort des Supports und mit Reaktionsfrist. */
-function expectedResponse(t: { status: string; firstRespondedAt: Date | null; firstResponseDueAt: Date | null; priority: TicketPriority; slaPolicy: Parameters<typeof slaPromise>[0] }) {
+function expectedResponse(t: { status: string; firstRespondedAt: Date | null; firstResponseDueAt: Date | null; priority: TicketPriority; slaPolicy: Parameters<typeof slaPromise>[0] }, language: Lang) {
   if (t.firstRespondedAt || !t.firstResponseDueAt || !["NEW", "OPEN", "PENDING", "WAITING_THIRD_PARTY", "ON_HOLD"].includes(t.status)) return null;
-  const promise = slaPromise(t.slaPolicy, t.priority);
+  const promise = slaPromise(t.slaPolicy, t.priority, language);
   return { dueAt: t.firstResponseDueAt, firstResponse: promise?.firstResponse ?? null, businessHours: promise?.businessHours ?? null };
 }
 
-/** Ein Ticket mit seinem öffentlichen Verlauf. Zusammengeführte Tickets verweisen auf ihr Zielticket. */
-export async function getPortalTicket(ctx: Ctx, number: number): Promise<PortalTicketDetail | { mergedInto: number }> {
+/**
+ * Ein Ticket mit seinem öffentlichen Verlauf. Zusammengeführte Tickets verweisen auf ihr Zielticket. `language`: Sprache
+ * des Antwortzeit-Versprechens („4 Stunden“ bzw. „4 hours“).
+ */
+export async function getPortalTicket(ctx: Ctx, number: number, language: Lang = "DE"): Promise<PortalTicketDetail | { mergedInto: number }> {
   const contact = contactOf(ctx);
   const ticket = await prisma.ticket.findFirst({
     where: { AND: [{ number }, portalTicketWhere(contact)] },
@@ -202,10 +210,11 @@ export async function getPortalTicket(ctx: Ctx, number: number): Promise<PortalT
     createdAt: ticket.createdAt,
     lastActivityAt: activity.get(ticket.id)!,
     openedBy: ticket.contact ? (ticket.contact.id === contact.id ? "Sie" : contactDisplayName(ticket.contact)) : null,
+    openedByYou: ticket.contact?.id === contact.id,
     requestedPriority: ticket.requestedPriority,
     canReply: ticket.status !== "CLOSED",
     canMarkSolved: ticket.status !== "SOLVED" && ticket.status !== "CLOSED",
-    expectedResponse: expectedResponse(ticket),
+    expectedResponse: expectedResponse(ticket, language),
     survey: await getPortalSurvey(ctx, ticket.number),
     messages: comments.map((c) => {
       const customer = c.authorType === "CONTACT";
