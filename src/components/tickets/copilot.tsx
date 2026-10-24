@@ -145,10 +145,11 @@ export function CopilotDraftButton({
           <div>
             <Label htmlFor={languageId}>Sprache</Label>
             <NativeSelect id={languageId} value={language} onChange={(e) => setLanguage(e.target.value as DraftLanguage)} className="w-full">
-              <option value="AUTO">Automatisch{status ? ` (${LANGUAGE_LABEL[status.autoLanguage]})` : ""} – wie die letzte Kundennachricht</option>
+              <option value="AUTO">Automatisch{status ? ` (${LANGUAGE_LABEL[status.autoLanguage]})` : ""}</option>
               <option value="DE">Deutsch</option>
               <option value="EN">Englisch</option>
             </NativeSelect>
+            {language === "AUTO" ? <p className="mt-1 text-[11px] text-ink-3">Automatisch: in der Sprache der letzten Nachricht des Kunden.</p> : null}
           </div>
           <div>
             <Label htmlFor={instructionId}>
