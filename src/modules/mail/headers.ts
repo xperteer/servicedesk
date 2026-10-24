@@ -126,3 +126,54 @@ export function headerMapFromSummary(summary: unknown): HeaderMap {
   if (!summary || typeof summary !== "object" || Array.isArray(summary)) return new Map();
   return buildHeaderMap(Object.entries(summary as Record<string, unknown>).flatMap(([name, value]) => (typeof value === "string" ? [{ name, value }] : [])));
 }
+
+// ───────────────────────────── Absenderprüfung ─────────────────────────────
+
+export type SenderAuthentication = {
+  /** Die Absenderadresse ist durch Exchange Online bestätigt (siehe `verifySenderAuthentication`). */
+  verified: boolean;
+  /** „intern“: im eigenen Mandanten angemeldet gesendet; „dmarc“: DMARC-Prüfung für die Absenderdomain bestanden. */
+  method: "intern" | "dmarc" | null;
+  /** Deutsche Begründung für Protokoll und Anzeige. */
+  detail: string;
+};
+
+/**
+ * Prüft, ob die Absenderadresse (`From`) einer eingegangenen E-Mail echt ist – soweit die Kopfzeilen von Exchange
+ * Online das belegen. Alle übrigen Kopfzeilen bleiben nicht vertrauenswürdig; diese Prüfung entscheidet allein darüber,
+ * ob eine an das Postfach weitergeleitete E-Mail eines Mitarbeiters dem ursprünglichen Absender zugeordnet werden darf
+ * (`forwarded.ts`). Bestätigt ist der Absender, wenn
+ *
+ *  1. jede Kopfzeile `X-MS-Exchange-Organization-AuthAs` „Internal“ lautet: Exchange hat die E-Mail als im eigenen
+ *     Mandanten angemeldet gesendet eingestuft. Kopfzeilen `X-MS-Exchange-Organization-*` aus dem Internet entfernt
+ *     Exchange beim Eingang („Header-Firewall“) und setzt eigene („Anonymous“) – von außen lassen sie sich nicht fälschen;
+ *  2. sonst: mindestens eine Kopfzeile `Authentication-Results` „dmarc=pass“ für genau die Domain der Absenderadresse
+ *     meldet (`header.from`) und keine einen anderen DMARC-Befund oder „compauth=fail“ nennt. Weil alle Kopfzeilen
+ *     zählen, hilft es einem Fälscher nicht, eine eigene „dmarc=pass“-Zeile mitzuschicken: Exchange stellt seinen
+ *     eigenen (negativen) Befund dazu.
+ *
+ * Alles andere – fehlende Angaben, „Anonymous“ ohne bestandene DMARC-Prüfung, DMARC „none“ oder „fail“ – gilt als
+ * nicht bestätigt.
+ */
+export function verifySenderAuthentication(headers: HeaderMap, fromAddress: string): SenderAuthentication {
+  const authAs = (headers.get("x-ms-exchange-organization-authas") ?? []).map((v) => v.trim().toLowerCase());
+  if (authAs.length > 0 && authAs.every((v) => v === "internal")) {
+    return { verified: true, method: "intern", detail: "Innerhalb des Microsoft-365-Mandanten angemeldet gesendet (X-MS-Exchange-Organization-AuthAs: Internal)" };
+  }
+  const domain = domainOf(fromAddress);
+  const results = (headers.get("authentication-results") ?? []).map((v) => v.toLowerCase());
+  const verdicts = results.flatMap((value) => {
+    const dmarc = /\bdmarc\s*=\s*([a-z]+)/.exec(value)?.[1];
+    if (!dmarc) return [];
+    const headerFrom = /\bheader\.from\s*=\s*"?([a-z0-9.-]+)/.exec(value)?.[1] ?? null;
+    const compauth = /\bcompauth\s*=\s*([a-z]+)/.exec(value)?.[1] ?? null;
+    return [{ dmarc, headerFrom, compauth }];
+  });
+  const passed = verdicts.some((v) => v.dmarc === "pass" && v.headerFrom === domain);
+  const contradicted = verdicts.some((v) => v.dmarc !== "pass" || v.compauth === "fail" || (v.headerFrom !== null && v.headerFrom !== domain));
+  if (passed && !contradicted) return { verified: true, method: "dmarc", detail: `DMARC-Prüfung für ${domain} bestanden (Authentication-Results)` };
+  const anonymous = authAs.includes("anonymous") ? "von außerhalb des Mandanten, " : "";
+  if (verdicts.length === 0) return { verified: false, method: null, detail: `Absender nicht bestätigt: ${anonymous}keine Angaben zur Absenderprüfung (Authentication-Results)` };
+  const shown = verdicts.map((v) => `dmarc=${v.dmarc}${v.compauth === "fail" ? ", compauth=fail" : ""}`).join("; ");
+  return { verified: false, method: null, detail: `Absender nicht bestätigt: ${anonymous}${shown.slice(0, 200)}` };
+}

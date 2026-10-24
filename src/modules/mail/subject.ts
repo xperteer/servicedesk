@@ -6,7 +6,11 @@ import { FORWARD_PREFIX, REPLY_PREFIX as REPLY_PREFIX_OF, type Lang } from "@/li
  */
 
 /** Übliche Präfixe deutscher und englischer Programme, auch mit Zähler („Re[2]:“, „AW (3):“). */
-const REPLY_PREFIX = /^\s*(?:re|aw|antw|antwort|wg|wtr|fw|fwd|tr|sv|vs)\s*(?:\[\d+\]|\(\d+\))?\s*[:：]\s*/i;
+const REPLY_PREFIX = /^\s*(?:re|aw|antw|antwort|wg|wtr|fw|fwd|tr|sv|vs|weitergeleitet)\s*(?:\[\d+\]|\(\d+\))?\s*[:：]\s*/i;
+/** Nur die Weiterleitungspräfixe („WG:“, „Fwd:“, „FW:“, „TR:“, „Weitergeleitet:“). */
+const FORWARD_PREFIX_PATTERN = /^\s*(?:wg|wtr|fw|fwd|tr|weitergeleitet)\s*(?:\[\d+\]|\(\d+\))?\s*[:：]/i;
+/** Eine Kennung in eckigen Klammern vor dem Präfix („[SD-12] WG: …“, „[EXTERN] Fwd: …“). */
+const LEADING_BRACKET = /^\s*\[[^\]]{1,40}\]\s*/;
 
 const MAX_SUBJECT_LENGTH = 250;
 
@@ -42,6 +46,16 @@ export function stripReplyPrefixes(subject: string): string {
   let current = subject.replace(/\s+/g, " ").trim();
   for (let i = 0; i < 50 && REPLY_PREFIX.test(current); i++) current = current.replace(REPLY_PREFIX, "").trim();
   return current;
+}
+
+/**
+ * Beginnt der Betreff mit einem Weiterleitungspräfix? Maßgeblich ist das äußerste Präfix: „WG: AW: …“ ist eine
+ * Weiterleitung, „AW: WG: …“ die Antwort auf eine Weiterleitung. Eine Kennung in eckigen Klammern davor zählt nicht.
+ */
+export function hasForwardPrefix(subject: string | null | undefined): boolean {
+  let current = (subject ?? "").replace(/\s+/g, " ");
+  for (let i = 0; i < 3 && LEADING_BRACKET.test(current); i++) current = current.replace(LEADING_BRACKET, "");
+  return FORWARD_PREFIX_PATTERN.test(current);
 }
 
 function baseSubject(subject: string, tag: string): string {
