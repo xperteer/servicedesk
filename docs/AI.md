@@ -270,7 +270,7 @@ Migration: `20261017090000_ai_core` (mit `CREATE EXTENSION IF NOT EXISTS vector`
   | | Variante A: Amazon Bedrock (EU) | Variante B: Anthropic API (USA) | Variante C: Azure OpenAI (EU-Datenzone) |
   |---|---|---|---|
   | Modell | Claude | Claude | GPT-Chatmodell nach Wahl |
-  | Ort der Verarbeitung | EU-Regionen des EU-Inferenzprofils | USA | Rechenzentren in EU-Mitgliedstaaten („Data Zone Standard“ EU); gespeicherte Daten in der Region der Ressource |
+  | Ort der Verarbeitung | EU-Regionen des EU-Inferenzprofils | USA | Rechenzentren in EU-Mitgliedstaaten („Data Zone Standard“ EU); gespeicherte Daten (z. B. zur Missbrauchsüberwachung) in der Azure-Geografie der Ressource |
   | Drittlandtransfer | nein (Anbieter ist US-Konzern, siehe unten) | **ja** – Rechtsgrundlage und Transfer-Folgenabschätzung nötig | nein (Anbieter ist US-Konzern, siehe unten) |
   | Auftragsverarbeitung | AWS GDPR Data Processing Addendum | Data Processing Addendum der kommerziellen Bedingungen | Microsoft Products and Services Data Protection Addendum |
   | Training mit Eingaben | nach Angaben von AWS nein | nach Angaben von Anthropic nein (kommerzielle API) | nach Angaben von Microsoft nein |
