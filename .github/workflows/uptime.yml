@@ -1,0 +1,80 @@
+# Erreichbarkeit des ServiceDesk von außen prüfen (alle 10 Minuten).
+#
+# Antwortet https://<Adresse>/api/health zweimal hintereinander nicht mit 200, öffnet der Ablauf ein Issue
+# „Störung: ServiceDesk nicht erreichbar“ – GitHub benachrichtigt den Inhaber des Repositorys per E-Mail bzw.
+# in der GitHub-App. Ist der ServiceDesk wieder erreichbar, wird das Issue mit einem Vermerk geschlossen.
+#
+# Adresse: Repository-Variable SD_HEALTH_URL (Settings → Secrets and variables → Actions → Variables), z. B.
+# https://servicedesk-4ccfa102.germanywestcentral.cloudapp.azure.com/api/health
+#
+# Hinweis: Zeitgesteuerte Abläufe startet GitHub nur aus dem Standardzweig (main); bei sehr hoher Last
+# auch einmal verspätet. Für die Prüfung von Minute zu Minute ist ein eigener Dienst besser geeignet.
+name: Erreichbarkeit
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  contents: read
+
+concurrency:
+  group: erreichbarkeit
+  cancel-in-progress: false
+
+jobs:
+  pruefen:
+    name: Health-Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Abfragen
+        id: check
+        env:
+          URL: ${{ vars.SD_HEALTH_URL }}
+        run: |
+          if [[ -z "$URL" ]]; then
+            echo "::warning::Repository-Variable SD_HEALTH_URL fehlt – keine Prüfung."
+            echo "state=skip" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          state=down detail=""
+          for attempt in 1 2; do
+            code="$(curl -s -o /tmp/body -w '%{http_code}' --max-time 20 "$URL" || true)"
+            if [[ "$code" == "200" ]]; then state=up; break; fi
+            detail="HTTP ${code:-keine Antwort}: $(head -c 200 /tmp/body 2>/dev/null | tr -d '\r')"
+            [[ "$attempt" == "2" ]] || sleep 30
+          done
+          echo "state=$state" >>"$GITHUB_OUTPUT"
+          {
+            echo "detail<<ENDE"
+            echo "$detail"
+            echo "ENDE"
+          } >>"$GITHUB_OUTPUT"
+          echo "Zustand: $state $detail"
+
+      - name: Issue öffnen oder schließen
+        if: steps.check.outputs.state != 'skip'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          STATE: ${{ steps.check.outputs.state }}
+          DETAIL: ${{ steps.check.outputs.detail }}
+        with:
+          script: |
+            const title = "Störung: ServiceDesk nicht erreichbar";
+            const { owner, repo } = context.repo;
+            const open = await github.rest.issues.listForRepo({ owner, repo, state: "open", labels: "stoerung", per_page: 10 });
+            const existing = open.data.find((i) => i.title === title);
+            const now = new Date().toLocaleString("de-DE", { timeZone: "Europe/Berlin" });
+            if (process.env.STATE === "down") {
+              if (existing) return; // bereits gemeldet
+              await github.rest.issues.create({
+                owner, repo, title, labels: ["stoerung"],
+                body: `Der Health-Check ist am ${now} zweimal fehlgeschlagen.\n\n\`${process.env.DETAIL}\`\n\nPrüfen: \`infra/azure/servicedesk-vm.sh status\` bzw. im Azure-Portal, ob die VM läuft.`,
+              });
+            } else if (existing) {
+              await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body: `Wieder erreichbar seit ${now}.` });
+              await github.rest.issues.update({ owner, repo, issue_number: existing.number, state: "closed" });
+            }
