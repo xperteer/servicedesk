@@ -17,7 +17,9 @@ import { formatClock, formatDate, formatMinutes, formatMoney, localDayKey, parse
 import { cn } from "@/lib/utils";
 
 type EntryDto = TimeEntriesDto["items"][number];
-type BookingMode = { type: "manual" } | { type: "timer"; timerId: string; measuredMinutes: number } | { type: "edit"; entry: EntryDto };
+/** Vorbelegung einer manuellen Buchung, z. B. aus der Dauer einer Fernwartung – der Mitarbeiter prüft und bestätigt. */
+export type BookingPreset = { minutes: number; workDate: string; description: string; hint: string };
+type BookingMode = { type: "manual"; preset?: BookingPreset } | { type: "timer"; timerId: string; measuredMinutes: number } | { type: "edit"; entry: EntryDto };
 
 /** Buchungsformular – für manuelle Buchungen und zum Abschließen eines Timers. Dauer und Beschreibung bestätigt der Mitarbeiter. */
 function BookingForm({ ticket, mode, onDone }: { ticket: TicketDto; mode: BookingMode; onDone: () => void }) {
@@ -29,11 +31,12 @@ function BookingForm({ ticket, mode, onDone }: { ticket: TicketDto; mode: Bookin
   const serviceTypes = editing && !active.some((s) => s.id === editing.serviceType.id) ? [...active, { id: editing.serviceType.id, name: `${editing.serviceType.name} (inaktiv)`, billableByDefault: editing.billable }] : active;
   // Buchungen höchstens einen Tag in der Zukunft (Zeitzonen-Toleranz); einmalig beim Öffnen bestimmt.
   const [maxDay] = React.useState(() => localDayKey(new Date(Date.now() + 86_400_000)));
-  const [duration, setDuration] = React.useState(mode.type === "timer" ? String(mode.measuredMinutes) : editing ? String(editing.durationMinutes) : "");
-  const [workDate, setWorkDate] = React.useState(editing?.workDate ?? localDayKey());
+  const preset = mode.type === "manual" ? mode.preset : undefined;
+  const [duration, setDuration] = React.useState(mode.type === "timer" ? String(mode.measuredMinutes) : editing ? String(editing.durationMinutes) : preset ? String(preset.minutes) : "");
+  const [workDate, setWorkDate] = React.useState(editing?.workDate ?? preset?.workDate ?? localDayKey());
   const [serviceTypeId, setServiceTypeId] = React.useState(editing?.serviceType.id ?? "");
   const [billable, setBillable] = React.useState<boolean | null>(editing ? editing.billable : null);
-  const [description, setDescription] = React.useState(editing?.description ?? "");
+  const [description, setDescription] = React.useState(editing?.description ?? preset?.description ?? "");
   const selectedType = serviceTypes.find((s) => s.id === (serviceTypeId || serviceTypes[0]?.id));
   const effectiveBillable = billable ?? selectedType?.billableByDefault ?? true;
   const minutes = parseDuration(duration);
@@ -68,7 +71,7 @@ function BookingForm({ ticket, mode, onDone }: { ticket: TicketDto; mode: Bookin
           <Label htmlFor="booking-duration">Dauer</Label>
           <Input id="booking-duration" value={duration} onChange={(e) => setDuration(e.target.value)} placeholder="45 oder 1:30" autoFocus inputMode="text" aria-describedby="booking-duration-hint" />
           <p id="booking-duration-hint" className="mt-1 text-[11px] text-ink-3">
-            {mode.type === "timer" ? `Gemessen: ${formatMinutes(mode.measuredMinutes)}` : minutes ? formatMinutes(minutes) : "Minuten, h:mm oder 1,5h"}
+            {mode.type === "timer" ? `Gemessen: ${formatMinutes(mode.measuredMinutes)}` : preset ? preset.hint : minutes ? formatMinutes(minutes) : "Minuten, h:mm oder 1,5h"}
           </p>
         </div>
         {mode.type !== "timer" ? (
@@ -115,7 +118,7 @@ function BookingForm({ ticket, mode, onDone }: { ticket: TicketDto; mode: Bookin
   );
 }
 
-export type TimePanelHandle = { toggleTimer: () => void };
+export type TimePanelHandle = { toggleTimer: () => void; bookPreset: (preset: BookingPreset) => void };
 
 /** Zeiterfassung am Ticket: expliziter Timer, manuelle Buchungen, Freigabe. */
 export const TimePanel = React.forwardRef<TimePanelHandle, { ticket: TicketDto }>(function TimePanel({ ticket }, ref) {
@@ -125,6 +128,7 @@ export const TimePanel = React.forwardRef<TimePanelHandle, { ticket: TicketDto }
   const elapsed = useElapsed(timer, timers.dataUpdatedAt);
   const entries = useTimeEntries({ filter: { ticketId: ticket.id }, pageSize: 100 });
   const [booking, setBooking] = React.useState<BookingMode | null>(null);
+  const sectionRef = React.useRef<HTMLElement>(null);
   const confirm = useConfirm();
   const done = () => invalidateTime(qc, ticket.number);
 
@@ -157,13 +161,17 @@ export const TimePanel = React.forwardRef<TimePanelHandle, { ticket: TicketDto }
       if (timer?.state === "RUNNING") pause.mutate(timer.id);
       else start.mutate();
     },
+    bookPreset: (preset) => {
+      setBooking({ type: "manual", preset });
+      requestAnimationFrame(() => sectionRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+    },
   }));
 
   const running = timer?.state === "RUNNING";
   const totals = entries.data?.totals;
 
   return (
-    <section aria-labelledby="time-panel-title" className="border-b border-line px-4 py-3.5">
+    <section ref={sectionRef} aria-labelledby="time-panel-title" className="border-b border-line px-4 py-3.5">
       <div className="mb-2.5 flex items-center justify-between">
         <h2 id="time-panel-title" className="font-semibold">
           Zeiterfassung
@@ -223,7 +231,7 @@ export const TimePanel = React.forwardRef<TimePanelHandle, { ticket: TicketDto }
 
       {booking ? (
         <div className="mt-2.5">
-          <BookingForm key={booking.type === "timer" ? booking.timerId : booking.type === "edit" ? booking.entry.id : "manual"} ticket={ticket} mode={booking} onDone={() => setBooking(null)} />
+          <BookingForm key={booking.type === "timer" ? booking.timerId : booking.type === "edit" ? booking.entry.id : `manual-${booking.preset?.description ?? ""}-${booking.preset?.minutes ?? ""}`} ticket={ticket} mode={booking} onDone={() => setBooking(null)} />
         </div>
       ) : (
         <Button variant="ghost" size="sm" className="mt-2 -ml-1.5" onClick={() => setBooking({ type: "manual" })}>

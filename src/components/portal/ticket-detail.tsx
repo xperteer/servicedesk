@@ -242,6 +242,17 @@ export function PortalTicketDetail({ number }: { number: number }) {
         {detail ? (
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_17rem]">
             <div className="min-w-0 space-y-5">
+              {detail.remoteSupport.map((r) => (
+                <section key={r.id} aria-label={t.detail.remoteRegion} className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-xl border border-accent/30 bg-accent-soft p-4 sm:p-5" data-portal-remote>
+                  <div className="min-w-0 flex-1 basis-64">
+                    <h2 className="font-semibold text-ink">{t.detail.remoteTitle}</h2>
+                    <p className="mt-1 text-[14px] text-ink-2">{t.detail.remoteText}</p>
+                  </div>
+                  <a href={r.link} target="_blank" rel="noopener noreferrer" className="inline-flex h-11 shrink-0 items-center rounded-full bg-accent px-6 font-semibold text-accent-ink transition-colors hover:bg-accent-hover max-sm:w-full max-sm:justify-center">
+                    {t.detail.remoteButton}
+                  </a>
+                </section>
+              ))}
               {detail.survey ? (
                 <section aria-label={t.detail.surveyRegion} className="rounded-xl border border-accent/30 bg-surface p-4 sm:p-5" data-portal-survey>
                   <p className="mb-3 text-[13px] text-ink-3">{t.detail.surveyIntro}</p>

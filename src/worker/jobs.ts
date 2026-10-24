@@ -12,6 +12,7 @@ import { processTimeRules, runEventRules } from "@/modules/automation/engine";
 import { deleteExpiredSessions } from "@/modules/auth/session";
 import { deleteExpiredPortalSessions } from "@/modules/portal/session";
 import { runLexwareSync } from "@/modules/lexware/sync";
+import { syncRemoteSessions } from "@/modules/teamviewer/service";
 import { processLogoQueue } from "@/modules/logos/service";
 import type { DomainEvent, DomainEventType } from "@/modules/events/outbox";
 import { syncMailbox } from "@/modules/mail/inbound";
@@ -270,6 +271,8 @@ export const JOBS = {
   "logos.fetch": { everyMs: 2 * 60_000, run: () => processLogoQueue() },
   // Kunden aus Lexware Office: stündlich, nur wenn eingeschaltet und ein API-Schlüssel hinterlegt ist.
   "lexware.sync": { everyMs: 60 * 60_000, run: () => scheduledLexwareSync() },
+  // Fernwartung: Zustand und Verbindungsberichte offener Servicefälle aus TeamViewer (je Servicefall höchstens alle 2 Minuten).
+  "teamviewer.sync": { everyMs: 60_000, run: () => syncRemoteSessions(workerCtx()) },
   // KI-Suchindex: vorgemerkte Tickets und Wissensartikel einbetten (Azure OpenAI); aus, nicht eingerichtet oder Budget erreicht: ohne Wirkung.
   "ai.embeddings": { everyMs: 60_000, run: () => scheduledEmbeddings() },
   housekeeping: { everyMs: 60 * 60_000, run: () => housekeeping() },

@@ -24,6 +24,7 @@ import type { AuditLogList, UserItem } from "@/modules/users/service";
 import { AiTab } from "./ai-admin";
 import { HolidaysPanel } from "./holidays-admin";
 import { LexwareTab } from "./lexware-admin";
+import { TeamViewerTab } from "./teamviewer-admin";
 import { MailTab } from "./mail-admin";
 import { RulesTab } from "./rules-admin";
 import { MacroManager } from "@/components/tickets/macro-picker";
@@ -480,6 +481,8 @@ function AuditTab() {
           <option value="attachment.">Anhänge</option>
           <option value="mail.">E-Mail</option>
           <option value="lexware.">Lexware Office</option>
+          <option value="teamviewer.">TeamViewer</option>
+          <option value="remote.">Fernwartung</option>
           <option value="ai.">KI</option>
           <option value="knowledge.">Wissensartikel</option>
           <option value="reply_template.">Antwortvorlagen</option>
@@ -550,6 +553,7 @@ const TABS = [
   { key: "macros", label: "Makros", component: MacrosTab },
   { key: "mail", label: "E-Mail", component: MailTab },
   { key: "lexware", label: "Lexware Office", component: LexwareTab },
+  { key: "teamviewer", label: "TeamViewer", component: TeamViewerTab },
   { key: "ai", label: "KI", component: AiTab },
   { key: "audit", label: "Audit-Log", component: AuditTab },
 ] as const;

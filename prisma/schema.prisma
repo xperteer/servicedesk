@@ -75,6 +75,12 @@ model User {
   notificationSettings UserNotificationSettings?
   pushSubscriptions    PushSubscription[]
   scheduledReplies     ScheduledReply[]
+  remoteSessions       RemoteSession[]          @relation("RemoteSessionCreator")
+  closedRemoteSessions RemoteSession[]          @relation("RemoteSessionCloser")
+  /// TeamViewer-Benutzer-ID (z. B. „u1234567“), beim ersten Servicefall über die E-Mail-Adresse ermittelt; null = unbekannt.
+  teamViewerUserId     String?
+  /// Zeitpunkt der letzten Suche nach dem TeamViewer-Benutzer (auch ohne Treffer – nicht bei jedem Servicefall erneut suchen).
+  teamViewerLookupAt   DateTime?
 }
 
 model Session {
@@ -552,6 +558,7 @@ model Ticket {
   knowledgeArticles KnowledgeArticle[]
   ruleExecutions AutomationRuleExecution[]
   scheduledReplies ScheduledReply[]
+  remoteSessions   RemoteSession[]
   survey        SatisfactionSurvey?
 
   @@unique([id, organizationId])
@@ -1248,6 +1255,73 @@ model LexwareSettings {
   lastSuccessAt      DateTime?
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
+}
+
+// ───────────────────────────── Fernwartung (TeamViewer) ─────────────────────────────
+
+/// Anbindung an TeamViewer (Web API, Servicefälle). Ein Datensatz („default“).
+model TeamViewerSettings {
+  id                String    @id @default("default")
+  /// false: keine neuen Servicefälle und kein Abgleich; der Verbindungstest bleibt möglich.
+  enabled           Boolean   @default(false)
+  /// Skript-Token, verschlüsselt: „v1:“ + Base64(IV ‖ Tag ‖ Chiffrat).
+  tokenEncrypted    String?
+  tokenLast4        String?
+  tokenUpdatedAt    DateTime?
+  /// Gruppe in TeamViewer, in der die Servicefälle angelegt werden (wird bei Bedarf von TeamViewer angelegt).
+  groupName         String    @default("ServiceDesk")
+  /// null: noch nicht geprüft; false: Verbindungsberichte sind mit Lizenz oder Token nicht abrufbar.
+  reportsAvailable  Boolean?
+  lastSyncAt        DateTime?
+  lastSyncError     String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+}
+
+enum RemoteSessionState {
+  /// Servicefall offen – der Kunde kann sich über den Link verbinden.
+  OPEN
+  /// In TeamViewer geschlossen (im ServiceDesk oder in TeamViewer selbst).
+  CLOSED
+}
+
+/// Servicefall in TeamViewer zu einem Ticket. An TeamViewer gehen nur Ticketnummer, Betreff, Name und E-Mail des Ansprechpartners.
+model RemoteSession {
+  id                  String             @id @default(cuid())
+  ticketId            String
+  organizationId      String
+  createdById         String
+  /// Sitzungscode von TeamViewer, z. B. „s12-345-678“.
+  code                String             @unique
+  state               RemoteSessionState @default(OPEN)
+  /// Link für den Mitarbeiter (öffnet TeamViewer) und – falls geliefert – für den Browser-Client.
+  supporterLink       String
+  webSupporterLink    String?
+  /// Link für den Kunden (startet bzw. lädt TeamViewer QuickSupport und verbindet mit diesem Servicefall).
+  endCustomerLink     String
+  endCustomerName     String?
+  endCustomerEmail    String?
+  /// true: Der Link erscheint im Kundenportal am Ticket, solange der Servicefall offen ist.
+  shownInPortal       Boolean            @default(false)
+  validUntil          DateTime?
+  /// Aus den Verbindungsberichten von TeamViewer: erste Verbindung, Ende der letzten, Summe der Dauer.
+  connectionStartedAt DateTime?
+  connectionEndedAt   DateTime?
+  connectionMinutes   Int?
+  connectionCount     Int                @default(0)
+  closedAt            DateTime?
+  closedById          String?
+  lastSyncedAt        DateTime?
+  syncError           String?
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  ticket    Ticket @relation(fields: [ticketId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  createdBy User   @relation("RemoteSessionCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  closedBy  User?  @relation("RemoteSessionCloser", fields: [closedById], references: [id], onDelete: SetNull)
+
+  @@index([ticketId, createdAt])
+  @@index([state, lastSyncedAt])
 }
 
 // ───────────────────────────── KI (Phase 3) ─────────────────────────────

@@ -272,6 +272,14 @@ function describeEvent(e: EventDto): string[] {
       return [`hat ${formatMinutes(Number(m.durationMinutes))} gebucht (${String(m.serviceType)})`];
     case "time_entry.approve":
       return [`hat eine Zeitbuchung über ${formatMinutes(Number(m.durationMinutes))} freigegeben`];
+    case "remote.create":
+      return [`hat eine Fernwartung angelegt (TeamViewer ${String(m.code)}${m.showInPortal ? ", Link im Kundenportal" : ""})`];
+    case "remote.close":
+      return [m.via === "teamviewer" ? `Fernwartung ${String(m.code)} in TeamViewer beendet` : `hat die Fernwartung ${String(m.code)} beendet`];
+    case "remote.connected":
+      return [`Fernwartung ${String(m.code)}: Kunde verbunden`];
+    case "remote.ended":
+      return [`Fernwartung ${String(m.code)}: Verbindung beendet${m.minutes ? ` nach ${formatMinutes(Number(m.minutes))}` : ""}${Number(m.connections) > 1 ? ` (${String(m.connections)} Verbindungen)` : ""}`];
     case "mail.assign":
       return [`hat eine E-Mail von ${String(m.from ?? "unbekanntem Absender")} zugeordnet${m.result === "Neues Ticket" ? " (neues Ticket)" : ""}`];
     case "mail.retry":

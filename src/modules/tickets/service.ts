@@ -360,7 +360,7 @@ export async function getTimeline(ctx: Ctx, ref: string) {
     prisma.auditLog.findMany({
       where: {
         ticketId: ticket.id,
-        action: { in: ["ticket.create", "ticket.update", "ticket.merge", "ticket.link", "ticket.unlink", "ticket.followup_due", "ticket.auto_close", "ticket.delete", "ticket.restore", "time_entry.create", "time_entry.approve", "mail.assign", "mail.retry", "mail.delivery_failed", "rule.notify", "macro.apply", "survey.respond"] },
+        action: { in: ["ticket.create", "ticket.update", "ticket.merge", "ticket.link", "ticket.unlink", "ticket.followup_due", "ticket.auto_close", "ticket.delete", "ticket.restore", "time_entry.create", "time_entry.approve", "mail.assign", "mail.retry", "mail.delivery_failed", "rule.notify", "macro.apply", "survey.respond", "remote.create", "remote.close", "remote.connected", "remote.ended"] },
       },
       orderBy: { at: "asc" },
       include: { actor: { select: { id: true, name: true } }, actorContact: { select: { firstName: true, lastName: true } } },

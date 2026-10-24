@@ -23,6 +23,7 @@ import { formatDate, formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { AnalysisPanel, SimilarPanel } from "./ai-panel";
 import { Composer, Timeline, type ComposerHandle } from "./conversation";
+import { RemotePanel } from "./remote-panel";
 import { PresenceBar, useTicketPresence, type TypingKind } from "./presence";
 import { CustomerPanel } from "./customer-panel";
 import { MacroPicker } from "./macro-picker";
@@ -132,6 +133,7 @@ const DETAIL_SECTIONS = [
   { id: "details-properties", label: "Eigenschaften" },
   { id: "details-ai", label: "KI" },
   { id: "details-time", label: "Zeit" },
+  { id: "details-remote", label: "Fernwartung" },
   { id: "details-customer", label: "Kunde" },
   { id: "details-similar", label: "Ähnliche" },
 ] as const;
@@ -442,6 +444,7 @@ export function TicketScreen({ number }: { number: number }) {
           >
             <AnalysisPanel ticket={data} onInsertQuestions={(html) => composerRef.current?.insertDraft(html)} onCopilot={deleted ? undefined : () => composerRef.current?.openCopilot()} />
             {deleted ? null : <TimePanel ref={timeRef} ticket={data} />}
+            {deleted ? null : <RemotePanel ticket={data} onInsertInvitation={(html) => composerRef.current?.insertDraft(html, "PUBLIC_REPLY")} onBookTime={(preset) => timeRef.current?.bookPreset(preset)} />}
             <CustomerPanel ticket={data} />
             {deleted ? null : <SimilarPanel ticket={data} />}
           </aside>
@@ -472,6 +475,18 @@ export function TicketScreen({ number }: { number: number }) {
               />
             </div>
             <div id="details-time" className="scroll-mt-2">{deleted ? null : <TimePanel ref={timeRef} ticket={data} />}</div>
+            <div id="details-remote" className="scroll-mt-2">
+              {deleted ? null : (
+                <RemotePanel
+                  ticket={data}
+                  onInsertInvitation={(html) => {
+                    setDetailsOpen(false);
+                    composerRef.current?.insertDraft(html, "PUBLIC_REPLY");
+                  }}
+                  onBookTime={(preset) => timeRef.current?.bookPreset(preset)}
+                />
+              )}
+            </div>
             <div id="details-customer" className="scroll-mt-2">
               <CustomerPanel ticket={data} />
             </div>

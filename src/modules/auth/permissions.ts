@@ -25,6 +25,8 @@ export const PERMISSIONS = [
   "mail.manage",
   /** Lexware Office: API-Schlüssel, Ein/Aus, Verbindungstest und Kundenabgleich (nur Administratoren). */
   "lexware.manage",
+  /** TeamViewer: Skript-Token, Ein/Aus, Gruppe und Verbindungstest (nur Administratoren). Fernwartung am Ticket: ticket.write. */
+  "teamviewer.manage",
   /** KI: Anbieter, Zugangsdaten, Preise, Budget, Kostenübersicht und die KI-Regel je Kunde (nur Administratoren). */
   "ai.manage",
   /** Wissensartikel anlegen, bearbeiten, freigeben und löschen (Lesen: ticket.read). */

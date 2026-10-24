@@ -21,6 +21,7 @@ import { QUEUE_NAME, redisConnection } from "../../../src/worker/queue";
 import { FakeGraph, type DeliverInput } from "../../support/fake-graph";
 import { FakeAi } from "../../support/fake-ai";
 import { FakeLexware, type FakeContact } from "../../support/fake-lexware";
+import { FakeTeamViewer } from "../../support/fake-teamviewer";
 import { appEnv, E2E, mailEnv } from "./config";
 
 const JOB_NAMES = new Set(["outbox.dispatch", "mail.sync", "mail.send", "followups.process", "due-dates.process", "sla.scan", "tickets.auto-close", "housekeeping", "ai.embeddings", "notifications.deliver", "replies.scheduled", "sla.recompute"]);
@@ -32,6 +33,7 @@ type DeliverBody = Omit<DeliverInput, "attachments" | "receivedAt"> & {
 
 const fake = new FakeGraph(E2E.mailbox);
 const lexware = new FakeLexware();
+const teamViewer = new FakeTeamViewer();
 const ai = new FakeAi();
 const connection = redisConnection(E2E.redisUrl);
 const queue = new Queue(QUEUE_NAME, { connection });
@@ -179,6 +181,12 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   }
   if (route === "GET /lexware/state") return send(res, 200, { apiKey: lexware.apiKey, requests: lexware.requests });
 
+  if (route === "POST /teamviewer/reset") {
+    teamViewer.reset();
+    return send(res, 200, { ok: true });
+  }
+  if (route === "GET /teamviewer/state") return send(res, 200, { token: teamViewer.token, sessions: teamViewer.sessions, requests: teamViewer.requests });
+
   if (route === "GET /ai/state") {
     return send(res, 200, {
       origin: ai.origin,
@@ -200,6 +208,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
 async function main(): Promise<void> {
   await fake.start(E2E.graphPort);
   await lexware.start(E2E.lexwarePort);
+  await teamViewer.start(E2E.teamViewerPort);
   await ai.start(E2E.aiPort);
   const control = createServer((req, res) => {
     handle(req, res).catch((err: unknown) => send(res, 500, { error: err instanceof Error ? err.message : String(err) }));
@@ -220,6 +229,7 @@ async function main(): Promise<void> {
     control.close();
     await fake.stop().catch(() => undefined);
     await lexware.stop().catch(() => undefined);
+    await teamViewer.stop().catch(() => undefined);
     await ai.stop().catch(() => undefined);
     await queueEvents.close().catch(() => undefined);
     await queue.close().catch(() => undefined);

@@ -76,6 +76,8 @@ const schema = z.object({
     .refine((v) => v === undefined || decodeSettingsKey(v) !== null, "muss 32 Byte lang sein – Base64 (z. B. `openssl rand -base64 32`) oder 64 Hex-Zeichen"),
   /** Nur für Tests abweichend: Basisadresse der Public API von Lexware Office. */
   LEXWARE_API_BASE_URL: z.url().default("https://api.lexware.io"),
+  /** Nur für Tests abweichend: Basisadresse der Web API von TeamViewer (Fernwartung, Verwaltung → TeamViewer). */
+  TEAMVIEWER_API_BASE_URL: z.url().default("https://webapi.teamviewer.com"),
 
   // ── KI (Phase 3) – Anbieter, Zugangsdaten und Modelle stellen Administratoren unter „Verwaltung“ → „KI“ ein ──
   /** Nur für Tests abweichend: Basisadresse der Anthropic API. */

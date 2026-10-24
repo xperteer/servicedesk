@@ -15,6 +15,7 @@ import { toPrefixTsQuery } from "@/modules/search/service";
 import { addContactReply, contactTicketWhere, createTicketForContact, markSolvedByContact } from "@/modules/tickets/service";
 import { createPortalSurvey, getPortalSurvey, type SurveyPublicView } from "@/modules/survey/service";
 import { slaPromise } from "@/modules/tickets/sla-promise";
+import { portalRemoteSessions } from "@/modules/teamviewer/service";
 import { MAX_PORTAL_FILES } from "./schemas";
 import { contactDisplayName } from "./session";
 
@@ -135,6 +136,8 @@ export type PortalTicketDetail = {
   expectedResponse: { dueAt: Date; firstResponse: string | null; businessHours: string | null } | null;
   /** Zufriedenheitsumfrage zu diesem Ticket (nur die des angemeldeten Ansprechpartners); null ohne Umfrage. */
   survey: SurveyPublicView | null;
+  /** Offene Fernwartung (TeamViewer), die der Support im Portal freigegeben hat: Link zum Verbinden. */
+  remoteSupport: { id: string; link: string; createdAt: Date }[];
   messages: {
     id: string;
     from: "customer" | "support";
@@ -216,6 +219,7 @@ export async function getPortalTicket(ctx: Ctx, number: number, language: Lang =
     canMarkSolved: ticket.status !== "SOLVED" && ticket.status !== "CLOSED",
     expectedResponse: expectedResponse(ticket, language),
     survey: await getPortalSurvey(ctx, ticket.number),
+    remoteSupport: ticket.status === "CLOSED" ? [] : await portalRemoteSessions(ticket.id),
     messages: comments.map((c) => {
       const customer = c.authorType === "CONTACT";
       const inbound = c.mailMessages[0]?.direction === "INBOUND" ? c.mailMessages[0] : null;

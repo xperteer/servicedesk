@@ -33,6 +33,8 @@ export const E2E = {
   /** Nachbau der KI-Anbieter: Anthropic API, Amazon Bedrock, Azure OpenAI (im Hilfsprozess). */
   aiPort: PORT + 13,
   aiURL: `http://127.0.0.1:${PORT + 13}`,
+  /** Nachbau der Web API von TeamViewer (im Hilfsprozess). */
+  teamViewerPort: PORT + 14,
   databaseUrl: process.env.E2E_DATABASE_URL ?? "postgresql://servicedesk:servicedesk@localhost:5432/servicedesk_e2e",
   /** Eigene Redis-Datenbank, damit ein lokal laufender Entwicklungs-Worker die Jobs der Tests nicht mitverarbeitet. */
   redisUrl: process.env.E2E_REDIS_URL ?? "redis://localhost:6379/15",
@@ -70,6 +72,7 @@ export function appEnv(): Record<string, string> {
     LOG_LEVEL: "warn",
     SETTINGS_ENCRYPTION_KEY: process.env.E2E_SETTINGS_ENCRYPTION_KEY!,
     LEXWARE_API_BASE_URL: `http://127.0.0.1:${E2E.lexwarePort}`,
+    TEAMVIEWER_API_BASE_URL: `http://127.0.0.1:${E2E.teamViewerPort}`,
     // KI: Sprachmodell gegen den Nachbau; den Azure-Endpunkt tragen die Tests in der Verwaltung ein.
     AI_ANTHROPIC_BASE_URL: `http://127.0.0.1:${E2E.aiPort}`,
     AI_BEDROCK_BASE_URL: `http://127.0.0.1:${E2E.aiPort}`,
