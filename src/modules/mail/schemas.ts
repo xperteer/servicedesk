@@ -66,6 +66,8 @@ export const mailSettingsSchema = z
     acknowledgementEnabled: z.boolean(),
     /** HTML der Eingangsbestätigung; Platzhalter {{ticket.number}}, {{ticket.subject}}, {{contact.name}}. Leer = kein Text. */
     acknowledgementHtml: z.string().max(20_000).nullable(),
+    /** Eingangsbestätigung auch für Tickets aus E-Mails, die ein Mitarbeiter weitergeleitet hat (Standard: aus). */
+    acknowledgeStaffForwards: z.boolean(),
     /** Englische Fassungen (optional; leer = es gilt die deutsche). */
     signatureHtmlEn: z.string().max(20_000).nullable(),
     acknowledgementHtmlEn: z.string().max(20_000).nullable(),

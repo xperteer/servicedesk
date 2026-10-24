@@ -1,5 +1,5 @@
-import type { Mailbox, Prisma } from "@/generated/prisma/client";
-import { workerCtx, type Ctx } from "@/lib/context";
+import { Prisma, type Mailbox } from "@/generated/prisma/client";
+import { workerCtx, type Ctx, type OrgScope } from "@/lib/context";
 import { inTransaction, prisma, withAdvisoryLock, type Db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { AppError, ConflictError } from "@/lib/errors";
@@ -7,15 +7,18 @@ import { htmlToText, inlineAttachmentUrl, normalizeContentId } from "@/lib/html"
 import { logger } from "@/lib/logger";
 import { attachStoredFiles, discardStoredFiles, INLINE_MIME_TYPES, sanitizeFileName, storeInboundFile, type StoredFile } from "@/modules/attachments/service";
 import { audit } from "@/modules/audit/audit";
+import { hasOrgAccess } from "@/modules/auth/permissions";
+import { ctxForUser } from "@/modules/auth/session";
 import { notify, usersWithFullAccess, usersWithOrganizationAccess } from "@/modules/notifications/service";
 import { createTicketSchema } from "@/modules/tickets/schemas";
-import { addInboundCustomerMessage, addInboundForwardReply, addSystemNote, createTicket, MAX_TICKET_CC_EMAILS } from "@/modules/tickets/service";
+import { addInboundCustomerMessage, addInboundForwardReply, addInboundStaffNote, addSystemNote, createTicket, MAX_TICKET_CC_EMAILS } from "@/modules/tickets/service";
 import { domainOf, fromGraphRecipient, isPublicMailDomain, normalizeAddress, parseStoredRecipients, splitDisplayName, uniqueAddresses, type MailAddress } from "./addresses";
 import { cleanSubject, formatMegabytes, isBlankHtml, limitHtml, MAX_COMMENT_HTML_CHARS, MAX_STORED_HTML_CHARS, noteHtml, parseGraphMessage, referencedContentIds, renderMailBody, type ParsedMail } from "./content";
 import { describeMailError, GraphError, isGraphNotFound, SERVICEDESK_HEADER, type GraphDeltaItem, type GraphMailClient } from "./graph";
 import { classifyAutomaticMail, headerValue, normalizeMessageId, summarizeHeaders } from "./headers";
 import { queueAcknowledgement } from "./acknowledgement";
 import { forwardTargetNames, isForwardRecipient } from "./forward";
+import { detectStaffForward, parseForwardedHtml, type ForwardOrigin } from "./forwarded";
 import { ensureMailbox, graphClient, mailConfig } from "./mailbox";
 import { findTicketNumbers, ticketSubjectFromMail } from "./subject";
 
@@ -76,13 +79,13 @@ export async function mapSender(db: Db, address: string): Promise<SenderMapping>
 /** Verfasser der Nachricht: vorhandener Ansprechpartner, neu anzulegender Ansprechpartner oder unbekannt. */
 export type AuthorSpec = { contactId: string } | { create: { firstName: string | null; lastName: string; phone?: string | null; mobile?: string | null; position?: string | null } } | null;
 
-function authorFromSender(sender: SenderMapping, mail: ParsedMail): AuthorSpec {
+function authorFromSender(sender: SenderMapping, from: MailAddress | null): AuthorSpec {
   if (sender.kind === "contact") return { contactId: sender.contactId };
-  if (sender.kind === "domain" && mail.from) return { create: splitDisplayName(mail.from.name, mail.from.address) };
+  if (sender.kind === "domain" && from) return { create: splitDisplayName(from.name, from.address) };
   return null;
 }
 
-async function createContactFromMail(tx: Tx, ctx: Ctx, organizationId: string, from: MailAddress, fields: NonNullable<Extract<AuthorSpec, { create: unknown }>>["create"]): Promise<string> {
+async function createContactFromMail(tx: Tx, ctx: Ctx, organizationId: string, from: MailAddress, fields: NonNullable<Extract<AuthorSpec, { create: unknown }>>["create"], source = "E-Mail"): Promise<string> {
   // Zwischenzeitlich (oder in anderer Schreibweise) angelegt? Dann diesen Ansprechpartner verwenden.
   const existing = await tx.contact.findFirst({ where: { organizationId, email: { equals: from.address, mode: "insensitive" } }, select: { id: true } });
   if (existing) return existing.id;
@@ -94,7 +97,7 @@ async function createContactFromMail(tx: Tx, ctx: Ctx, organizationId: string, f
     entityType: "contact",
     entityId: contact.id,
     organizationId,
-    metadata: { name: [contact.firstName, contact.lastName].filter(Boolean).join(" "), email: from.address, source: "E-Mail" },
+    metadata: { name: [contact.firstName, contact.lastName].filter(Boolean).join(" "), email: from.address, source },
   });
   return contact.id;
 }
@@ -107,13 +110,22 @@ export type AcceptTarget =
   | { kind: "reply"; ticketId: string; organizationId: string; author: AuthorSpec; trusted: boolean; matchedBy: string }
   /** Antwort eines Weiterleitungsempfängers (Dritter): interne Nachricht im Ticket, keine Kundennachricht. */
   | { kind: "forwardReply"; ticketId: string; organizationId: string; author: null; trusted: false; matchedBy: string }
-  | { kind: "newTicket"; organizationId: string; author: AuthorSpec; trusted: boolean; followUpOfTicketId?: string; matchedBy?: string };
+  | { kind: "newTicket"; organizationId: string; author: AuthorSpec; trusted: boolean; followUpOfTicketId?: string; matchedBy?: string }
+  /**
+   * Weiterleitung eines Mitarbeiters mit der Ticketkennung eines Tickets, zu dessen Kunden der ursprüngliche Absender
+   * nicht gehört: interne Notiz des Mitarbeiters im Ticket (keine Kundennachricht).
+   */
+  | { kind: "forwardNote"; ticketId: string; organizationId: string; author: null; trusted: false; matchedBy: string };
+
+/** Weiterleitung eines Mitarbeiters, deren ursprünglicher Absender übernommen wird (Absender bestätigt, Adresse gültig). */
+export type StaffForward = ForwardOrigin & { from: MailAddress; verified: true };
 
 type Classification =
   | { kind: "ignore"; reason: string; own?: boolean }
   | { kind: "bounce"; outboundId: string }
-  | { kind: "unassigned"; reason: string }
-  | { kind: "accept"; target: AcceptTarget };
+  /** `forwardOrigin`: erkannte Weiterleitung eines Mitarbeiters (Anzeige in „Nicht zugeordnet“); `staffForward`: übernehmbar. */
+  | { kind: "unassigned"; reason: string; forwardOrigin?: ForwardOrigin; staffForward?: boolean }
+  | { kind: "accept"; target: AcceptTarget; forward?: StaffForward };
 
 /** Folgt Zusammenführungen bis zum Zielticket. Ein Ticket im Papierkorb gilt als nicht vorhanden. */
 async function resolveLiveTicket(db: Db, ticketId: string): Promise<TicketRef | null> {
@@ -221,6 +233,12 @@ export async function classify(db: Db, mailbox: Mailbox, mail: ParsedMail, optio
     }
   }
 
+  // Von einem Mitarbeiter weitergeleitete E-Mail eines Kunden: dem ursprünglichen Absender zuordnen – nur mit
+  // bestätigtem Absender (siehe `forwarded.ts`); sonst gilt das Übliche, mit einem Hinweis für „Nicht zugeordnet“.
+  const forward = await detectStaffForward(db, mail);
+  const forwardBlocker = forward ? await staffForwardBlocker(db, mailbox, forward) : null;
+  if (forward && !forwardBlocker) return classifyStaffForward(db, mail, forward as StaffForward);
+
   const sender = await mapSender(db, mail.from.address);
   const match = await matchTicket(db, mailbox.id, mail, sender);
   const ticket = match ? await resolveLiveTicket(db, match.ticketId) : null;
@@ -231,7 +249,7 @@ export async function classify(db: Db, mailbox: Mailbox, mail: ParsedMail, optio
     if (match.viaForward && !sameOrganization) {
       return { kind: "accept", target: { kind: "forwardReply", ticketId: ticket.id, organizationId: ticket.organizationId, author: null, trusted: false, matchedBy: match.matchedBy } };
     }
-    const author = sameOrganization ? authorFromSender(sender, mail) : null;
+    const author = sameOrganization ? authorFromSender(sender, mail.from) : null;
     if (ticket.status !== "CLOSED") {
       return { kind: "accept", target: { kind: "reply", ticketId: ticket.id, organizationId: ticket.organizationId, author, trusted: sameOrganization, matchedBy: match.matchedBy } };
     }
@@ -241,8 +259,64 @@ export async function classify(db: Db, mailbox: Mailbox, mail: ParsedMail, optio
     return { kind: "accept", target: { kind: "newTicket", organizationId: ticket.organizationId, author, trusted: sameOrganization, followUpOfTicketId: ticket.id, matchedBy: match.matchedBy } };
   }
 
-  if (sender.kind === "none") return { kind: "unassigned", reason: sender.reason };
-  return { kind: "accept", target: { kind: "newTicket", organizationId: sender.organizationId, author: authorFromSender(sender, mail), trusted: true } };
+  if (sender.kind === "none") {
+    if (!forward) return { kind: "unassigned", reason: sender.reason };
+    return { kind: "unassigned", reason: `${sender.reason} Weitergeleitet von ${forward.staff.name}; der ursprüngliche Absender wurde nicht übernommen: ${forwardBlocker}`, forwardOrigin: forward };
+  }
+  return { kind: "accept", target: { kind: "newTicket", organizationId: sender.organizationId, author: authorFromSender(sender, mail.from), trusted: true } };
+}
+
+/** Warum der ursprüngliche Absender einer Weiterleitung nicht übernommen wird – `null`: Er wird übernommen. */
+async function staffForwardBlocker(db: Db, mailbox: Mailbox, forward: ForwardOrigin): Promise<string | null> {
+  if (!forward.verified) return `${forward.verification}.`;
+  if (!forward.from) return `Im Kopf der weitergeleiteten Nachricht steht keine gültige Absenderadresse („${forward.fromText.slice(0, 100)}“).`;
+  if (forward.from.address === mailbox.address) return "Die weitergeleitete Nachricht stammt vom Support-Postfach selbst.";
+  if ((await db.user.count({ where: { email: { equals: forward.from.address, mode: "insensitive" } } })) > 0) return "Die weitergeleitete Nachricht stammt von einem Mitarbeiter.";
+  return null;
+}
+
+async function scopeOfUser(db: Db, userId: string): Promise<OrgScope> {
+  const user = await db.user.findUnique({ where: { id: userId }, select: { role: true, restrictedToOrganizations: true, organizationAccess: { select: { organizationId: true } } } });
+  if (!user) return { kind: "restricted", organizationIds: [] };
+  return user.role === "ADMIN" || !user.restrictedToOrganizations ? { kind: "all" } : { kind: "restricted", organizationIds: user.organizationAccess.map((a) => a.organizationId) };
+}
+
+/**
+ * Weiterleitung eines Mitarbeiters mit bestätigtem Absender: Zuordnung, als hätte der ursprüngliche Absender selbst
+ * geschrieben – über die Stammdaten (Ansprechpartner, Kundendomain). Nennt der Betreff die Kennung eines Tickets,
+ * zu dem der Mitarbeiter Zugriff hat:
+ *  - Absender gehört zum Kunden des Tickets → Kundennachricht im Ticket (geschlossen: Folgeticket);
+ *  - sonst → interne Notiz des Mitarbeiters im Ticket (nicht bei geschlossenen Tickets; dann wie ohne Kennung).
+ * Antwortbezug und Exchange-Unterhaltung zählen nicht – sie gehören zum Verlauf des Mitarbeiters, nicht des Kunden.
+ * Ist der Absender keinem Kunden zugeordnet oder fehlt dem Mitarbeiter der Zugriff auf dessen Kunden: „Nicht
+ * zugeordnet“ mit dem erkannten Absender als Vorschlag.
+ */
+async function classifyStaffForward(db: Db, mail: ParsedMail, forward: StaffForward): Promise<Classification> {
+  const original = forward.from;
+  const scope = await scopeOfUser(db, forward.staff.id);
+  const sender = await mapSender(db, original.address);
+  const author = authorFromSender(sender, original);
+  for (const number of findTicketNumbers(mail.subject, env().MAIL_TICKET_TAG).slice(0, 5)) {
+    const hit = await db.ticket.findFirst({ where: { number, deletedAt: null }, select: { id: true } });
+    const ticket = hit ? await resolveLiveTicket(db, hit.id) : null;
+    if (!ticket || !hasOrgAccess(scope, ticket.organizationId)) continue;
+    const sameOrganization = sender.kind !== "none" && sender.organizationId === ticket.organizationId;
+    if (sameOrganization && ticket.status !== "CLOSED") {
+      return { kind: "accept", forward, target: { kind: "reply", ticketId: ticket.id, organizationId: ticket.organizationId, author, trusted: false, matchedBy: "betreff" } };
+    }
+    if (sameOrganization) {
+      return { kind: "accept", forward, target: { kind: "newTicket", organizationId: ticket.organizationId, author, trusted: false, followUpOfTicketId: ticket.id, matchedBy: "betreff" } };
+    }
+    if (ticket.status !== "CLOSED") {
+      return { kind: "accept", forward, target: { kind: "forwardNote", ticketId: ticket.id, organizationId: ticket.organizationId, author: null, trusted: false, matchedBy: "betreff" } };
+    }
+  }
+  const prefix = `Von ${forward.staff.name} weitergeleitete E-Mail von ${original.address}:`;
+  if (sender.kind === "none") return { kind: "unassigned", reason: `${prefix} ${sender.reason}`, forwardOrigin: forward, staffForward: true };
+  if (!hasOrgAccess(scope, sender.organizationId)) {
+    return { kind: "unassigned", reason: `${prefix} ${forward.staff.name} hat keinen Zugriff auf den Kunden dieses Absenders.`, forwardOrigin: forward, staffForward: true };
+  }
+  return { kind: "accept", forward, target: { kind: "newTicket", organizationId: sender.organizationId, author, trusted: false, matchedBy: "weiterleitung" } };
 }
 
 // ───────────────────────────── Speichern ─────────────────────────────
@@ -263,6 +337,9 @@ type RowState = {
   /** Antwort auf eine Weiterleitung an Dritte (gehört nicht zum Verlauf mit dem Kunden). */
   isForward?: boolean;
   hasStoredAttachments?: boolean;
+  /** Weiterleitung eines Mitarbeiters: übernehmbar (`staffForward`) bzw. nur erkannt (`forwardOrigin` allein). */
+  staffForward?: boolean;
+  forwardOrigin?: ForwardOrigin | null;
 };
 
 /** Bereits gespeicherte Nachricht, die (erneut) verarbeitet wird, samt dem Status, den der Aufrufer gesehen hat. */
@@ -315,6 +392,8 @@ async function saveInboundRow(db: Db, mailbox: Mailbox, mail: ParsedMail, stored
     ticketId: state.ticketId,
     commentId: state.commentId,
     isForward: state.isForward === true,
+    staffForward: state.staffForward === true,
+    forwardOrigin: state.forwardOrigin ? (state.forwardOrigin as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
     lastError: null,
     nextAttemptAt: null,
   };
@@ -339,11 +418,24 @@ async function notifyUnassigned(db: Db, mailMessageId: string, title: string, ma
 }
 
 /** Speichert eine Nachricht ohne Ticket: aussortiert (IGNORED) oder zur manuellen Zuordnung (UNASSIGNED). Anhänge bleiben im Postfach. */
-async function storeWithoutTicket(deps: InboundDeps, mail: ParsedMail, status: "UNASSIGNED" | "IGNORED", reason: string, options: { existing?: ExistingRow; own?: boolean } = {}): Promise<string> {
+async function storeWithoutTicket(
+  deps: InboundDeps,
+  mail: ParsedMail,
+  status: "UNASSIGNED" | "IGNORED",
+  reason: string,
+  options: { existing?: ExistingRow; own?: boolean; forwardOrigin?: ForwardOrigin; staffForward?: boolean } = {},
+): Promise<string> {
   const html = storedOriginal(mail);
   return inTransaction(prisma, async (tx) => {
     await lockExisting(tx, options.existing);
-    const row = await saveInboundRow(tx, deps.mailbox, mail, html, { status, statusReason: reason, organizationId: null, ticketId: null, commentId: null, dropMessageId: options.own }, options.existing?.id);
+    const row = await saveInboundRow(
+      tx,
+      deps.mailbox,
+      mail,
+      html,
+      { status, statusReason: reason, organizationId: null, ticketId: null, commentId: null, dropMessageId: options.own, forwardOrigin: options.forwardOrigin ?? null, staffForward: options.staffForward },
+      options.existing?.id,
+    );
     if (status === "UNASSIGNED") await notifyUnassigned(tx, row.id, "E-Mail ohne Kundenzuordnung", mail, deps.ctx.user?.id);
     return row.id;
   });
@@ -464,6 +556,12 @@ export type AcceptResult = { mailMessageId: string; ticketId: string; ticketNumb
  * Übernimmt eine E-Mail als neues Ticket oder als Kundennachricht eines bestehenden Tickets – über dieselben
  * Services wie die manuelle Erfassung (Statusregeln, SLA, Suchindex, Audit, Ereignisse).
  * `beforeWrite` läuft zu Beginn derselben Transaktion (manuelle Zuordnung: Sperren, Domain ergänzen).
+ *
+ * `forward`: von einem Mitarbeiter weitergeleitete E-Mail (siehe `forwarded.ts`). Dann ist die erste Nachricht der
+ * Text des ursprünglichen Absenders (als Kundennachricht seines Ansprechpartners), der eigene Text des Mitarbeiters
+ * eine interne Notiz von ihm; Anhänge gehören zur Kundennachricht. Angelegt wird – bei der automatischen Zuordnung –
+ * im Namen des Mitarbeiters; CC-Empfänger werden nicht übernommen, eine Eingangsbestätigung nur, wenn ein Administrator
+ * sie für Weiterleitungen eingeschaltet hat.
  */
 export async function acceptMail(
   deps: InboundDeps,
@@ -476,10 +574,18 @@ export async function acceptMail(
     afterWrite?: (tx: Tx, result: AcceptResult) => Promise<void>;
     /** Eingangsbestätigung an den Absender, falls ein neues Ticket entsteht (nur bei automatischer Zuordnung). */
     acknowledge?: boolean;
+    /** Weiterleitung eines Mitarbeiters: dem ursprünglichen Absender zuordnen. */
+    forward?: StaffForward;
   } = {},
 ): Promise<AcceptResult> {
   if (!mail.from) throw new AppError("validation", "Die E-Mail hat keine gültige Absenderadresse.");
-  const from = mail.from;
+  const forward = options.forward ?? null;
+  // Verfasser der Nachricht: bei einer Weiterleitung der ursprüngliche Absender.
+  const from = forward?.from ?? mail.from;
+  if (target.kind === "forwardNote" && !forward) throw new AppError("validation", "Interne Notizen aus E-Mails gibt es nur für Weiterleitungen von Mitarbeitern.");
+  // Automatische Zuordnung einer Weiterleitung: im Namen des Mitarbeiters (Ticket „erstellt von“, Audit). Ordnet ein
+  // Mitarbeiter von Hand zu, handelt er selbst.
+  const ctx = forward && deps.ctx.actorType !== "USER" ? ((await ctxForUser(forward.staff.id)) ?? deps.ctx) : deps.ctx;
   const prepared: PreparedAttachments = deps.client
     ? await prepareAttachments(deps.client, mail, { organizationId: target.organizationId, ticketId: target.kind === "newTicket" ? null : target.ticketId })
     : { files: [], notes: [], cidUrls: new Map() };
@@ -488,11 +594,15 @@ export async function acceptMail(
     const resolveCid = (cid: string) => prepared.cidUrls.get(cid) ?? null;
     const fullHtml = renderMailBody(mail.body, resolveCid);
     const uniqueHtml = mail.uniqueBody ? renderMailBody(mail.uniqueBody, resolveCid) : null;
+    // Weiterleitung: Text des ursprünglichen Absenders und eigener Text des Mitarbeiters getrennt.
+    const split = forward && target.kind !== "forwardNote" ? parseForwardedHtml(fullHtml) : null;
+    if (forward && target.kind !== "forwardNote" && !split) logger.warn({ graphId: mail.graphId }, "Weiterleitung ließ sich beim Übernehmen nicht mehr aufteilen; die ganze E-Mail wird Kundennachricht");
     // Antworten: nur der neue Teil (ohne zitierten Verlauf). Neue Tickets: die ganze Nachricht – sie ist der einzige Kontext.
-    let commentHtml = target.kind !== "newTicket" && uniqueHtml && !isBlankHtml(uniqueHtml) ? uniqueHtml : fullHtml;
+    let commentHtml = split ? split.originalHtml : forward || target.kind === "newTicket" || !uniqueHtml || isBlankHtml(uniqueHtml) ? fullHtml : uniqueHtml;
     commentHtml = limitHtml(commentHtml, MAX_COMMENT_HTML_CHARS, "Die Nachricht wurde gekürzt: Die E-Mail ist sehr lang. Das vollständige Original finden Sie über „Original anzeigen“.");
     if (isBlankHtml(commentHtml)) commentHtml = `${noteHtml("(Die E-Mail enthält keinen Text.)")}${commentHtml}`;
     for (const note of [...prepared.notes, ...(options.extraNotes ?? [])]) commentHtml += noteHtml(note);
+    const coverHtml = split && !isBlankHtml(split.coverHtml) ? limitHtml(split.coverHtml, MAX_COMMENT_HTML_CHARS, "Der Text wurde gekürzt.") : null;
     const storedHtml = limitStored(fullHtml);
 
     const result = await inTransaction(prisma, async (tx) => {
@@ -501,17 +611,18 @@ export async function acceptMail(
 
       let contactId: string | null = null;
       if (target.author && "contactId" in target.author) contactId = target.author.contactId;
-      else if (target.author) contactId = await createContactFromMail(tx, deps.ctx, target.organizationId, from, target.author.create);
+      else if (target.author) contactId = await createContactFromMail(tx, ctx, target.organizationId, from, target.author.create, forward ? "E-Mail (weitergeleitet)" : "E-Mail");
 
-      // CC-Empfänger werden nur von Absendern übernommen, die zum Kunden des Tickets gehören.
-      const cc = target.trusted ? uniqueAddresses([...mail.to, ...mail.cc].map((a) => a.address), [deps.mailbox.address, from.address], MAX_TICKET_CC_EMAILS) : [];
+      // CC-Empfänger werden nur von Absendern übernommen, die zum Kunden des Tickets gehören – nie aus Weiterleitungen
+      // (die Empfänger sind dann die des Mitarbeiters).
+      const cc = target.trusted && !forward ? uniqueAddresses([...mail.to, ...mail.cc].map((a) => a.address), [deps.mailbox.address, from.address], MAX_TICKET_CC_EMAILS) : [];
 
       let ticket: { id: string; number: number; assigneeId: string | null };
       let commentId: string;
-      const newTicketSubject = ticketSubjectFromMail(mail.subject, env().MAIL_TICKET_TAG);
+      const newTicketSubject = ticketSubjectFromMail(forward?.subject ?? mail.subject, env().MAIL_TICKET_TAG);
       if (target.kind === "newTicket") {
         const created = await createTicket(
-          deps.ctx,
+          ctx,
           createTicketSchema.parse({
             subject: newTicketSubject,
             descriptionHtml: commentHtml,
@@ -526,27 +637,50 @@ export async function acceptMail(
         ticket = { id: created.id, number: created.number, assigneeId: null };
         commentId = created.firstCommentId;
       } else if (target.kind === "forwardReply") {
-        const added = await addInboundForwardReply(tx, deps.ctx, target.ticketId, { bodyHtml: commentHtml, attachmentCount: prepared.files.length }, deps.now);
+        const added = await addInboundForwardReply(tx, ctx, target.ticketId, { bodyHtml: commentHtml, attachmentCount: prepared.files.length }, deps.now);
+        ticket = added.ticket;
+        commentId = added.commentId;
+      } else if (target.kind === "forwardNote") {
+        // Die ganze Weiterleitung als interne Notiz des Mitarbeiters (Kennung eines Tickets eines anderen Kunden).
+        const added = await addInboundStaffNote(tx, ctx, target.ticketId, { bodyHtml: commentHtml, authorUserId: forward!.staff.id, attachmentCount: prepared.files.length }, deps.now);
         ticket = added.ticket;
         commentId = added.commentId;
       } else {
-        const added = await addInboundCustomerMessage(tx, deps.ctx, target.ticketId, { bodyHtml: commentHtml, authorContactId: contactId, attachmentCount: prepared.files.length, addCcEmails: cc }, deps.now);
+        const added = await addInboundCustomerMessage(tx, ctx, target.ticketId, { bodyHtml: commentHtml, authorContactId: contactId, attachmentCount: prepared.files.length, addCcEmails: cc }, deps.now);
         ticket = added.ticket;
         commentId = added.commentId;
       }
       await attachStoredFiles(tx, { organizationId: target.organizationId, ticketId: ticket.id, commentId }, prepared.files);
+      // Eigener Text des Mitarbeiters über der weitergeleiteten Nachricht: interne Notiz von ihm, direkt danach.
+      let nextAt = deps.now;
+      if (forward && coverHtml) {
+        nextAt = new Date(deps.now.getTime() + 1);
+        await addInboundStaffNote(tx, ctx, ticket.id, { bodyHtml: coverHtml, authorUserId: forward.staff.id, attachmentCount: 0 }, nextAt);
+      }
 
       const row = await saveInboundRow(
         tx,
         deps.mailbox,
         mail,
         storedHtml,
-        { status: "PROCESSED", statusReason: null, organizationId: target.organizationId, ticketId: ticket.id, commentId, hasStoredAttachments: prepared.files.length > 0, isForward: target.kind === "forwardReply" },
+        {
+          status: "PROCESSED",
+          statusReason: null,
+          organizationId: target.organizationId,
+          ticketId: ticket.id,
+          commentId,
+          hasStoredAttachments: prepared.files.length > 0,
+          isForward: target.kind === "forwardReply",
+          staffForward: Boolean(forward),
+          forwardOrigin: forward,
+        },
         options.existing?.id,
       );
       // Meldungen „E-Mail ohne Kundenzuordnung“ zu dieser Nachricht sind damit erledigt.
       await tx.notification.updateMany({ where: { mailMessageId: row.id, readAt: null }, data: { readAt: deps.now } });
-      await audit(tx, deps.ctx, {
+      const resultLabel =
+        target.kind === "reply" ? "Antwort" : target.kind === "forwardReply" ? "Antwort auf Weiterleitung" : target.kind === "forwardNote" ? "Interne Notiz" : target.followUpOfTicketId ? "Folgeticket" : "Neues Ticket";
+      await audit(tx, ctx, {
         action: "mail.receive",
         entityType: "mail_message",
         entityId: row.id,
@@ -554,39 +688,65 @@ export async function acceptMail(
         ticketId: ticket.id,
         metadata: {
           from: from.address,
-          result: target.kind === "reply" ? "Antwort" : target.kind === "forwardReply" ? "Antwort auf Weiterleitung" : target.followUpOfTicketId ? "Folgeticket" : "Neues Ticket",
+          result: resultLabel,
           matchedBy: target.matchedBy ?? null,
           attachments: prepared.files.length,
+          ...(forward ? { forwardedBy: mail.from!.address } : {}),
         },
       });
+      if (forward) {
+        // Übernahme einer Weiterleitung: wer weitergeleitet hat, wessen E-Mail es war, wie der Absender bestätigt wurde.
+        await audit(tx, ctx, {
+          action: "mail.forward_import",
+          entityType: "mail_message",
+          entityId: row.id,
+          organizationId: target.organizationId,
+          ticketId: ticket.id,
+          metadata: {
+            staff: forward.staff.email,
+            originalFrom: forward.from.address,
+            originalName: forward.from.name ?? null,
+            originalSentAt: forward.sentAt,
+            originalSubject: forward.subject,
+            verification: forward.verification,
+            result: resultLabel,
+            coverNote: Boolean(coverHtml),
+          },
+        });
+      }
       // Eingangsbestätigung nur an Absender, die als Ansprechpartner des Kunden feststehen (nicht z. B. an einen
-      // fremden Absender, dessen Antwort auf ein geschlossenes Ticket ein Folgeticket ausgelöst hat).
-      if (options.acknowledge && target.kind === "newTicket" && contactId) {
-        await queueAcknowledgement(tx, deps.ctx, {
+      // fremden Absender, dessen Antwort auf ein geschlossenes Ticket ein Folgeticket ausgelöst hat). Bei
+      // Weiterleitungen nur, wenn ein Administrator das eingeschaltet hat – und an den ursprünglichen Absender.
+      const acknowledgeForward = forward ? ((await tx.mailbox.findUnique({ where: { id: deps.mailbox.id }, select: { acknowledgeStaffForwards: true } }))?.acknowledgeStaffForwards ?? false) : true;
+      if (options.acknowledge && target.kind === "newTicket" && contactId && acknowledgeForward) {
+        await queueAcknowledgement(tx, ctx, {
           mailboxId: deps.mailbox.id,
           ticket: { id: ticket.id, number: ticket.number, subject: newTicketSubject, organizationId: target.organizationId },
           contactId,
           to: from.address,
-          now: deps.now,
+          now: nextAt,
         });
       }
 
       // Benachrichtigungen: neues Ticket → alle mit Zugriff auf den Kunden; Antwort (auch eines Weiterleitungsempfängers)
-      // → Bearbeiter, sonst dieselbe Gruppe.
-      const withAccess = await usersWithOrganizationAccess(tx, target.organizationId);
-      const isReply = target.kind !== "newTicket";
-      const recipients = isReply && ticket.assigneeId && withAccess.includes(ticket.assigneeId) ? [ticket.assigneeId] : withAccess;
-      const forwardName = target.kind === "forwardReply" ? (await forwardTargetNames(tx, [from.address])).get(from.address) : undefined;
-      for (const userId of recipients) {
-        if (userId === deps.ctx.user?.id) continue; // Wer die E-Mail selbst zugeordnet hat, braucht keine Meldung.
-        await notify(tx, {
-          userId,
-          type: target.kind === "forwardReply" ? "FORWARD_REPLY" : isReply ? "CUSTOMER_REPLY" : "TICKET_CREATED_BY_EMAIL",
-          title: target.kind === "forwardReply" ? "Antwort auf Weiterleitung per E-Mail" : isReply ? "Neue Kundenantwort per E-Mail" : "Neues Ticket per E-Mail",
-          body: forwardName ? `Von ${forwardName} (${from.address})` : `Von ${fromLabel(from)}`,
-          ticketId: ticket.id,
-          dedupeKey: `mail-${target.kind === "forwardReply" ? "forward-reply" : isReply ? "reply" : "new"}:${row.id}:${userId}`,
-        });
+      // → Bearbeiter, sonst dieselbe Gruppe. Eine Weiterleitung als interne Notiz meldet nichts (wie jede interne Notiz).
+      if (target.kind !== "forwardNote") {
+        const withAccess = await usersWithOrganizationAccess(tx, target.organizationId);
+        const isReply = target.kind !== "newTicket";
+        const recipients = isReply && ticket.assigneeId && withAccess.includes(ticket.assigneeId) ? [ticket.assigneeId] : withAccess;
+        const forwardName = target.kind === "forwardReply" ? (await forwardTargetNames(tx, [from.address])).get(from.address) : undefined;
+        for (const userId of recipients) {
+          // Wer die E-Mail selbst zugeordnet bzw. weitergeleitet hat, braucht keine Meldung.
+          if (userId === ctx.user?.id || userId === deps.ctx.user?.id || userId === forward?.staff.id) continue;
+          await notify(tx, {
+            userId,
+            type: target.kind === "forwardReply" ? "FORWARD_REPLY" : isReply ? "CUSTOMER_REPLY" : "TICKET_CREATED_BY_EMAIL",
+            title: target.kind === "forwardReply" ? "Antwort auf Weiterleitung per E-Mail" : isReply ? "Neue Kundenantwort per E-Mail" : "Neues Ticket per E-Mail",
+            body: forwardName ? `Von ${forwardName} (${from.address})` : forward ? `Von ${fromLabel(from)} (weitergeleitet von ${forward.staff.name})` : `Von ${fromLabel(from)}`,
+            ticketId: ticket.id,
+            dedupeKey: `mail-${target.kind === "forwardReply" ? "forward-reply" : isReply ? "reply" : "new"}:${row.id}:${userId}`,
+          });
+        }
       }
       const accepted: AcceptResult = { mailMessageId: row.id, ticketId: ticket.id, ticketNumber: ticket.number, commentId, createdTicket: target.kind === "newTicket" };
       await options.afterWrite?.(tx, accepted);
@@ -613,7 +773,12 @@ export async function processParsedMail(deps: InboundDeps, mail: ParsedMail, opt
     case "ignore":
       return { outcome: "ignored", mailMessageId: await storeWithoutTicket(deps, mail, "IGNORED", decision.reason, { existing: options.existing, own: decision.own }), ticketId: null, ticketNumber: null };
     case "unassigned":
-      return { outcome: "unassigned", mailMessageId: await storeWithoutTicket(deps, mail, "UNASSIGNED", decision.reason, { existing: options.existing }), ticketId: null, ticketNumber: null };
+      return {
+        outcome: "unassigned",
+        mailMessageId: await storeWithoutTicket(deps, mail, "UNASSIGNED", decision.reason, { existing: options.existing, forwardOrigin: decision.forwardOrigin, staffForward: decision.staffForward }),
+        ticketId: null,
+        ticketNumber: null,
+      };
     case "bounce": {
       const bounce = await handleBounce(deps, mail, decision.outboundId, options.existing);
       return { outcome: "bounce", mailMessageId: bounce.mailMessageId, ticketId: bounce.ticketId, ticketNumber: null };
@@ -621,7 +786,7 @@ export async function processParsedMail(deps: InboundDeps, mail: ParsedMail, opt
     case "accept": {
       // Eingangsbestätigung nur bei regulärer Klassifikation – nicht, wenn ein Mitarbeiter eine aussortierte
       // (womöglich automatische) Nachricht ausdrücklich erneut verarbeiten lässt.
-      const accepted = await acceptMail(deps, mail, decision.target, { existing: options.existing, extraNotes: options.extraNotes, acknowledge: !options.force });
+      const accepted = await acceptMail(deps, mail, decision.target, { existing: options.existing, extraNotes: options.extraNotes, acknowledge: !options.force, forward: decision.forward });
       return { outcome: accepted.createdTicket ? "ticket" : decision.target.kind === "forwardReply" ? "forward_reply" : "reply", mailMessageId: accepted.mailMessageId, ticketId: accepted.ticketId, ticketNumber: accepted.ticketNumber };
     }
   }

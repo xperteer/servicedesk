@@ -15,6 +15,7 @@ import { logoUrlSelect, organizationLogoUrl } from "@/modules/logos/service";
 import { parseStoredRecipients } from "@/modules/mail/addresses";
 import { queueOutboundMail } from "@/modules/mail/compose";
 import { forwardTargetNames, queueForwardMail, type ForwardQuote } from "@/modules/mail/forward";
+import { parseStoredForwardOrigin } from "@/modules/mail/forwarded";
 import { indexDocument, markTicketForEmbedding, parseTicketNumber, searchTicketHits } from "@/modules/search/service";
 import { recomputeBillingStatus } from "@/modules/time/billing-status";
 import { buildTicketOrderBy, buildTicketWhere } from "./filters";
@@ -142,23 +143,38 @@ const timelineMailSelect = {
   isAcknowledgement: true,
   isSurvey: true,
   isForward: true,
+  staffForward: true,
+  forwardOrigin: true,
 } satisfies Prisma.MailMessageSelect;
+
+function staffForwardInfo(m: { staffForward: boolean; forwardOrigin: unknown }) {
+  const origin = m.staffForward ? parseStoredForwardOrigin(m.forwardOrigin) : null;
+  if (!origin) return null;
+  return { staffName: origin.staff.name, staffEmail: origin.staff.email, originalFrom: origin.from, originalSentAt: origin.sentAt, originalSubject: origin.subject };
+}
 
 /** E-Mail-Angaben zu einer Nachricht im Verlauf. `messageId` führt zu „Original anzeigen“ (`GET /mail/messages/:id`). */
 function toTimelineMail(m: Prisma.MailMessageGetPayload<{ select: typeof timelineMailSelect }>) {
   const to = parseStoredRecipients(m.toRecipients);
   const cc = parseStoredRecipients(m.ccRecipients);
   if (m.direction === "INBOUND") {
+    const forwardedBy = staffForwardInfo(m);
     return {
       direction: "INBOUND" as const,
       messageId: m.id,
       subject: m.subject,
-      from: { address: m.fromAddress, name: m.fromName },
+      /** Absender; bei einer von einem Mitarbeiter weitergeleiteten E-Mail der ursprüngliche Absender. */
+      from: forwardedBy?.originalFrom ? { address: forwardedBy.originalFrom.address, name: forwardedBy.originalFrom.name ?? null } : { address: m.fromAddress, name: m.fromName },
       to,
       cc,
       receivedAt: m.receivedAt,
       /** Antwort eines Weiterleitungsempfängers (Dritter) statt einer E-Mail des Kunden. */
       forward: m.isForward,
+      /**
+       * Von einem Mitarbeiter an das Postfach weitergeleitete E-Mail des Kunden („per Weiterleitung von … übernommen;
+       * ursprünglich gesendet am …“); `from` ist dann der ursprüngliche Absender. Sonst null.
+       */
+      forwardedBy,
     };
   }
   return {
@@ -1138,13 +1154,16 @@ export async function forwardTicket(ctx: Ctx, ref: string, input: ForwardData, n
             authorType: true,
             authorUser: { select: { name: true } },
             authorContact: { select: { firstName: true, lastName: true, email: true } },
-            mailMessages: { select: { direction: true, fromAddress: true, fromName: true }, take: 1 },
+            mailMessages: { select: { direction: true, fromAddress: true, fromName: true, staffForward: true, forwardOrigin: true }, take: 1 },
           },
         })
       : [];
     if (quoted.length !== quoteIds.length) throw new ValidationError("Zitiert werden können nur Kundennachrichten und öffentliche Antworten dieses Tickets.");
     const quotes: ForwardQuote[] = quoted.map((c) => {
-      const inbound = c.mailMessages[0]?.direction === "INBOUND" ? c.mailMessages[0] : null;
+      const row = c.mailMessages[0]?.direction === "INBOUND" ? c.mailMessages[0] : null;
+      // Von einem Mitarbeiter weitergeleitete E-Mail: Absender im Zitat ist der ursprüngliche Absender.
+      const original = row?.staffForward ? parseStoredForwardOrigin(row.forwardOrigin)?.from : null;
+      const inbound = row ? (original ? { fromAddress: original.address, fromName: original.name ?? null } : row) : null;
       const name = c.authorType === "CONTACT" ? (contactName(c.authorContact) ?? inbound?.fromName ?? null) : (c.authorUser?.name ?? null);
       const address = c.authorType === "CONTACT" ? (inbound?.fromAddress ?? c.authorContact?.email ?? null) : null;
       return { from: { name, address }, sentAt: c.createdAt, bodyHtml: c.bodyHtml };
@@ -1180,6 +1199,19 @@ export async function addInboundForwardReply(tx: Tx, ctx: Ctx, ticketId: string,
   assertCan(ctx, "ticket.write");
   const ticket = await loadTicket(tx, ctx, ticketId);
   const { comment } = await addCommentCore(tx, ctx, ticket, { kind: "FORWARD_REPLY", bodyHtml: input.bodyHtml, authorUserId: null, authorContactId: null, attachmentCount: input.attachmentCount }, now);
+  return { commentId: comment.id, ticket: { id: ticket.id, number: ticket.number, subject: ticket.subject, organizationId: ticket.organizationId, assigneeId: ticket.assigneeId } };
+}
+
+/**
+ * E-Mail-Eingang: interne Notiz eines Mitarbeiters aus einer E-Mail, die er an das Postfach weitergeleitet hat (sein
+ * eigener Text über der weitergeleiteten Nachricht bzw. die ganze Weiterleitung, siehe modules/mail/forwarded.ts) –
+ * in der Transaktion des Aufrufers. Verfasser ist der weiterleitende Mitarbeiter, nicht der Handelnde des Kontexts.
+ */
+export async function addInboundStaffNote(tx: Tx, ctx: Ctx, ticketId: string, input: { bodyHtml: string; authorUserId: string; attachmentCount: number }, now: Date) {
+  assertCan(ctx, "ticket.write");
+  const ticket = await loadTicket(tx, ctx, ticketId);
+  // Erwähnungen gibt es in E-Mails nicht: Der Text wird vorab ohne sie bereinigt.
+  const { comment } = await addCommentCore(tx, ctx, ticket, { kind: "INTERNAL_NOTE", bodyHtml: sanitizeRichText(input.bodyHtml), authorUserId: input.authorUserId, authorContactId: null, attachmentCount: input.attachmentCount, auditExtra: { source: "E-Mail-Weiterleitung" } }, now);
   return { commentId: comment.id, ticket: { id: ticket.id, number: ticket.number, subject: ticket.subject, organizationId: ticket.organizationId, assigneeId: ticket.assigneeId } };
 }
 

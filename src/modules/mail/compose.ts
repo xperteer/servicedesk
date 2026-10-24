@@ -8,6 +8,7 @@ import { detectLanguage, effectiveLanguage, languageSource, pickVariant, type La
 import { assertCan, orgScopeWhere } from "@/modules/auth/permissions";
 import { portalLinkHtml } from "@/modules/portal/mail-link";
 import { normalizeAddress, parseStoredRecipients, type MailAddress } from "./addresses";
+import { parseStoredForwardOrigin } from "./forwarded";
 import { languageForRecipients } from "./language";
 import { ensureMailbox, findConfiguredMailbox, MAIL_PAUSED_MESSAGE, mailConfig } from "./mailbox";
 import { buildOutboundSubject } from "./subject";
@@ -249,7 +250,7 @@ export async function getTicketMailInfo(ctx: Ctx, ref: string) {
       where: threadMessagesWhere(ticket.id),
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: 50,
-      select: { direction: true, fromAddress: true, fromName: true, replyToAddress: true, toRecipients: true, ccRecipients: true, subject: true },
+      select: { direction: true, fromAddress: true, fromName: true, replyToAddress: true, toRecipients: true, ccRecipients: true, subject: true, staffForward: true, forwardOrigin: true },
     }),
     // Nur für den Hinweis „wirkt englisch“: die jüngste öffentliche Nachricht des Kunden (nie eine interne Notiz).
     prisma.comment.findFirst({ where: { ticketId: ticket.id, visibility: "PUBLIC", authorType: "CONTACT" }, orderBy: { createdAt: "desc" }, select: { bodyText: true } }),
@@ -266,8 +267,16 @@ export async function getTicketMailInfo(ctx: Ctx, ref: string) {
     suggestions.push({ address: normalized, name: name || null });
   };
   for (const c of contacts) add(c.email, [c.firstName, c.lastName].filter(Boolean).join(" "));
+  // Von einem Mitarbeiter weitergeleitete E-Mails: Absender ist der ursprüngliche Absender; Mitarbeiter und die
+  // Empfänger der Weiterleitung werden nie vorgeschlagen.
+  const senderOf = (m: (typeof thread)[number]) => {
+    if (!m.staffForward) return { address: m.fromAddress, name: m.fromName, replyTo: m.replyToAddress };
+    const origin = parseStoredForwardOrigin(m.forwardOrigin)?.from ?? null;
+    return { address: origin?.address ?? null, name: origin?.name ?? null, replyTo: null };
+  };
   for (const m of thread) {
-    if (m.direction === "INBOUND") add(m.fromAddress, m.fromName);
+    if (m.direction === "INBOUND") add(senderOf(m).address, senderOf(m).name);
+    if (m.staffForward) continue;
     for (const r of [...parseStoredRecipients(m.toRecipients), ...parseStoredRecipients(m.ccRecipients)]) add(r.address, r.name);
   }
 
@@ -277,9 +286,10 @@ export async function getTicketMailInfo(ctx: Ctx, ref: string) {
   if (contactAddress && contactAddress !== own) {
     defaultTo.push({ address: contactAddress, name: [ticket.contact!.firstName, ticket.contact!.lastName].filter(Boolean).join(" ") || null });
   } else {
-    const lastInbound = thread.find((m) => m.direction === "INBOUND");
-    const address = normalizeAddress(lastInbound?.replyToAddress) ?? normalizeAddress(lastInbound?.fromAddress);
-    if (address && address !== own) defaultTo.push({ address, name: lastInbound?.replyToAddress ? null : (lastInbound?.fromName ?? null) });
+    const found = thread.find((m) => m.direction === "INBOUND");
+    const lastInbound = found ? senderOf(found) : null;
+    const address = normalizeAddress(lastInbound?.replyTo) ?? normalizeAddress(lastInbound?.address);
+    if (address && address !== own) defaultTo.push({ address, name: lastInbound?.replyTo ? null : (lastInbound?.name ?? null) });
   }
 
   // Sprache der E-Mail an die Standardempfänger – wie `languageForRecipients` beim Senden.

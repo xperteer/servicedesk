@@ -81,6 +81,8 @@ export async function getMailSettings(ctx: Ctx) {
       bodyHtml: mailbox?.acknowledgementHtml ?? null,
       /** Englische Fassung (optional). */
       bodyHtmlEn: mailbox?.acknowledgementHtmlEn ?? null,
+      /** Auch bei von Mitarbeitern weitergeleiteten E-Mails senden (an den ursprünglichen Absender). Standard: aus. */
+      staffForwards: mailbox?.acknowledgeStaffForwards ?? false,
       /** Vorschläge für den ersten Text (deutsch) bzw. die englische Fassung. */
       defaultBodyHtml: DEFAULT_ACKNOWLEDGEMENT_HTML,
       defaultBodyHtmlEn: DEFAULT_ACKNOWLEDGEMENT_HTML_EN,
@@ -113,6 +115,7 @@ export async function updateMailSettings(ctx: Ctx, patch: z.output<typeof mailSe
     acknowledgementEnabled?: boolean;
     acknowledgementHtml?: string | null;
     acknowledgementHtmlEn?: string | null;
+    acknowledgeStaffForwards?: boolean;
   } = {};
   if (patch.displayName !== undefined) data.displayName = patch.displayName;
   if (patch.isActive !== undefined) data.isActive = patch.isActive;
@@ -121,6 +124,7 @@ export async function updateMailSettings(ctx: Ctx, patch: z.output<typeof mailSe
   if (patch.acknowledgementHtml !== undefined) data.acknowledgementHtml = cleanAcknowledgementHtml(patch.acknowledgementHtml);
   if (patch.acknowledgementHtmlEn !== undefined) data.acknowledgementHtmlEn = cleanAcknowledgementHtml(patch.acknowledgementHtmlEn);
   if (patch.acknowledgementEnabled !== undefined) data.acknowledgementEnabled = patch.acknowledgementEnabled;
+  if (patch.acknowledgeStaffForwards !== undefined) data.acknowledgeStaffForwards = patch.acknowledgeStaffForwards;
   const ackEnabled = data.acknowledgementEnabled ?? mailbox.acknowledgementEnabled;
   const ackHtml = data.acknowledgementHtml !== undefined ? data.acknowledgementHtml : mailbox.acknowledgementHtml;
   if (ackEnabled && !ackHtml) {
@@ -139,6 +143,7 @@ export async function updateMailSettings(ctx: Ctx, patch: z.output<typeof mailSe
       ...(data.acknowledgementHtmlEn !== undefined && data.acknowledgementHtmlEn !== mailbox.acknowledgementHtmlEn ? { acknowledgementTextEnChanged: true } : {}),
       ...(data.acknowledgementEnabled !== undefined && data.acknowledgementEnabled !== mailbox.acknowledgementEnabled ? { acknowledgementEnabled: data.acknowledgementEnabled } : {}),
       ...(data.acknowledgementHtml !== undefined && data.acknowledgementHtml !== mailbox.acknowledgementHtml ? { acknowledgementTextChanged: true } : {}),
+      ...(data.acknowledgeStaffForwards !== undefined && data.acknowledgeStaffForwards !== mailbox.acknowledgeStaffForwards ? { acknowledgeStaffForwards: data.acknowledgeStaffForwards } : {}),
     },
   });
   return getMailSettings(ctx);

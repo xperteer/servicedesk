@@ -9,9 +9,10 @@ import { logoFieldsOnDomainChange } from "@/modules/logos/service";
 import { assertNotInTrash } from "@/modules/tickets/trash";
 import { domainOf, isPublicMailDomain, normalizeAddress, parseStoredRecipients } from "./addresses";
 import { parseGraphMessage, type ParsedMail } from "./content";
+import { parseStoredForwardOrigin } from "./forwarded";
 import { GraphError, isGraphNotFound, type GraphMailClient } from "./graph";
 import { headerMapFromSummary } from "./headers";
-import { acceptMail, processParsedMail, type AcceptTarget, type AuthorSpec, type ExistingRow, type InboundDeps } from "./inbound";
+import { acceptMail, processParsedMail, type AcceptTarget, type AuthorSpec, type ExistingRow, type InboundDeps, type StaffForward } from "./inbound";
 import { graphClient, mailConfig } from "./mailbox";
 import type { assignMailSchema, ignoreMailSchema, TriageStatus } from "./schemas";
 
@@ -43,7 +44,7 @@ export async function listTriageMessages(ctx: Ctx, query: { status: TriageStatus
     orderBy: [{ receivedAt: "desc" }, { id: "desc" }],
     take: query.limit + 1,
     ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
-    select: { id: true, fromAddress: true, fromName: true, subject: true, receivedAt: true, bodyText: true, hasAttachments: true, status: true, statusReason: true, attempts: true, nextAttemptAt: true },
+    select: { id: true, fromAddress: true, fromName: true, subject: true, receivedAt: true, bodyText: true, hasAttachments: true, status: true, statusReason: true, attempts: true, nextAttemptAt: true, staffForward: true, forwardOrigin: true },
   });
   const page = rows.slice(0, query.limit);
   return {
@@ -59,11 +60,20 @@ export async function listTriageMessages(ctx: Ctx, query: { status: TriageStatus
       /** Nur bei FAILED: bisherige Verarbeitungsversuche und der nächste automatische Versuch (null = keiner mehr). */
       attempts: m.attempts,
       nextAttemptAt: m.nextAttemptAt,
+      /** Von einem Mitarbeiter weitergeleitet: erkannter ursprünglicher Absender (nur bei bestätigtem Absender). */
+      originalFrom: assignableForward(m)?.from ?? null,
     })),
     nextCursor: rows.length > query.limit ? (page.at(-1)?.id ?? null) : null,
   };
 }
 export type TriageList = Awaited<ReturnType<typeof listTriageMessages>>;
+
+/** Weiterleitung eines Mitarbeiters, die beim Zuordnen dem ursprünglichen Absender zugeordnet wird; sonst `null`. */
+function assignableForward(row: { staffForward: boolean; forwardOrigin: unknown }): StaffForward | null {
+  if (!row.staffForward) return null;
+  const origin = parseStoredForwardOrigin(row.forwardOrigin);
+  return origin?.verified && origin.from ? { ...origin, from: origin.from, verified: true } : null;
+}
 
 /** Kunden, zu denen der Absender passen könnte – als Vorschlag für die manuelle Zuordnung. */
 async function suggestOrganizations(address: string) {
@@ -100,7 +110,10 @@ export async function getMailMessage(ctx: Ctx, id: string) {
   });
   if (!m || m.purgedAt) throw new NotFoundError("E-Mail");
   if (m.ticketId ? !hasOrgAccess(ctx.scope, m.organizationId ?? "") : !canTriageMail(ctx)) throw new NotFoundError("E-Mail");
-  const sender = normalizeAddress(m.fromAddress);
+  // Weiterleitung eines Mitarbeiters: Vorschläge und Zuordnung beziehen sich auf den ursprünglichen Absender.
+  const origin = m.direction === "INBOUND" ? parseStoredForwardOrigin(m.forwardOrigin) : null;
+  const assignable = m.direction === "INBOUND" ? assignableForward(m) : null;
+  const sender = assignable?.from.address ?? normalizeAddress(m.fromAddress);
   // Weiterleitungen senden gewählte Anhänge des Tickets mit (nicht die der Nachricht selbst).
   const forwardedAttachments =
     m.isForward && m.direction === "OUTBOUND" && m.ticketId && m.forwardAttachmentIds.length
@@ -137,7 +150,15 @@ export async function getMailMessage(ctx: Ctx, id: string) {
     nextAttemptAt: m.nextAttemptAt,
     ticket: m.ticket ? { id: m.ticket.id, number: m.ticket.number, subject: m.ticket.subject, status: m.ticket.status, organization: m.ticket.organization } : null,
     commentId: m.commentId,
-    /** Nur für eingegangene E-Mails ohne Ticket: mögliche Kunden und Hinweise zur Absenderdomain. */
+    /**
+     * Eingang: von einem Mitarbeiter weitergeleitete E-Mail. `assignable`: Der Absender (Mitarbeiter) ist bestätigt –
+     * Zuordnung und Vorschläge gelten dem ursprünglichen Absender `from`. Sonst nur ein Hinweis (`verification` nennt den
+     * Grund); zugeordnet wird dann wie jede andere E-Mail. `null`, wenn keine Weiterleitung erkannt wurde.
+     */
+    forwardOrigin: origin
+      ? { staffName: origin.staff.name, staffEmail: origin.staff.email, from: origin.from, fromText: origin.fromText, sentAt: origin.sentAt, subject: origin.subject, verified: origin.verified, verification: origin.verification, assignable: assignable !== null }
+      : null,
+    /** Nur für eingegangene E-Mails ohne Ticket: mögliche Kunden und Hinweise zur Absenderdomain (bei Weiterleitungen: des ursprünglichen Absenders). */
     suggestions: m.direction === "INBOUND" && !m.ticketId && sender ? await suggestOrganizations(sender) : null,
   };
 }
@@ -259,7 +280,9 @@ export async function assignMailMessage(ctx: Ctx, id: string, input: AssignInput
     return { mailMessageId: row.id, ticketId: row.ticket.id, ticketNumber: row.ticket.number, commentId: row.commentId, createdTicket: false, alreadyAssigned: true };
   }
   if (row.status !== "UNASSIGNED") throw new ConflictError("Nur E-Mails im Status „Nicht zugeordnet“ lassen sich zuordnen. Aussortierte oder fehlgeschlagene E-Mails bitte zuerst erneut verarbeiten.");
-  const sender = normalizeAddress(row.fromAddress);
+  // Weiterleitung eines Mitarbeiters mit bestätigtem Absender: Es zählt der ursprüngliche Absender.
+  const forward = assignableForward(row);
+  const sender = forward?.from.address ?? normalizeAddress(row.fromAddress);
   if (!sender) throw new ValidationError("Die E-Mail hat keine gültige Absenderadresse und kann nicht zugeordnet werden.");
 
   const { target, addDomain } = await buildAssignTarget(ctx, input, sender);
@@ -269,6 +292,7 @@ export async function assignMailMessage(ctx: Ctx, id: string, input: AssignInput
     const accepted = await acceptMail({ mailbox, ctx, now, client }, mail, target, {
       existing: { id: row.id, status: "UNASSIGNED" },
       extraNotes: notes,
+      forward: forward ?? undefined,
       beforeWrite: async (tx) => {
         if (addDomain) await addOrganizationDomain(tx, ctx, addDomain.organizationId, addDomain.domain);
       },
@@ -279,7 +303,7 @@ export async function assignMailMessage(ctx: Ctx, id: string, input: AssignInput
           entityId: row.id,
           organizationId: target.organizationId,
           ticketId: result.ticketId,
-          metadata: { from: sender, subject: row.subject, result: result.createdTicket ? "Neues Ticket" : "Bestehendes Ticket", domainAdded: addDomain?.domain ?? null },
+          metadata: { from: sender, subject: row.subject, result: result.createdTicket ? "Neues Ticket" : "Bestehendes Ticket", domainAdded: addDomain?.domain ?? null, ...(forward ? { forwardedBy: forward.staff.email } : {}) },
         });
       },
     });

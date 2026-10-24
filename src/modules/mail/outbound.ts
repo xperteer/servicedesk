@@ -124,7 +124,8 @@ async function finalizeSent(client: GraphMailClient, message: { id: string; grap
 /**
  * Entwurf anlegen: als Antwort auf die jüngste Nachricht des E-Mail-Verlaufs (Exchange setzt In-Reply-To und
  * References und hält die Unterhaltung zusammen), sonst als neue Nachricht. Ist die jüngste Nachricht im
- * Postfach nicht mehr vorhanden, wird die nächstältere verwendet.
+ * Postfach nicht mehr vorhanden, wird die nächstältere verwendet. Von Mitarbeitern weitergeleitete E-Mails zählen
+ * nicht (siehe `forwarded.ts`).
  */
 async function createDraftForThread(client: GraphMailClient, message: OutboundMessage, content: GraphDraftContent): Promise<{ id: string; reply: boolean }> {
   // Weiterleitungen beginnen einen eigenen Verlauf mit dem Dritten – nie als Antwort auf eine E-Mail des Kunden.
@@ -135,6 +136,9 @@ async function createDraftForThread(client: GraphMailClient, message: OutboundMe
       id: { not: message.id },
       mailboxId: message.mailboxId,
       graphId: { not: null },
+      // Eine von einem Mitarbeiter weitergeleitete E-Mail gehört zu seinem Verlauf, nicht zu dem des Kunden: Eine Antwort
+      // darauf ginge (vor dem Setzen der Empfänger) an den Mitarbeiter und trüge dessen Unterhaltung weiter.
+      staffForward: false,
     },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: 3,

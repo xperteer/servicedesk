@@ -1064,6 +1064,9 @@ model Mailbox {
   acknowledgementHtml    String?
   /// Englische Fassung der Eingangsbestätigung (optional; ohne sie erhalten englischsprachige Absender die deutsche).
   acknowledgementHtmlEn  String?
+  /// Eingangsbestätigung auch für Tickets aus E-Mails, die ein Mitarbeiter an das Postfach weitergeleitet hat
+  /// (an den ursprünglichen Absender). Standard: aus.
+  acknowledgeStaffForwards Boolean @default(false)
   /// Letzte erfolgreiche Synchronisation.
   lastSyncAt      DateTime?
   lastSyncError   String?
@@ -1157,6 +1160,12 @@ model MailMessage {
   isForward         Boolean       @default(false)
   /// Ausgang, nur Weiterleitungen: mitgesendete Anhänge des Tickets (IDs; beim Senden erneut auf das Ticket geprüft).
   forwardAttachmentIds String[]   @default([])
+  /// Eingang: Ein Mitarbeiter hat die E-Mail eines Kunden an das Postfach weitergeleitet, und sie wurde (bzw. wird bei
+  /// der Zuordnung) dem ursprünglichen Absender zugeordnet. Antworten aus dem Ticket knüpfen nie an diese E-Mail an.
+  staffForward      Boolean       @default(false)
+  /// Eingang: erkannte Weiterleitung eines Mitarbeiters – ursprünglicher Absender, Datum und Betreff, der Mitarbeiter
+  /// und das Ergebnis der Absenderprüfung (siehe modules/mail/forwarded.ts). Auch bei nicht bestätigtem Absender.
+  forwardOrigin     Json?
   /// Eingang: Das Ticket dieser E-Mail wurde endgültig gelöscht. Von der E-Mail bleiben nur die Kennungen
   /// (Graph-ID, Message-ID), damit sie beim nächsten Abruf nicht erneut zum Ticket wird; Inhalt und Absender sind entfernt.
   purgedAt          DateTime?
