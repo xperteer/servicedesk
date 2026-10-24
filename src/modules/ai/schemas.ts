@@ -31,6 +31,7 @@ const deployment = z
 export const aiSettingsSchema = z.object({
   enabled: z.boolean().optional(),
   autoAnalysis: z.boolean().optional(),
+  prepareDrafts: z.boolean().optional(),
   llmProvider: z.enum(["BEDROCK", "ANTHROPIC", "AZURE_OPENAI"]).nullable().optional(),
   bedrockRegion: z
     .string()

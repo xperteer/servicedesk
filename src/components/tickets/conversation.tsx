@@ -16,9 +16,9 @@ import { Avatar, ErrorNote, Skeleton } from "@/components/ui/misc";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/overlays";
 import type { SatisfactionRating, TicketStatus } from "@/generated/prisma/enums";
 import { ApiError, apiFetch } from "@/lib/client/api";
-import type { CopilotDraftDto } from "@/lib/client/ai";
+import { useConsumePreparedDraft, usePreparedDraft, type CopilotDraftDto } from "@/lib/client/ai";
 import { useReplyTemplates, useTicketMail } from "@/lib/client/mail";
-import { invalidateTicket, qk, showError, useAddComment, useCan, useMentionable, type TicketDto, type TimelineDto } from "@/lib/client/queries";
+import { invalidateTicket, qk, showError, useAddComment, useCan, useMentionable, useMeta, type TicketDto, type TimelineDto } from "@/lib/client/queries";
 import { LANGUAGE_LABEL, type Lang } from "@/lib/language";
 import { useWorkspace, type MailDraft } from "@/lib/client/store";
 import { PHONE_MEDIA_QUERY, useMediaQuery } from "@/lib/client/viewport";
@@ -445,7 +445,10 @@ function TemplateMenu({ templates, language, onInsert }: { templates: { id: stri
  * interne Notizen sind farblich klar abgesetzt, damit nichts versehentlich an den Kunden geht.
  * Für öffentliche Antworten zeigt er vor dem Senden, ob und an wen eine E-Mail hinausgeht.
  */
-export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto; onMacro?: () => void; onTypingChange?: (kind: TypingKind) => void }>(function Composer({ ticket, onMacro, onTypingChange }, ref) {
+export const Composer = React.forwardRef<
+  ComposerHandle,
+  { ticket: TicketDto; onMacro?: () => void; onTypingChange?: (kind: TypingKind) => void; /** Nach erfolgreichem Speichern bzw. Senden (Arbeitsmodus: weiter zum nächsten Ticket). */ onSent?: (kind: CreateCommentInput["kind"]) => void }
+>(function Composer({ ticket, onMacro, onTypingChange, onSent }, ref) {
   const closed = ticket.status === "CLOSED";
   const draft = useWorkspace((s) => s.drafts[ticket.number]);
   const setDraft = useWorkspace((s) => s.setDraft);
@@ -506,7 +509,17 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto; on
 
   // ── Copilot (nur öffentliche Antworten) ──
   const [copilotOpen, setCopilotOpen] = React.useState(false);
-  const [lastDraft, setLastDraft] = React.useState<{ draft: CopilotDraftDto; inserted: boolean } | null>(null);
+  const [lastDraft, setLastDraft] = React.useState<{ draft: CopilotDraftDto; inserted: boolean; prepared?: boolean } | null>(null);
+  // Vorab erstellter Entwurf (Einstellung „Antwortentwürfe vorab“): liegt beim Öffnen unter dem Editor bereit.
+  const llmAvailable = useMeta().data?.ai.llm ?? false;
+  const prepared = usePreparedDraft(ticket.number, llmAvailable && ticket.status !== "CLOSED" && ticket.deletedAt === null);
+  const consumePrepared = useConsumePreparedDraft(ticket.number);
+  const preparedDraft = prepared.data?.draft ?? null;
+  React.useEffect(() => {
+    if (preparedDraft && !lastDraft) setLastDraft({ draft: preparedDraft, inserted: false, prepared: true });
+    // Nur beim Eintreffen eines (neuen) Vorab-Entwurfs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preparedDraft?.id]);
   const applyDraft = async (result: CopilotDraftDto) => {
     const editor = editorRef.current;
     if (html.trim() && editor && !editor.isEmpty()) {
@@ -678,6 +691,7 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto; on
     addComment.mutate(payload, {
       onSuccess: () => {
         reset();
+        onSent?.(payload.kind);
         toast.success(internal ? "Notiz gespeichert" : kind === "CUSTOMER_MESSAGE" ? "Kundennachricht erfasst" : email ? `Antwort gespeichert – E-Mail an ${summarizeRecipients(email.to ?? [])} wird gesendet` : "Antwort im Ticket dokumentiert");
       },
       onError: async (err) => {
@@ -987,10 +1001,17 @@ export const Composer = React.forwardRef<ComposerHandle, { ticket: TicketDto; on
           ticketNumber={ticket.number}
           draft={lastDraft.draft}
           inserted={lastDraft.inserted}
-          onDismiss={() => setLastDraft(null)}
+          prepared={lastDraft.prepared}
+          onDismiss={() => {
+            if (lastDraft.prepared && !lastDraft.inserted) consumePrepared.mutate({ id: lastDraft.draft.id, action: "dismissed" });
+            setLastDraft(null);
+          }}
           onInsert={() => {
-            editorRef.current?.setHtml(`${html}${lastDraft.draft.draftHtml}`);
+            const editor = editorRef.current;
+            editor?.setHtml(editor.isEmpty() ? lastDraft.draft.draftHtml : `${html}${lastDraft.draft.draftHtml}`);
+            if (lastDraft.prepared) consumePrepared.mutate({ id: lastDraft.draft.id, action: "inserted" });
             setLastDraft({ ...lastDraft, inserted: true });
+            toast.success("Entwurf eingefügt – bitte prüfen und selbst senden");
           }}
         />
       ) : null}

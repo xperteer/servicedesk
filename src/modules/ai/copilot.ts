@@ -1,8 +1,9 @@
 import type { AiFeedbackRating } from "@/generated/prisma/enums";
 import type { Ctx } from "@/lib/context";
-import { prisma } from "@/lib/db";
+import { prisma, withAdvisoryLock } from "@/lib/db";
 import { ConflictError, NotFoundError, TooManyRequestsError, ValidationError } from "@/lib/errors";
 import { detectLanguage, effectiveLanguage, type Lang } from "@/lib/language";
+import { logger } from "@/lib/logger";
 import { RateLimiter } from "@/lib/rate-limit";
 import { assertCan, can, orgScopeWhere, requireUser } from "@/modules/auth/permissions";
 import { assertNotInTrash } from "@/modules/tickets/trash";
@@ -134,6 +135,37 @@ export function resolveUsedSources(used: DraftResult["usedSources"], offered: An
   return result;
 }
 
+type DraftTicket = Awaited<ReturnType<typeof loadTicket>>;
+type GeneratedDraft = Omit<CopilotDraft, "id"> & { provider: Awaited<ReturnType<typeof callLlmTool>>["provider"]; model: string; callId: string };
+
+/** Kern von „Entwurf mit KI“ und „Entwurf vorab“: Verlauf, Analyse und Quellen an das Sprachmodell, Ergebnis geprüft. */
+async function generateDraft(ticket: DraftTicket, request: DraftRequest, userId: string | null): Promise<GeneratedDraft> {
+  const messages = await publicTicketMessages(ticket.id, 100);
+  if (messages.length === 0) throw new ValidationError("Das Ticket enthält noch keine öffentliche Nachricht, auf die sich antworten ließe.");
+  const lastCustomer = lastCustomerMessage(messages);
+  const language = resolveDraftLanguage(request.language, lastCustomer?.bodyText, effectiveLanguage(ticket.contact?.language, ticket.organization.defaultLanguage));
+  const hasEmbedding = await ensureTicketEmbedding(ticket.id);
+  const [context, analysis] = await Promise.all([analysisContext(ticket, messages[0]?.bodyText ?? "", hasEmbedding), latestAnalysis(ticket.id)]);
+  const prompt = buildDraftPrompt({
+    nonce: newNonce(),
+    language,
+    tone: request.tone,
+    ticket: { subject: ticket.subject },
+    messages: promptMessages(messages),
+    analysis,
+    sources: context.prompt,
+    instruction: request.instruction,
+  });
+  const result = await callLlmTool({ purpose: "COPILOT_DRAFT", organizationId: ticket.organizationId, ticketId: ticket.id, userId }, { system: prompt.system, user: prompt.user, maxTokens: 2500, tool: DRAFT_TOOL });
+  const parsed = parseWith(draftResultSchema, result.input);
+  if (!parsed.ok) throw new AiProviderError(parsed.error);
+  const draftHtml = sanitizeDraftHtml(parsed.result.draftHtml);
+  if (!draftHtml.replace(/<[^>]*>/g, "").trim()) throw new AiProviderError("Das Modell hat einen leeren Entwurf geliefert. Bitte erneut versuchen.");
+  const usedSources = resolveUsedSources(parsed.result.usedSources, context.stored);
+  const openQuestions = parsed.result.openQuestions.map((q) => q.replace(/\s+/g, " ").trim()).filter(Boolean);
+  return { draftHtml, usedSources, confidence: parsed.result.confidence, openQuestions, language, tone: request.tone, provider: result.provider, model: result.model, callId: result.callId };
+}
+
 /** „Entwurf mit KI“. Wirft `AiBlockedError` (KI aus, Kunde ausgeschlossen, Budget) – dann ging nichts an einen Anbieter. */
 export async function createCopilotDraft(ctx: Ctx, ref: string, request: DraftRequest): Promise<CopilotDraft> {
   assertCan(ctx, "ticket.write");
@@ -147,48 +179,128 @@ export async function createCopilotDraft(ctx: Ctx, ref: string, request: DraftRe
   if (!draftLimiter.take(user.id)) throw new TooManyRequestsError("Zu viele Entwürfe in kurzer Zeit. Bitte warten Sie einige Minuten.");
 
   return withUserSlot(user.id, async () => {
-    const messages = await publicTicketMessages(ticket.id, 100);
-    if (messages.length === 0) throw new ValidationError("Das Ticket enthält noch keine öffentliche Nachricht, auf die sich antworten ließe.");
-    const lastCustomer = lastCustomerMessage(messages);
-    const language = resolveDraftLanguage(request.language, lastCustomer?.bodyText, effectiveLanguage(ticket.contact?.language, ticket.organization.defaultLanguage));
-    const hasEmbedding = await ensureTicketEmbedding(ticket.id);
-    const [context, analysis] = await Promise.all([analysisContext(ticket, messages[0]?.bodyText ?? "", hasEmbedding), latestAnalysis(ticket.id)]);
-    const prompt = buildDraftPrompt({
-      nonce: newNonce(),
-      language,
-      tone: request.tone,
-      ticket: { subject: ticket.subject },
-      messages: promptMessages(messages),
-      analysis,
-      sources: context.prompt,
-      instruction: request.instruction,
-    });
-    const result = await callLlmTool({ purpose: "COPILOT_DRAFT", organizationId: ticket.organizationId, ticketId: ticket.id, userId: user.id }, { system: prompt.system, user: prompt.user, maxTokens: 2500, tool: DRAFT_TOOL });
-    const parsed = parseWith(draftResultSchema, result.input);
-    if (!parsed.ok) throw new AiProviderError(parsed.error);
-    const draftHtml = sanitizeDraftHtml(parsed.result.draftHtml);
-    if (!draftHtml.replace(/<[^>]*>/g, "").trim()) throw new AiProviderError("Das Modell hat einen leeren Entwurf geliefert. Bitte erneut versuchen.");
-    const usedSources = resolveUsedSources(parsed.result.usedSources, context.stored);
-    const openQuestions = parsed.result.openQuestions.map((q) => q.replace(/\s+/g, " ").trim()).filter(Boolean);
+    const draft = await generateDraft(ticket, request, user.id);
     const row = await prisma.aiDraft.create({
       data: {
         ticketId: ticket.id,
         organizationId: ticket.organizationId,
         userId: user.id,
         tone: request.tone,
-        language,
+        language: draft.language,
         withInstruction: Boolean(request.instruction),
-        provider: result.provider,
-        model: result.model,
-        aiCallId: result.callId,
-        sources: usedSources,
-        confidence: parsed.result.confidence,
-        openQuestions: openQuestions.length,
+        provider: draft.provider,
+        model: draft.model,
+        aiCallId: draft.callId,
+        sources: draft.usedSources,
+        confidence: draft.confidence,
+        openQuestions: draft.openQuestions.length,
       },
       select: { id: true },
     });
-    return { id: row.id, draftHtml, usedSources, confidence: parsed.result.confidence, openQuestions, language, tone: request.tone };
+    return { id: row.id, draftHtml: draft.draftHtml, usedSources: draft.usedSources, confidence: draft.confidence, openQuestions: draft.openQuestions, language: draft.language, tone: request.tone };
   });
+}
+
+// ───────────────────────────── Entwürfe vorab (Worker) ─────────────────────────────
+
+/** Kundennachrichten so lange rückwirkend berücksichtigen; je Lauf höchstens so viele Entwürfe (Kosten, Dauer). */
+const PREPARE_LOOKBACK_MS = 3 * 24 * 60 * 60_000;
+const PREPARE_PER_RUN = 3;
+
+/**
+ * Zu jeder neuen Kundennachricht (jüngste öffentliche Nachricht eines offenen Tickets) einen Entwurf erstellen – nur,
+ * wenn „Antwortentwürfe vorab“ eingeschaltet ist und die KI-Regel des Kunden es erlaubt. Je Nachricht genau ein Versuch.
+ */
+export async function processPreparedDrafts(now = new Date()): Promise<Record<string, number>> {
+  const settings = await prisma.aiSettings.findUnique({ where: { id: "default" }, select: { enabled: true, prepareDrafts: true } });
+  if (!settings?.enabled || !settings.prepareDrafts) return {};
+  const outcome = await withAdvisoryLock("ai.prepare-drafts", async () => {
+    const since = new Date(now.getTime() - PREPARE_LOOKBACK_MS);
+    // Jüngste öffentliche Nachricht je Ticket; nur wenn sie vom Kunden stammt und noch kein Entwurf dazu existiert.
+    const rows = await prisma.$queryRaw<{ ticketId: string; commentId: string; authorType: string }[]>`
+      SELECT * FROM (
+        SELECT DISTINCT ON (c."ticketId") c."ticketId", c."id" AS "commentId", c."authorType"::text AS "authorType"
+          FROM "Comment" c
+          JOIN "Ticket" t ON t."id" = c."ticketId"
+         WHERE c."visibility" = 'PUBLIC' AND t."deletedAt" IS NULL AND t."mergedIntoId" IS NULL AND t."status" NOT IN ('SOLVED', 'CLOSED')
+           AND t."updatedAt" > ${since}
+         ORDER BY c."ticketId", c."createdAt" DESC, c."id" DESC
+      ) latest
+      WHERE latest."authorType" = 'CONTACT'
+        AND NOT EXISTS (SELECT 1 FROM "AiDraft" d WHERE d."forCommentId" = latest."commentId")
+      LIMIT 50`;
+    const counts = { prepared: 0, blocked: 0, failed: 0 };
+    for (const row of rows) {
+      if (counts.prepared + counts.failed >= PREPARE_PER_RUN) break;
+      const ticket = await prisma.ticket.findUnique({ where: { id: row.ticketId }, select: ticketSelect });
+      if (!ticket) continue;
+      const availability = await checkAvailability("llm", ticket.organizationId);
+      // Budget erreicht oder KI aus: diesen Lauf beenden, später erneut (die Nachricht bleibt offen).
+      if (!availability.ok && availability.code !== "customer_policy") break;
+      const base = { ticketId: ticket.id, organizationId: ticket.organizationId, tone: "FACTUAL", prepared: true, forCommentId: row.commentId } as const;
+      if (!availability.ok) {
+        // KI für diesen Kunden ausgeschlossen: vermerken, damit die Nachricht nicht jede Minute erneut geprüft wird.
+        await prisma.aiDraft.create({ data: { ...base, language: effectiveLanguage(ticket.contact?.language, ticket.organization.defaultLanguage), confidence: 0, consumedAt: now } }).catch(() => undefined);
+        counts.blocked++;
+        continue;
+      }
+      try {
+        const draft = await generateDraft(ticket, { tone: "FACTUAL", language: "AUTO", instruction: null }, null);
+        await prisma.aiDraft.create({
+          data: {
+            ...base,
+            language: draft.language,
+            provider: draft.provider,
+            model: draft.model,
+            aiCallId: draft.callId,
+            sources: draft.usedSources,
+            confidence: draft.confidence,
+            openQuestions: draft.openQuestions.length,
+            openQuestionsText: draft.openQuestions,
+            draftHtml: draft.draftHtml,
+          },
+        });
+        counts.prepared++;
+      } catch (err) {
+        logger.warn({ err: err instanceof Error ? err.message : String(err), ticketId: ticket.id }, "ai: Entwurf vorab fehlgeschlagen");
+        await prisma.aiDraft.create({ data: { ...base, language: effectiveLanguage(ticket.contact?.language, ticket.organization.defaultLanguage), confidence: 0, consumedAt: now } }).catch(() => undefined);
+        counts.failed++;
+      }
+    }
+    return counts.prepared || counts.failed || counts.blocked ? counts : {};
+  });
+  return outcome.acquired ? outcome.result : {};
+}
+
+/** Der vorab erstellte Entwurf zur jüngsten Kundennachricht – solange noch niemand geantwortet hat; sonst null. */
+export async function getPreparedDraft(ctx: Ctx, ref: string): Promise<(CopilotDraft & { createdAt: Date }) | null> {
+  assertCan(ctx, "ticket.read");
+  const ticket = await loadTicket(ctx, ref);
+  if (ticket.deletedAt || ticket.status === "CLOSED" || !can(ctx, "ticket.write")) return null;
+  const latest = await prisma.comment.findFirst({ where: { ticketId: ticket.id, visibility: "PUBLIC" }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { id: true, authorType: true } });
+  if (!latest || latest.authorType !== "CONTACT") return null;
+  const draft = await prisma.aiDraft.findFirst({ where: { ticketId: ticket.id, forCommentId: latest.id, prepared: true, consumedAt: null, draftHtml: { not: null } } });
+  if (!draft?.draftHtml) return null;
+  return {
+    id: draft.id,
+    draftHtml: draft.draftHtml,
+    usedSources: (draft.sources as DraftSource[]) ?? [],
+    confidence: draft.confidence,
+    openQuestions: draft.openQuestionsText,
+    language: draft.language,
+    tone: draft.tone as DraftRequest["tone"],
+    createdAt: draft.createdAt,
+  };
+}
+
+/** Vorab-Entwurf eingefügt oder verworfen: Text löschen (Datensparsamkeit), Kennzahlen bleiben für Rückmeldung und Kosten. */
+export async function consumePreparedDraft(ctx: Ctx, ref: string, draftId: string, action: "inserted" | "dismissed") {
+  assertCan(ctx, "ticket.write");
+  const user = requireUser(ctx);
+  const ticket = await loadTicket(ctx, ref);
+  const updated = await prisma.aiDraft.updateMany({ where: { id: draftId, ticketId: ticket.id, prepared: true, consumedAt: null }, data: { consumedAt: new Date(), draftHtml: null, userId: user.id } });
+  if (updated.count === 0) throw new NotFoundError("Entwurf");
+  return { action };
 }
 
 /** „Umschreiben“ des markierten Textes (kürzer, freundlicher, formeller, ins Englische). */

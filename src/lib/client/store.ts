@@ -12,6 +12,11 @@ export type Draft = { kind: CommentKind; html: string; startedAt?: string };
  * Vorgaben des Tickets (Ansprechpartner, CC-Liste).
  */
 export type MailDraft = { send?: boolean; to?: string[]; cc?: string[] };
+/**
+ * Arbeitsmodus „Abarbeiten“: Tickets einer Liste nacheinander bearbeiten. `numbers` ist die Reihenfolge der Liste beim
+ * Start (Momentaufnahme), `done` die bereits bearbeiteten; `autoAdvance`: nach dem Senden einer Antwort weiter.
+ */
+export type WorkQueue = { label: string; listUrl: string; numbers: number[]; done: number[]; autoAdvance: boolean; startedAt: string };
 
 type WorkspaceState = {
   /** Benutzer, dem Tabs und Entwürfe gehören. Meldet sich jemand anderes an, wird alles verworfen. */
@@ -24,6 +29,12 @@ type WorkspaceState = {
   mailDrafts: Record<number, MailDraft>;
   /** Zuletzt geöffnete Listen-URL, damit der Listen-Tab dorthin zurückführt. */
   lastListUrl: string;
+  /** Laufender Arbeitsmodus; null = keiner. */
+  queue: WorkQueue | null;
+  startQueue: (queue: Omit<WorkQueue, "done" | "startedAt" | "autoAdvance"> & { autoAdvance?: boolean }) => void;
+  stopQueue: () => void;
+  markQueueDone: (number: number) => void;
+  setQueueAutoAdvance: (autoAdvance: boolean) => void;
   openTab: (tab: TicketTab) => void;
   closeTab: (number: number) => void;
   setDraft: (number: number, draft: Draft | null) => void;
@@ -35,7 +46,7 @@ type WorkspaceState = {
   reset: () => void;
 };
 
-const EMPTY = { ownerId: null, tabs: [] as TicketTab[], drafts: {} as Record<number, Draft>, mailDrafts: {} as Record<number, MailDraft>, lastListUrl: "/tickets" };
+const EMPTY = { ownerId: null, tabs: [] as TicketTab[], drafts: {} as Record<number, Draft>, mailDrafts: {} as Record<number, MailDraft>, lastListUrl: "/tickets", queue: null as WorkQueue | null };
 
 const MAX_TABS = 12;
 
@@ -67,6 +78,10 @@ export const useWorkspace = create<WorkspaceState>()(
           return { mailDrafts };
         }),
       setLastListUrl: (lastListUrl) => set({ lastListUrl }),
+      startQueue: (q) => set({ queue: { label: q.label, listUrl: q.listUrl, numbers: q.numbers.slice(0, 500), done: [], autoAdvance: q.autoAdvance ?? true, startedAt: new Date().toISOString() } }),
+      stopQueue: () => set({ queue: null }),
+      markQueueDone: (number) => set((s) => (s.queue && !s.queue.done.includes(number) ? { queue: { ...s.queue, done: [...s.queue.done, number] } } : s)),
+      setQueueAutoAdvance: (autoAdvance) => set((s) => (s.queue ? { queue: { ...s.queue, autoAdvance } } : s)),
     }),
     { name: "sd-workspace-v1", version: 1 },
   ),

@@ -1400,6 +1400,9 @@ model AiSettings {
   enabled                     Boolean     @default(false)
   /// Neue Tickets automatisch analysieren (sonst nur „Analyse ausführen“ von Hand).
   autoAnalysis                Boolean     @default(true)
+  /// Antwortentwürfe vorab erstellen: Zu jeder neuen Kundennachricht schreibt der Worker einen Entwurf, der beim Öffnen
+  /// des Tickets bereitliegt (gesendet wird nur durch einen Mitarbeiter). Standard aus – verursacht Kosten je Nachricht.
+  prepareDrafts               Boolean     @default(false)
   /// Anbieter des Sprachmodells: BEDROCK, ANTHROPIC oder AZURE_OPENAI.
   llmProvider                 AiProvider?
   bedrockRegion               String      @default("eu-central-1")
@@ -1558,12 +1561,22 @@ model AiDraft {
   sources        Json        @default("[]")
   confidence     Float
   openQuestions  Int         @default(0)
+  /// Vorab vom Worker erstellt (Einstellung „Antwortentwürfe vorab erstellen“) zur Kundennachricht `forCommentId`.
+  prepared       Boolean     @default(false)
+  forCommentId   String?
+  /// Nur bei vorab erstellten Entwürfen bis zur Verwendung gespeichert; danach gelöscht. null + prepared: Erstellung
+  /// fehlgeschlagen oder nicht zulässig (kein erneuter Versuch für dieselbe Nachricht).
+  draftHtml      String?
+  openQuestionsText String[] @default([])
+  /// Eingefügt oder verworfen (dann ohne Text).
+  consumedAt     DateTime?
   createdAt      DateTime    @default(now())
 
   ticket   Ticket       @relation(fields: [ticketId, organizationId], references: [id, organizationId], onDelete: Cascade)
   user     User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
   feedback AiFeedback[]
 
+  @@unique([forCommentId])
   @@index([ticketId, createdAt])
   @@index([createdAt])
 }

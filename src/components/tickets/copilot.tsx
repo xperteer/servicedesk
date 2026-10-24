@@ -246,14 +246,29 @@ function sourceHref(source: CopilotDraftDto["usedSources"][number]): string {
  * Unter dem Editor: woraus der Entwurf entstand („Grundlage: Artikel …, Ticket #…“, mit Links), was der Mitarbeiter
  * vor dem Senden prüfen sollte, und die Rückmeldung 👍/👎. Ist der Entwurf (noch) nicht im Editor, lässt er sich einfügen.
  */
-export function DraftInfo({ ticketNumber, draft, inserted, onInsert, onDismiss }: { ticketNumber: number; draft: CopilotDraftDto; inserted: boolean; onInsert: () => void; onDismiss: () => void }) {
+export function DraftInfo({
+  ticketNumber,
+  draft,
+  inserted,
+  prepared = false,
+  onInsert,
+  onDismiss,
+}: {
+  ticketNumber: number;
+  draft: CopilotDraftDto;
+  inserted: boolean;
+  /** Vorab vom Worker erstellt (liegt beim Öffnen bereit). */
+  prepared?: boolean;
+  onInsert: () => void;
+  onDismiss: () => void;
+}) {
   const feedback = useDraftFeedback(ticketNumber);
   const [rating, setRating] = React.useState<"UP" | "DOWN" | null>(null);
   return (
     <section aria-label="Grundlage des KI-Entwurfs" data-testid="draft-info" className="mt-1.5 rounded-md border border-violet/25 bg-violet-soft/40 px-2.5 py-1.5 text-[12px]">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
         <span className="inline-flex items-center gap-1 font-medium text-violet">
-          <Sparkles className="size-3.5" aria-hidden /> KI-Entwurf
+          <Sparkles className="size-3.5" aria-hidden /> {prepared && !inserted ? "KI-Entwurf liegt bereit" : "KI-Entwurf"}
         </span>
         <span className="text-ink-3">
           {LANGUAGE_LABEL[draft.language]}, {TONE_LABEL[draft.tone]} · Sicherheit {Math.round(draft.confidence * 100)} %{inserted ? " · bitte prüfen und selbst senden" : ""}
@@ -320,8 +335,8 @@ export function DraftInfo({ ticketNumber, draft, inserted, onInsert, onDismiss }
         </div>
       ) : null}
       {!inserted ? (
-        <Button size="sm" variant="secondary" className="mt-1" onClick={onInsert}>
-          Entwurf unter dem Text einfügen
+        <Button size="sm" variant={prepared ? "primary" : "secondary"} className="mt-1" onClick={onInsert}>
+          {prepared ? "Entwurf einfügen" : "Entwurf unter dem Text einfügen"}
         </Button>
       ) : null}
     </section>

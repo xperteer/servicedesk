@@ -317,6 +317,7 @@ function describeAiSettings(m: Record<string, unknown>): string[] {
   const parts: string[] = [];
   if (m.enabled !== undefined) parts.push(m.enabled ? "KI eingeschaltet" : "KI ausgeschaltet");
   if (m.autoAnalysis !== undefined) parts.push(m.autoAnalysis ? "automatische Analyse an" : "automatische Analyse aus");
+  if (m.prepareDrafts !== undefined) parts.push(m.prepareDrafts ? "Antwortentwürfe vorab an" : "Antwortentwürfe vorab aus");
   for (const [key, label] of Object.entries(AI_SETTING_LABEL)) if (key in m) parts.push(`${label}: ${m[key] === null ? "–" : shorten(String(m[key]))}`);
   if ("monthlyBudgetCents" in m) parts.push(`Monatsbudget: ${m.monthlyBudgetCents === null ? "ohne Grenze" : formatMoney(Number(m.monthlyBudgetCents))}`);
   for (const [key, label] of Object.entries(AI_SECRET_LABEL)) if (typeof m[key] === "string") parts.push(`${label} ${SECRET_CHANGE[String(m[key])] ?? String(m[key])}`);

@@ -211,3 +211,23 @@ export function useDeleteKnowledge() {
     },
   });
 }
+
+/** Vorab erstellter Entwurf zur jüngsten Kundennachricht (Einstellung „Antwortentwürfe vorab“). */
+export type PreparedDraftDto = Serialized<CopilotDraft & { createdAt: Date }>;
+export function usePreparedDraft(ref: string | number, enabled: boolean) {
+  return useQuery({
+    queryKey: ["tickets", String(ref), "prepared-draft"],
+    queryFn: () => apiFetch<{ draft: PreparedDraftDto | null }>(`/api/v1/tickets/${ref}/copilot/prepared`),
+    enabled,
+    // Der Worker erstellt den Entwurf meist innerhalb von ein bis zwei Minuten nach der Kundennachricht.
+    refetchInterval: 60_000,
+  });
+}
+
+export function useConsumePreparedDraft(ref: string | number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, action }: { id: string; action: "inserted" | "dismissed" }) => apiFetch(`/api/v1/tickets/${ref}/copilot/prepared/${id}`, { method: "POST", body: { action } }),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ["tickets", String(ref), "prepared-draft"] }),
+  });
+}

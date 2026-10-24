@@ -41,6 +41,8 @@ export async function getAiSettings(ctx: Ctx) {
     encryptionConfigured: secretBoxConfigured(),
     enabled: status.enabled,
     autoAnalysis: status.autoAnalysis,
+    /** Antwortentwürfe vorab zu jeder neuen Kundennachricht (Kosten je Nachricht). */
+    prepareDrafts: row?.prepareDrafts ?? false,
     llmProvider: row?.llmProvider ?? null,
     llmConfigured: status.llmConfigured,
     bedrock: {
@@ -84,7 +86,7 @@ export async function updateAiSettings(ctx: Ctx, patch: SettingsPatch) {
   const changes: Record<string, unknown> = {};
   const now = new Date();
 
-  const plain = <K extends "enabled" | "autoAnalysis" | "llmProvider" | "bedrockRegion" | "bedrockModelId" | "anthropicModelId" | "azureChatDeployment" | "embeddingDeployment" | "embeddingApiVersion" | "currency" | "monthlyBudgetCents">(key: K) => {
+  const plain = <K extends "enabled" | "autoAnalysis" | "prepareDrafts" | "llmProvider" | "bedrockRegion" | "bedrockModelId" | "anthropicModelId" | "azureChatDeployment" | "embeddingDeployment" | "embeddingApiVersion" | "currency" | "monthlyBudgetCents">(key: K) => {
     const value = patch[key];
     if (value === undefined) return;
     const current = before ? (before[key] as unknown) : undefined;
@@ -92,7 +94,7 @@ export async function updateAiSettings(ctx: Ctx, patch: SettingsPatch) {
     (data as Record<string, unknown>)[key] = value;
     changes[key] = value;
   };
-  for (const key of ["enabled", "autoAnalysis", "llmProvider", "bedrockRegion", "bedrockModelId", "anthropicModelId", "azureChatDeployment", "embeddingDeployment", "embeddingApiVersion", "currency", "monthlyBudgetCents"] as const) plain(key);
+  for (const key of ["enabled", "autoAnalysis", "prepareDrafts", "llmProvider", "bedrockRegion", "bedrockModelId", "anthropicModelId", "azureChatDeployment", "embeddingDeployment", "embeddingApiVersion", "currency", "monthlyBudgetCents"] as const) plain(key);
 
   if (patch.embeddingEndpoint !== undefined) {
     // Ein unverändert übernommener, schon gespeicherter Wert bleibt gültig (auch wenn er älteren Regeln folgt).

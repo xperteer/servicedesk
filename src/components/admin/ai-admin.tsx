@@ -123,6 +123,15 @@ function StatusPanel({ settings }: { settings: AiSettingsDto }) {
             {settings.autoAnalysis ? "Automatik ausschalten" : "Automatik einschalten"}
           </Button>
         </dd>
+        <dt>Antwortentwürfe vorab</dt>
+        <dd className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <span className="text-ink-2" data-testid="ai-prepare-drafts-state">
+            {settings.prepareDrafts ? "Zu jeder neuen Kundennachricht liegt beim Öffnen ein Entwurf bereit (ein KI-Aufruf je Nachricht)." : "Entwürfe nur auf Knopfdruck („Entwurf mit KI“)."}
+          </span>
+          <Button size="sm" disabled={update.isPending} onClick={() => save({ prepareDrafts: !settings.prepareDrafts }, settings.prepareDrafts ? "Entwürfe vorab ausgeschaltet" : "Entwürfe vorab eingeschaltet")}>
+            {settings.prepareDrafts ? "Vorab-Entwürfe ausschalten" : "Vorab-Entwürfe einschalten"}
+          </Button>
+        </dd>
         <dt>Verbrauch {settings.budget.month}</dt>
         <dd className="tnum" data-testid="ai-month-spend">
           {formatCostMicros(settings.budget.spentMicros, settings.currency)}

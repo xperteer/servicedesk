@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, BookmarkPlus, CalendarClock, ChevronLeft, ChevronRight, Inbox, Link2, PanelLeft, Pencil, Plus, RotateCcw, Rows2, Search, Table2, Trash2, UserRound, UserRoundCheck, X, Zap } from "lucide-react";
+import { ArrowDown, ArrowUp, BookmarkPlus, ListChecks, CalendarClock, ChevronLeft, ChevronRight, Inbox, Link2, PanelLeft, Pencil, Plus, RotateCcw, Rows2, Search, Table2, Trash2, UserRound, UserRoundCheck, X, Zap } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import * as React from "react";
@@ -909,6 +909,7 @@ export function TicketListScreen() {
   const meta = useMeta();
   const views = useViews();
   const setLastListUrl = useWorkspace((s) => s.setLastListUrl);
+  const startQueue = useWorkspace((s) => s.startQueue);
 
   const state = React.useMemo(() => parseState(new URLSearchParams(searchParams.toString())), [searchParams]);
   const defaultViewId = views.data?.find((v) => v.systemKey === "my_unsolved")?.id ?? views.data?.[0]?.id ?? null;
@@ -1130,6 +1131,18 @@ export function TicketListScreen() {
           {trash ? <span className="hidden truncate text-[12px] text-ink-3 md:inline">Gelöschte Tickets werden nach {meta.data?.trashRetentionDays ?? 30} Tagen endgültig gelöscht.</span> : null}
           <div className="ml-auto flex items-center gap-2">
             <DensitySwitch value={density} onChange={setDensity} />
+            {!trash && items.length > 0 ? (
+              <Button
+                size="sm"
+                onClick={() => {
+                  startQueue({ label: activeView?.name ?? "Tickets", listUrl: `${pathname}${searchParams.toString() ? `?${searchParams.toString()}` : ""}`, numbers: items.map((t) => t.number) });
+                  router.push(`/tickets/${items[0]!.number}`);
+                }}
+                title="Tickets dieser Liste nacheinander bearbeiten – nach dem Senden geht es automatisch zum nächsten (Tasten J und K)"
+              >
+                <ListChecks /> <span className="max-sm:sr-only">Abarbeiten</span>
+              </Button>
+            ) : null}
             <Button variant="primary" size="sm" onClick={() => router.push("/tickets/new")}>
               <Plus /> <span className="max-sm:sr-only">Neues Ticket</span>
             </Button>

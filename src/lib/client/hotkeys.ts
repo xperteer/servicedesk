@@ -155,6 +155,8 @@ export const SHORTCUT_HELP: { group: string; mail?: boolean; items: { keys: stri
       { keys: ["A"], label: "Mir zuweisen" },
       { keys: ["T"], label: "Timer starten oder pausieren" },
       { keys: ["M"], label: "Makro anwenden" },
+      { keys: ["J"], label: "Arbeitsmodus: nächstes Ticket" },
+      { keys: ["K"], label: "Arbeitsmodus: vorheriges Ticket" },
       { keys: ["Strg", "Enter"], label: "Nachricht senden" },
     ],
   },

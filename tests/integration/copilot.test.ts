@@ -6,7 +6,7 @@ import { PUT as feedbackRoute } from "@/app/api/v1/tickets/[id]/copilot/drafts/[
 import { prisma } from "@/lib/db";
 import { updateAiSettings } from "@/modules/ai/admin";
 import { processPendingAnalyses, requestAnalysis } from "@/modules/ai/analysis";
-import { draftLimiter, rewriteLimiter } from "@/modules/ai/copilot";
+import { consumePreparedDraft, draftLimiter, getPreparedDraft, processPreparedDrafts, rewriteLimiter } from "@/modules/ai/copilot";
 import { aiSettingsSchema } from "@/modules/ai/schemas";
 import { createKnowledgeSchema } from "@/modules/knowledge/schemas";
 import { createKnowledgeArticle } from "@/modules/knowledge/service";
@@ -231,5 +231,47 @@ describe("Copilot: Umschreiben", () => {
     expect(await prisma.aiCall.count({ where: { purpose: "COPILOT_REWRITE", ticketId: t.id } })).toBe(2);
     expect((await rewrite("LAUTER", "x")).status).toBe(400);
     expect((await rewrite("SHORTER", "")).status).toBe(400);
+  });
+});
+
+describe("Antwortentwürfe vorab", () => {
+  it("ausgeschaltet: kein Aufruf; eingeschaltet: genau ein Entwurf je Kundennachricht, bereit beim Öffnen, nach Verwendung ohne Text", async () => {
+    const s = await scenario();
+    const commentsBefore = await prisma.comment.count({ where: { ticketId: s.current.id } });
+    expect(await processPreparedDrafts()).toEqual({});
+    expect(llmRequests()).toHaveLength(0);
+
+    await updateAiSettings(f.adminCtx, aiSettingsSchema.parse({ prepareDrafts: true }));
+    expect(await processPreparedDrafts()).toMatchObject({ prepared: 1 });
+    expect(llmRequests()).toHaveLength(1);
+    expect(sentText(fake)).not.toContain("STRENGGEHEIM");
+    // Zweiter Lauf: dieselbe Nachricht nicht erneut.
+    expect(await processPreparedDrafts()).toEqual({});
+    expect(llmRequests()).toHaveLength(1);
+
+    const ready = await getPreparedDraft(f.agentCtx, String(s.current.number));
+    expect(ready?.draftHtml).toContain("Guten Tag");
+    // Nichts wurde gesendet oder als Nachricht gespeichert.
+    expect(await prisma.comment.count({ where: { ticketId: s.current.id } })).toBe(commentsBefore);
+    expect(await prisma.mailMessage.count({ where: { direction: "OUTBOUND" } })).toBe(0);
+
+    await consumePreparedDraft(f.agentCtx, String(s.current.number), ready!.id, "inserted");
+    expect(await getPreparedDraft(f.agentCtx, String(s.current.number))).toBeNull();
+    expect((await prisma.aiDraft.findUniqueOrThrow({ where: { id: ready!.id } })).draftHtml).toBeNull();
+
+    // Antwortet der Mitarbeiter, gibt es keinen Vorab-Entwurf mehr; die nächste Kundennachricht bekommt einen neuen.
+    await addComment(f.adminCtx, String(s.current.number), { kind: "PUBLIC_REPLY", bodyHtml: html("Wir prüfen das."), attachmentIds: [] });
+    expect(await processPreparedDrafts()).toEqual({});
+    await addComment(f.adminCtx, String(s.current.number), { kind: "CUSTOMER_MESSAGE", bodyHtml: html("Immer noch gesperrt."), attachmentIds: [] });
+    expect(await processPreparedDrafts()).toMatchObject({ prepared: 1 });
+  });
+
+  it("KI für den Kunden ausgeschlossen: kein Aufruf, nur ein Vermerk", async () => {
+    const s = await scenario();
+    await updateAiSettings(f.adminCtx, aiSettingsSchema.parse({ prepareDrafts: true }));
+    await prisma.organization.update({ where: { id: f.orgA.id }, data: { aiProcessing: "DISABLED" } });
+    expect(await processPreparedDrafts()).toMatchObject({ blocked: 1 });
+    expect(llmRequests()).toHaveLength(0);
+    expect(await getPreparedDraft(f.agentCtx, String(s.current.number))).toBeNull();
   });
 });

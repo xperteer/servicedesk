@@ -34,7 +34,7 @@ const emailList = (max: number) =>
 
 export const ticketStatusSchema = z.enum(TicketStatus);
 /** Kanäle, die Mitarbeiter wählen können. „MONITORING“ setzt nur das Monitoring selbst (kein Vortäuschen über die API). */
-export const USER_TICKET_CHANNELS = ["MANUAL", "PHONE", "EMAIL", "API"] as const satisfies readonly TicketChannel[];
+export const USER_TICKET_CHANNELS = ["MANUAL", "PHONE", "EMAIL", "API", "PORTAL"] as const satisfies readonly TicketChannel[];
 const userChannelSchema = z.enum(USER_TICKET_CHANNELS);
 export const ticketPrioritySchema = z.enum(TicketPriority);
 
