@@ -91,6 +91,7 @@ function InboxRow({ item, selected, onSelect }: { item: TriageItemDto; selected:
           </time>
         </span>
         {item.from.name ? <span className="block truncate text-[12px] text-ink-3">{item.from.address}</span> : null}
+        {item.originalFrom ? <span className="block truncate text-[12px] text-ink-2">Weitergeleitet · ursprünglich von {item.originalFrom.name ?? item.originalFrom.address}</span> : null}
         <span className="mt-0.5 block truncate">{item.subject || "(Kein Betreff)"}</span>
         {item.preview ? <span className="mt-0.5 line-clamp-2 text-[12px] text-ink-2">{item.preview}</span> : null}
         {item.status !== "UNASSIGNED" && item.statusReason ? <span className={cn("mt-1 line-clamp-2 text-[12px]", item.status === "FAILED" ? "text-danger" : "text-ink-3")}>{item.statusReason}</span> : null}

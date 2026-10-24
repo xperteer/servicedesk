@@ -57,6 +57,11 @@ export function InboundMailLine({ mail }: { mail: InboundMail }) {
           Original anzeigen
         </button>
       </div>
+      {mail.forwardedBy ? (
+        <p className="mt-0.5 wrap-anywhere text-ink-3" data-testid="forwarded-by">
+          per Weiterleitung von {mail.forwardedBy.staffName} übernommen{mail.forwardedBy.originalSentAt ? `; ursprünglich gesendet am ${mail.forwardedBy.originalSentAt}` : ""}
+        </p>
+      ) : null}
       {showRecipients ? <RecipientDetails to={mail.to} cc={mail.cc} /> : null}
       <MailMessageDialog messageId={mail.messageId} open={originalOpen} onOpenChange={setOriginalOpen} />
     </div>

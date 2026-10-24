@@ -384,6 +384,23 @@ function AcknowledgementPanel({ settings }: { settings: MailSettingsDto }) {
           {ack.enabled ? "Ausschalten" : "Einschalten"}
         </Button>
       </div>
+      <div className="border-b border-line px-4 py-2.5">
+        <label className="flex items-start gap-2">
+          <Checkbox
+            className="mt-0.5"
+            checked={ack.staffForwards}
+            disabled={update.isPending}
+            onChange={(e) => {
+              const enable = e.target.checked;
+              update.mutate({ acknowledgeStaffForwards: enable }, { onSuccess: () => toast.success(enable ? "Bestätigung auch bei Weiterleitungen von Mitarbeitern" : "Keine Bestätigung bei Weiterleitungen von Mitarbeitern"), onError: showError });
+            }}
+          />
+          <span>
+            Auch bei von Mitarbeitern weitergeleiteten E-Mails senden
+            <span className="block text-[12px] text-ink-3">Leitet ein Mitarbeiter die E-Mail eines Kunden an das Support-Postfach weiter, erhält dann der ursprüngliche Absender die Bestätigung. Standard: aus – der Kunde hat nicht an den Support geschrieben.</span>
+          </span>
+        </label>
+      </div>
       <ul className="list-disc space-y-0.5 px-4 pt-3 pl-8 text-[12px] text-ink-2">
         <li>Nur für neue Tickets aus E-Mails von Absendern, die einem Kunden zugeordnet sind – nicht für Antworten auf bestehende Tickets, nicht für „Nicht zugeordnet“ und nie für automatische Nachrichten.</li>
         <li>Höchstens eine Bestätigung je E-Mail-Adresse in {ack.intervalMinutes} Minuten (Schutz vor E-Mail-Schleifen).</li>

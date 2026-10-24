@@ -80,6 +80,7 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   "view.delete": "Ansicht gelöscht",
   "mail.receive": "E-Mail übernommen",
   "mail.assign": "E-Mail zugeordnet",
+  "mail.forward_import": "Weiterleitung eines Mitarbeiters übernommen",
   "mail.ignore": "E-Mail aussortiert",
   "mail.reprocess": "E-Mail erneut verarbeitet",
   "mail.retry": "E-Mail erneut in den Versand gestellt",
@@ -370,8 +371,13 @@ export function describeAuditEntry(entry: AuditEntryLike): string {
       if (attachments > 0) parts.push(plural(attachments, "Anhang", "Anhänge"));
       break;
     }
+    case "mail.forward_import":
+      parts.push(`${text("result")}: E-Mail von ${text("originalFrom")}, weitergeleitet von ${text("staff")}`);
+      if (m.originalSentAt) parts.push(shorten(`ursprünglich gesendet ${text("originalSentAt")}`));
+      break;
     case "mail.assign":
       parts.push(`${text("result")}: ${shorten(text("subject"))} (${text("from")})`);
+      if (m.forwardedBy) parts.push(`weitergeleitet von ${text("forwardedBy")}`);
       if (m.domainAdded) parts.push(`Domain ${text("domainAdded")} beim Kunden hinterlegt`);
       break;
     case "mail.ignore":
@@ -391,6 +397,7 @@ export function describeAuditEntry(entry: AuditEntryLike): string {
       if (m.signatureChanged) changes.push("Signatur");
       if (m.acknowledgementEnabled !== undefined) changes.push(m.acknowledgementEnabled ? "Eingangsbestätigung eingeschaltet" : "Eingangsbestätigung ausgeschaltet");
       if (m.acknowledgementTextChanged) changes.push("Text der Eingangsbestätigung");
+      if (m.acknowledgeStaffForwards !== undefined) changes.push(m.acknowledgeStaffForwards ? "Eingangsbestätigung auch bei Weiterleitungen von Mitarbeitern" : "keine Eingangsbestätigung bei Weiterleitungen von Mitarbeitern");
       if (changes.length) parts.push(changes.join(", "));
       break;
     }

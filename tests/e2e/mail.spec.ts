@@ -407,6 +407,57 @@ test.describe("E-Mail: Eingang", () => {
     await expect(page.getByRole("region", { name: "Kunde", exact: true })).toContainText("Karl Kollege");
   });
 
+  test("Von einem Mitarbeiter weitergeleitete E-Mail: „Nicht zugeordnet“ zeigt den ursprünglichen Absender und ordnet ihn zu", async ({ page }) => {
+    const stamp = Date.now();
+    const domain = `weitergeleitet${stamp}.example`;
+    await mail.deliver({
+      from: { address: "agent@demo.xperteer.local", name: "Kim Beispiel" },
+      subject: `WG: Lizenzfrage Weiterleitung${stamp}`,
+      // Im Mandanten angemeldet gesendet – so stempelt Exchange Online interne E-Mails.
+      headers: { "X-MS-Exchange-Organization-AuthAs": "Internal" },
+      html:
+        `<p>Hallo Support, bitte übernehmen – Gruß Kim</p><div style="border-top:solid #E1E1E1 1.0pt"><p><b>Von:</b> Olga Ohnesorg &lt;olga@${domain}&gt;<br><b>Gesendet:</b> Montag, 20. Oktober 2026 10:15<br><b>An:</b> Kim Beispiel &lt;agent@demo.xperteer.local&gt;<br><b>Betreff:</b> Lizenzfrage Weiterleitung${stamp}</p></div>` +
+        "<p>Guten Tag, wie viele Lizenzen brauchen wir für den zweiten Standort?</p>",
+    });
+
+    await page.goto("/tickets");
+    await mailNav(page).click();
+    const row = inboxList(page).getByRole("button", { name: new RegExp(`Lizenzfrage Weiterleitung${stamp}`) });
+    await expect(row).toContainText("Weitergeleitet · ursprünglich von Olga Ohnesorg");
+    await row.click();
+    const detail = page.getByRole("region", { name: "Ausgewählte E-Mail" });
+    await expect(detail).toContainText(`Nicht zugeordnet. Von Kim Beispiel weitergeleitete E-Mail von olga@${domain}: Der Absender ist keinem Kunden zugeordnet.`);
+    const origin = detail.getByTestId("forward-origin");
+    await expect(origin).toContainText("Von Kim Beispiel weitergeleitet. Ursprünglicher Absender:");
+    await expect(origin).toContainText(`Olga Ohnesorg <olga@${domain}>`);
+    await expect(origin).toContainText("gesendet Montag, 20. Oktober 2026 10:15");
+    await expect(origin).toContainText("Zugeordnet wird dem ursprünglichen Absender");
+
+    // Kunde zuordnen: Der ursprüngliche Absender ist vorbelegt.
+    await detail.getByRole("button", { name: "Kunde zuordnen" }).click();
+    const dialog = page.getByRole("dialog", { name: "E-Mail einem Kunden zuordnen" });
+    await expect(dialog).toContainText(`E-Mail von Olga Ohnesorg <olga@${domain}> (weitergeleitet von Kim Beispiel): Lizenzfrage Weiterleitung${stamp}`);
+    await pick(page, "Kunde", "Hansen Elektrotechnik GmbH");
+    await expect(dialog.getByLabel("Absender als neuen Ansprechpartner anlegen")).toBeChecked();
+    await expect(dialog.getByLabel("Vorname")).toHaveValue("Olga");
+    await expect(dialog.getByLabel("Nachname")).toHaveValue("Ohnesorg");
+    await expect(dialog).toContainText(`E-Mail-Adresse: olga@${domain}`);
+    await dialog.getByRole("button", { name: "Zuordnen und Ticket anlegen" }).click();
+    await dialog.getByRole("button", { name: /Ticket #\d+ öffnen/ }).click();
+
+    // Im Ticket: Text der Kundin als ihre Nachricht (mit Vermerk), Text des Mitarbeiters als interne Notiz.
+    await page.waitForURL(/\/tickets\/\d+$/);
+    await expect(page.getByRole("heading", { name: `Lizenzfrage Weiterleitung${stamp}` })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Kunde", exact: true })).toContainText("Olga Ohnesorg");
+    const message = customerMessage(page, "zweiten Standort");
+    await expect(message).toContainText(`von olga@${domain}`);
+    await expect(message.getByTestId("forwarded-by")).toHaveText("per Weiterleitung von Kim Beispiel übernommen; ursprünglich gesendet am Montag, 20. Oktober 2026 10:15");
+    await expect(message).not.toContainText("bitte übernehmen");
+    await expect(page.getByRole("article", { name: /Interne Notiz von Kim Beispiel/ })).toContainText("bitte übernehmen");
+    await expect(mailSection(page)).toContainText(`olga@${domain}`);
+    await expect(mailSection(page)).not.toContainText("agent@demo.xperteer.local");
+  });
+
   test("Aussortieren, erneut verarbeiten und einem bestehenden Ticket zuordnen", async ({ page }) => {
     const stamp = Date.now();
     const subject = `Sonderangebot Aussortieren${stamp}`;

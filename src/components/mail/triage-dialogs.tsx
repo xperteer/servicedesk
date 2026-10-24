@@ -51,7 +51,10 @@ function AssignCustomerForm({ message, onClose }: { message: MailMessageDto; onC
   const meta = useMeta();
   const canWriteCustomer = useCan("customer.write");
   const assign = useAssignMail();
-  const sender = message.from.address;
+  // Weiterleitung eines Mitarbeiters mit bestätigtem Absender: zugeordnet wird der ursprüngliche Absender (vorbelegt).
+  const forwarded = message.forwardOrigin?.assignable && message.forwardOrigin.from ? message.forwardOrigin.from : null;
+  const senderInfo = forwarded ?? message.from;
+  const sender = senderInfo.address;
   const hints = message.suggestions;
   const activeMatches = hints?.organizations.filter((o) => o.isActive) ?? [];
   // Genau ein passender aktiver Kunde: vorbelegen. Mehrere oder keiner: bewusst wählen lassen.
@@ -60,7 +63,7 @@ function AssignCustomerForm({ message, onClose }: { message: MailMessageDto; onC
   const sameAddress = options.data?.contacts.find((c) => c.email?.toLowerCase() === sender.toLowerCase()) ?? null;
   const [modeChoice, setModeChoice] = React.useState<ContactMode | null>(null);
   const [contactChoice, setContactChoice] = React.useState<string | null>(null);
-  const initialName = React.useMemo(() => splitDisplayName(message.from.name, sender), [message.from.name, sender]);
+  const initialName = React.useMemo(() => splitDisplayName(senderInfo.name, sender), [senderInfo.name, sender]);
   const [firstName, setFirstName] = React.useState(initialName.firstName ?? "");
   const [lastName, setLastName] = React.useState(initialName.lastName);
   const [addDomain, setAddDomain] = React.useState(false);
@@ -112,7 +115,8 @@ function AssignCustomerForm({ message, onClose }: { message: MailMessageDto; onC
       className="space-y-4"
     >
       <p className="rounded-md bg-surface-2 px-3 py-2 text-[12px] text-ink-2 wrap-anywhere">
-        E-Mail von <span className="font-medium text-ink">{formatAddress(message.from)}</span>: {message.subject || "(Kein Betreff)"}
+        E-Mail von <span className="font-medium text-ink">{formatAddress(senderInfo)}</span>
+        {forwarded && message.forwardOrigin ? <> (weitergeleitet von {message.forwardOrigin.staffName})</> : null}: {message.forwardOrigin?.assignable ? (message.forwardOrigin.subject ?? message.subject) : message.subject || "(Kein Betreff)"}
       </p>
 
       <div>

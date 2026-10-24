@@ -24,8 +24,16 @@ describe("Audit-Log: lesbare Darstellung", () => {
       "sla_policy.create", "sla_policy.update", "sla_policy.delete",
       "user.create", "user.update", "view.create", "view.update", "view.delete",
       "lexware.settings_update", "lexware.test", "lexware.sync",
+      "mail.receive", "mail.assign", "mail.forward_import", "mail.settings_update",
     ];
     expect(written.filter((a) => !AUDIT_ACTION_LABEL[a])).toEqual([]);
+  });
+
+  it("beschreibt die Übernahme einer Weiterleitung eines Mitarbeiters", () => {
+    expect(describeAuditEntry({ action: "mail.forward_import", metadata: { staff: "sven@xperteer.example", originalFrom: "max@kunde.example", originalSentAt: "Montag, 20. Oktober 2026 10:15", result: "Neues Ticket" } })).toBe(
+      "Neues Ticket: E-Mail von max@kunde.example, weitergeleitet von sven@xperteer.example; ursprünglich gesendet Montag, 20. Oktober 2026 10:15",
+    );
+    expect(describeAuditEntry({ action: "mail.settings_update", metadata: { acknowledgeStaffForwards: true } })).toBe("Eingangsbestätigung auch bei Weiterleitungen von Mitarbeitern");
   });
 
   it("zeigt Statuswechsel mit den Bezeichnungen der Oberfläche statt technischer Werte", () => {

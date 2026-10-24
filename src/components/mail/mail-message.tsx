@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight, Paperclip } from "lucide-react";
+import { ChevronRight, Forward, Paperclip } from "lucide-react";
 import * as React from "react";
 import { RichHtml } from "@/components/common/rich-html";
 import { AttachmentList } from "@/components/tickets/attachments";
@@ -94,11 +94,36 @@ function MailHeaders({ headers, internetMessageId }: { headers: Record<string, s
   );
 }
 
+/**
+ * Von einem Mitarbeiter an das Postfach weitergeleitete E-Mail: erkannter ursprünglicher Absender. Bei bestätigtem
+ * Absender gilt die Zuordnung ihm; sonst nur ein Hinweis mit dem Grund (die Angaben stammen aus dem Text der E-Mail).
+ */
+export function ForwardOriginNote({ origin }: { origin: NonNullable<MailMessageDto["forwardOrigin"]> }) {
+  const original = origin.from ? formatAddress(origin.from) : origin.fromText || "unbekannt";
+  return (
+    <div data-testid="forward-origin" className={cn("rounded-md border px-3 py-2 text-[12px] wrap-anywhere", origin.assignable ? "border-accent/30 bg-accent-soft text-ink" : "border-warn/40 bg-warn-soft text-ink")}>
+      <p className="flex items-start gap-1.5">
+        <Forward className="mt-0.5 size-3.5 shrink-0 text-ink-3" aria-hidden />
+        <span>
+          Von <span className="font-medium">{origin.staffName}</span> weitergeleitet. Ursprünglicher Absender: <span className="font-medium">{original}</span>
+          {origin.sentAt ? <>, gesendet {origin.sentAt}</> : null}.
+        </span>
+      </p>
+      <p className="mt-0.5 pl-5 text-ink-2">
+        {origin.assignable
+          ? "Zugeordnet wird dem ursprünglichen Absender: Seine Nachricht wird Kundennachricht, der Text des Mitarbeiters eine interne Notiz."
+          : `Der ursprüngliche Absender wird nicht übernommen – ${origin.verified ? "seine Adresse ist ungültig oder gehört nicht zu einem Kunden." : `${origin.verification}.`} Die E-Mail wird wie jede andere zugeordnet.`}
+      </p>
+    </div>
+  );
+}
+
 /** Vollständige Ansicht einer E-Mail: Umschlag, Anhänge, Inhalt und ausgewählte Kopfzeilen. */
 export function MailMessageView({ message, showSubject = true }: { message: MailMessageDto; showSubject?: boolean }) {
   return (
     <div className="space-y-3">
       {showSubject ? <h3 className="text-[14px] font-semibold wrap-anywhere">{message.subject || "(Kein Betreff)"}</h3> : null}
+      {message.forwardOrigin ? <ForwardOriginNote origin={message.forwardOrigin} /> : null}
       <MailEnvelope message={message} />
       {message.attachments.length > 0 ? (
         <AttachmentList attachments={message.attachments} />
