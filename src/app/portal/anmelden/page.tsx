@@ -4,10 +4,12 @@ import { redirect } from "next/navigation";
 import { BrandX } from "@/components/portal/brand-x";
 import { PortalLanguageSwitch } from "@/components/portal/context";
 import { PortalDevLogin } from "@/components/portal/dev-login";
+import { PortalEmailLogin } from "@/components/portal/email-login";
 import { env } from "@/lib/env";
 import { portalText } from "@/lib/i18n/portal";
 import { portalHref } from "@/lib/portal-host";
 import { currentPortalLanguage, getPortalSession } from "@/modules/portal/current";
+import { emailLoginAvailable } from "@/modules/portal/email-login";
 import { safePortalReturnTo } from "@/modules/portal/entra";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -37,6 +39,7 @@ export default async function PortalLoginPage({ searchParams }: { searchParams: 
   // Feste Texte je Fehlercode – aus der URL wird nie freier Text angezeigt.
   const errorCode = typeof params.error === "string" ? params.error : null;
   const error = errorCode ? (t.errors[errorCode] ?? t.errors.provider_error) : null;
+  const emailLogin = emailLoginAvailable();
 
   return (
     <main className="grid min-h-dvh lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]" lang={lang === "EN" ? "en" : "de"}>
@@ -72,9 +75,22 @@ export default async function PortalLoginPage({ searchParams }: { searchParams: 
               <MicrosoftLogo />
               {t.microsoft}
             </a>
-          ) : (
+          ) : emailLogin ? null : (
             <p className="mt-6 rounded-lg border border-line bg-surface px-3.5 py-3 text-[14px] text-ink-2">{t.notConfigured}</p>
           )}
+
+          {emailLogin ? (
+            <>
+              {e.portal.entraConfigured ? (
+                <div className="mt-6 flex items-center gap-3 text-[13px] text-ink-3" aria-hidden>
+                  <span className="h-px flex-1 bg-line" />
+                  {t.or}
+                  <span className="h-px flex-1 bg-line" />
+                </div>
+              ) : null}
+              <PortalEmailLogin returnTo={returnTo} lang={lang} primary={!e.portal.entraConfigured} />
+            </>
+          ) : null}
 
           <p className="mt-6 text-[14px] text-ink-3">{t.noAccess}</p>
 

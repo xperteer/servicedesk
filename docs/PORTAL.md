@@ -59,7 +59,7 @@ App-Registrierung von Hand (Entra Admin Center → App-Registrierungen → Neue 
 
 Im Arbeitsbereich auf der Kundenseite → Ansprechpartner bearbeiten:
 
-- **Zugang zum Kundenportal** – Anmeldung mit dem Microsoft-Geschäftskonto zur hinterlegten E-Mail-Adresse (ohne Adresse nicht möglich);
+- **Zugang zum Kundenportal** – Anmeldung mit dem Microsoft-Geschäftskonto zur hinterlegten E-Mail-Adresse **oder per E-Mail** (Link und Code, siehe unten; ohne Adresse nicht möglich);
 - **Sieht alle Tickets der Firma** – sonst nur die eigenen.
 
 Die Kundenseite zeigt im Abschnitt „Kundenportal“, wer Zugang hat und wann er sich zuletzt angemeldet hat. Jede Änderung steht im Audit-Log. Entzogener Zugang, Deaktivierung des Ansprechpartners oder des Kunden wirken sofort – auch auf laufende Sitzungen.
@@ -67,6 +67,20 @@ Die Kundenseite zeigt im Abschnitt „Kundenportal“, wer Zugang hat und wann e
 **Bindung an das Microsoft-Konto:** Bei der ersten Anmeldung speichert der ServiceDesk Mandant (`tid`) und Objekt-ID (`oid`) des Kontos. Danach wird der Ansprechpartner nur noch mit genau diesem Konto angemeldet – auch wenn die E-Mail-Adresse später einem anderen Konto gegeben oder in einem anderen Mandanten angelegt wird (z. B. nach dem Ausscheiden eines Mitarbeiters beim Kunden), genügt sie allein nicht. Ändert ein Mitarbeiter die E-Mail-Adresse des Ansprechpartners, wird die Bindung aufgehoben (der Dialog weist darauf hin) und die nächste Anmeldung bindet neu. Wurde das Konto beim Kunden ersetzt (neues Konto, gleiche Adresse): Adresse kurz ändern und zurücksetzen – oder den Ansprechpartner neu anlegen.
 
 Gibt es dieselbe Adresse bei mehreren Kunden mit Portalzugang, wird die Anmeldung abgelehnt (nicht eindeutig); im Audit-Log steht der Grund.
+
+### Anmeldung per E-Mail (ohne Microsoft-Konto)
+
+Für Kunden ohne Microsoft 365 oder mit privatem Konto: Auf der Anmeldeseite die E-Mail-Adresse eingeben → **„Anmeldelink per E-Mail senden“**. Der ServiceDesk sendet aus dem Support-Postfach eine E-Mail (Deutsch oder Englisch) mit einem **Link** und einem **sechsstelligen Code**:
+
+- **Gültig 15 Minuten, einmal verwendbar.** Gespeichert sind nur Hashes (`PortalLoginCode`); nach einem Tag gelöscht.
+- **Link:** öffnet „Anmeldung bestätigen“ – erst der Klick auf „Jetzt anmelden“ meldet an. So verbrauchen Sicherheitsfilter, die Links in E-Mails vorab aufrufen (z. B. Microsoft Defender), ihn nicht.
+- **Code:** auf der Anmeldeseite eingeben – praktisch, wenn die E-Mail auf einem anderen Gerät gelesen wird. Nach 5 falschen Codes ist die E-Mail ungültig.
+- **Keine Auskunft über Adressen:** Die Seite antwortet immer „Falls die Adresse freigeschaltet ist, haben wir Ihnen eine E-Mail gesendet“. Gesendet wird nur an Ansprechpartner mit Portalzugang (aktiv, aktiver Kunde, Adresse eindeutig); Ablehnungen stehen im Audit-Log.
+- **Grenzen:** 3 E-Mails je Adresse in 15 Minuten, dazu die Grenze je IP-Adresse (30 Versuche in 10 Minuten).
+- Entzogener Zugang, Deaktivierung oder eine geänderte Adresse machen offene Links und Codes sofort ungültig.
+- Voraussetzung: E-Mail-Anbindung (Support-Postfach, docs/MAIL.md). Ohne sie erscheint die Möglichkeit nicht.
+
+**Unterschied zur Microsoft-Anmeldung:** Hier zählt der Zugriff auf das Postfach – die Bindung an ein bestimmtes Microsoft-Konto entfällt. Bekommt beim Kunden später jemand anderes dieselbe Adresse, kann er sich anmelden. Darum bei Personalwechseln beim Kunden den Zugang entziehen bzw. die Adresse anpassen.
 
 ## 3. Was Kunden sehen und tun können
 

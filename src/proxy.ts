@@ -48,8 +48,8 @@ export function proxy(req: NextRequest) {
   if (route.kind === "portal") {
     const prefix = portalHostname ? "" : "/portal";
     const loginPath = `${prefix}/anmelden`;
-    // Ohne Sitzung erreichbar: die Anmeldung und die Zufriedenheitsumfrage (Zugang über das Token im Link).
-    const isLogin = route.path === "/portal/anmelden" || route.path.startsWith("/portal/umfrage/");
+    // Ohne Sitzung erreichbar: die Anmeldung (auch der Anmeldelink aus der E-Mail) und die Zufriedenheitsumfrage.
+    const isLogin = route.path === "/portal/anmelden" || route.path === "/portal/anmelden/link" || route.path.startsWith("/portal/umfrage/");
     const hasSession = req.cookies.has(PORTAL_SESSION_COOKIE) || req.cookies.has(PORTAL_SESSION_COOKIE_SECURE);
     if (!isLogin && !hasSession) {
       const url = req.nextUrl.clone();

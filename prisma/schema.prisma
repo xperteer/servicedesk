@@ -35,6 +35,8 @@ enum UserRole {
 enum AuthMethod {
   ENTRA
   DEV
+  /// Kundenportal: Anmeldung mit Link bzw. Code per E-Mail (ohne Microsoft-Konto).
+  EMAIL
 }
 
 model User {
@@ -104,6 +106,27 @@ model Session {
 }
 
 /// Sitzung im Kundenportal – getrennt von den Sitzungen der Mitarbeiter (eigene Tabelle, eigenes Cookie).
+/// Anmeldung im Kundenportal per E-Mail: einmaliger Link und sechsstelliger Code, 15 Minuten gültig. Gespeichert sind
+/// nur Hashes; nach Verwendung, Ablauf oder 5 falschen Codes ungültig.
+model PortalLoginCode {
+  id        String    @id @default(cuid())
+  contactId String
+  /// SHA-256 des Link-Tokens (32 Byte Zufall).
+  tokenHash String    @unique
+  /// SHA-256 aus ID und Code – der Code allein ist zu kurz, um ihn ohne Bezug zu speichern.
+  codeHash  String
+  attempts  Int       @default(0)
+  expiresAt DateTime
+  usedAt    DateTime?
+  ip        String?
+  createdAt DateTime  @default(now())
+
+  contact Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@index([contactId, createdAt])
+  @@index([expiresAt])
+}
+
 model PortalSession {
   id         String     @id @default(cuid())
   /// SHA-256 des Sitzungstokens; das Token selbst liegt nur im Cookie.
@@ -277,6 +300,7 @@ model Contact {
   tickets        Ticket[]
   comments       Comment[]
   portalSessions PortalSession[]
+  portalLoginCodes PortalLoginCode[]
   auditLogs      AuditLog[]
   surveys        SatisfactionSurvey[]
 

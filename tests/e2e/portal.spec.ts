@@ -45,7 +45,7 @@ test.describe.serial("Kundenportal", () => {
 
   test("ohne Freischaltung: kein Zugang", async ({ page }) => {
     await page.goto(`${PORTAL}/anmelden`);
-    await page.getByLabel("E-Mail-Adresse").fill("m.lange@nordwind-logistik.example");
+    await page.getByLabel("E-Mail-Adresse (Test-Anmeldung)").fill("m.lange@nordwind-logistik.example");
     await page.getByRole("button", { name: "Anmelden" }).click();
     await expect(page.getByText(/Kein Zugang – bitte wenden Sie sich an xperteer/)).toBeVisible();
   });

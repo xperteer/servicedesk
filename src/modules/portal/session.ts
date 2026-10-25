@@ -49,6 +49,8 @@ export async function destroyPortalSession(token: string): Promise<void> {
 
 /** Beendet alle Portal-Sitzungen eines Ansprechpartners (Zugang entzogen, E-Mail-Adresse geändert, deaktiviert). */
 export async function revokePortalSessions(db: Db, contactId: string): Promise<number> {
+  // Auch offene Anmelde-E-Mails verlieren ihre Gültigkeit (z. B. an die alte Adresse gesendet).
+  await db.portalLoginCode.deleteMany({ where: { contactId } });
   return (await db.portalSession.deleteMany({ where: { contactId } })).count;
 }
 

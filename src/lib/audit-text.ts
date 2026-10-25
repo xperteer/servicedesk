@@ -34,6 +34,7 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   "auth.login_denied": "Anmeldung abgelehnt",
   "auth.logout": "Abmeldung",
   "portal.login": "Anmeldung im Kundenportal",
+  "portal.login_code": "Anmelde-E-Mail für das Kundenportal gesendet",
   "portal.login_denied": "Anmeldung im Kundenportal abgelehnt",
   "portal.logout": "Abmeldung im Kundenportal",
   "contact.portal_link": "Kundenportal: Microsoft-Konto verknüpft",
@@ -164,7 +165,7 @@ export function auditActionLabel(action: string): string {
   return AUDIT_ACTION_LABEL[action] ?? action;
 }
 
-const LOGIN_METHOD_LABEL: Record<string, string> = { ENTRA: "über Microsoft Entra ID", DEV: "über die Entwicklungs-Anmeldung" };
+const LOGIN_METHOD_LABEL: Record<string, string> = { ENTRA: "über Microsoft Entra ID", DEV: "über die Entwicklungs-Anmeldung", EMAIL: "mit Link bzw. Code per E-Mail" };
 
 const LOGIN_DENIED_LABEL: Record<string, string> = {
   not_provisioned: "kein Zugang eingerichtet",
@@ -179,6 +180,7 @@ const PORTAL_DENIED_LABEL: Record<string, string> = {
   invalid_token: "ungültige Anmeldung",
   no_identity: "Konto liefert keine E-Mail-Adresse",
   no_contact: "kein Ansprechpartner mit dieser Adresse",
+  email_unknown: "Anmelde-E-Mail angefordert – Adresse nicht (eindeutig) freigeschaltet, nichts gesendet",
   not_enabled: "kein Zugang zum Kundenportal",
   inactive: "Ansprechpartner oder Kunde deaktiviert",
   ambiguous: "Adresse bei mehreren Kunden freigeschaltet",

@@ -14,6 +14,7 @@ import { deleteExpiredPortalSessions } from "@/modules/portal/session";
 import { runLexwareSync } from "@/modules/lexware/sync";
 import { syncRemoteSessions } from "@/modules/teamviewer/service";
 import { processPreparedDrafts } from "@/modules/ai/copilot";
+import { deleteOldLoginCodes } from "@/modules/portal/email-login";
 import { processLogoQueue } from "@/modules/logos/service";
 import { cleanupMonitoring, evaluateMonitoring } from "@/modules/monitoring/evaluate";
 import type { DomainEvent, DomainEventType } from "@/modules/events/outbox";
@@ -220,16 +221,17 @@ export async function autoCloseSolved(now = new Date(), days = env().AUTO_CLOSE_
 export async function housekeeping(now = new Date()): Promise<Record<string, number>> {
   const outboxCutoff = new Date(now.getTime() - 30 * 86_400_000);
   const notificationCutoff = new Date(now.getTime() - 90 * 86_400_000);
-  const [attachments, sessions, portalSessions, outbox, notifications, staleAnalyses] = await Promise.all([
+  const [attachments, sessions, portalSessions, portalLoginCodes, outbox, notifications, staleAnalyses] = await Promise.all([
     cleanupOrphanAttachments(24, now),
     deleteExpiredSessions(now),
     deleteExpiredPortalSessions(now),
+    deleteOldLoginCodes(now),
     prisma.outboxEvent.deleteMany({ where: { processedAt: { lt: outboxCutoff } } }),
     // Gelesene sowie nie in der Glocke gezeigte (nur Push/E-Mail bzw. Erledigt-Marke), bereits zugestellte Benachrichtigungen.
     prisma.notification.deleteMany({ where: { OR: [{ readAt: { lt: notificationCutoff } }, { inApp: false, deliverAfter: null, createdAt: { lt: notificationCutoff } }] } }),
     failStaleAnalyses(now),
   ]);
-  return { attachments, sessions, portalSessions, outbox: outbox.count, notifications: notifications.count, staleAnalyses };
+  return { attachments, sessions, portalSessions, portalLoginCodes, outbox: outbox.count, notifications: notifications.count, staleAnalyses };
 }
 
 /** Stündlicher Kundenabgleich mit Lexware Office; liefert die Zähler (ausgeschaltet oder belegt: leer). */
