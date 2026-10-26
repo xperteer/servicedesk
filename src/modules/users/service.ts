@@ -24,6 +24,7 @@ export async function listUsers(ctx: Ctx) {
     organizationIds: u.organizationAccess.map((a) => a.organizationId),
     linkedToEntra: u.entraObjectId !== null,
     lastLoginAt: u.lastLoginAt,
+    invitedAt: u.invitedAt,
   }));
 }
 export type UserItem = Awaited<ReturnType<typeof listUsers>>[number];

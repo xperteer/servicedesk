@@ -113,6 +113,7 @@ export async function getOrganization(ctx: Ctx, id: string) {
       /** Mit einem Microsoft-Konto verknüpft (erste Anmeldung im Portal) und zuletzt angemeldet. */
       portalLinked: c.portalEntraObjectId !== null,
       portalLastLoginAt: c.portalLastLoginAt,
+      portalInvitedAt: c.portalInvitedAt,
     })),
     contracts: org.contracts.map((c, i) => ({
       id: c.id,

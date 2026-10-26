@@ -185,9 +185,13 @@ function ContactForm({ onOpenChange, organizationId, contact, defaultLanguage = 
   );
   const [form, setForm] = React.useState(initial);
   const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => setForm((f) => ({ ...f, [key]: value }));
+  const canInvite = useMeta().data?.invitationsAvailable ?? false;
+  // Einladung anbieten, wenn der Zugang neu eingeschaltet wird (bzw. noch nie eingeladen wurde).
+  const offerInvite = canInvite && form.portalAccess && Boolean(form.email.trim()) && form.isActive && (!contact?.portalAccess || !contact.portalInvitedAt);
+  const [invite, setInvite] = React.useState(true);
 
   const save = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       const body: ContactInput = {
         firstName: form.firstName || null,
         lastName: form.lastName,
@@ -202,7 +206,17 @@ function ContactForm({ onOpenChange, organizationId, contact, defaultLanguage = 
         portalSeesAllCompanyTickets: form.portalAccess && form.portalSeesAllCompanyTickets,
         language: form.language || null,
       };
-      return contact ? apiFetch(`/api/v1/contacts/${contact.id}`, { method: "PATCH", body }) : apiFetch(`/api/v1/organizations/${organizationId}/contacts`, { method: "POST", body });
+      const saved = contact ? await apiFetch<{ id: string }>(`/api/v1/contacts/${contact.id}`, { method: "PATCH", body }) : await apiFetch<{ id: string }>(`/api/v1/organizations/${organizationId}/contacts`, { method: "POST", body });
+      if (offerInvite && invite) {
+        // Gespeichert ist der Ansprechpartner in jedem Fall; scheitert nur die Einladung, lässt sie sich erneut senden.
+        try {
+          await apiFetch(`/api/v1/contacts/${contact?.id ?? saved.id}/portal-invite`, { method: "POST" });
+          toast.success(`Einladung zum Kundenportal an ${form.email.trim()} gesendet`);
+        } catch (err) {
+          toast.error(`Gespeichert, Einladung nicht gesendet: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      return saved;
     },
     onSuccess: () => {
       invalidateCustomers(qc);
@@ -263,9 +277,14 @@ function ContactForm({ onOpenChange, organizationId, contact, defaultLanguage = 
             <Checkbox checked={form.portalAccess && form.portalSeesAllCompanyTickets} disabled={!form.portalAccess} onChange={(e) => set("portalSeesAllCompanyTickets", e.target.checked)} /> Sieht alle Tickets der Firma
           </label>
           <p className="text-[12px] text-ink-3">
-            Anmeldung mit dem Microsoft-Geschäftskonto zur obigen E-Mail-Adresse. Ohne „alle Tickets“ sieht der Ansprechpartner nur seine eigenen.
+            Anmeldung mit dem Microsoft-Geschäftskonto zur obigen E-Mail-Adresse oder per Anmeldelink an diese Adresse. Ohne „alle Tickets“ sieht der Ansprechpartner nur seine eigenen.
             {contact?.portalAccess ? (contact.portalLastLoginAt ? ` Zuletzt angemeldet: ${formatDateTime(contact.portalLastLoginAt)}.` : " Noch nicht angemeldet.") : null}
           </p>
+          {offerInvite ? (
+            <label className="flex items-center gap-2 pt-1">
+              <Checkbox checked={invite} onChange={(e) => setInvite(e.target.checked)} /> Einladung per E-Mail senden (mit Anmeldelink, 7 Tage gültig)
+            </label>
+          ) : null}
           {contact?.portalLinked && form.email.trim().toLowerCase() !== (contact.email ?? "").toLowerCase() ? (
             <p className="text-[12px] text-warn">Mit der neuen E-Mail-Adresse wird die Verknüpfung mit dem bisherigen Microsoft-Konto aufgehoben.</p>
           ) : null}

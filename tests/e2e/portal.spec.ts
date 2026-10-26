@@ -40,7 +40,8 @@ test.describe.serial("Kundenportal", () => {
     await page.getByRole("button", { name: "Ansprechpartner speichern" }).click();
     const portalUsers = page.getByRole("list", { name: "Benutzer des Kundenportals" });
     await expect(portalUsers).toContainText("Jan Petersen");
-    await expect(portalUsers).toContainText("noch nicht angemeldet");
+    // Mit der Freischaltung geht standardmäßig eine Einladung hinaus (E-Mail an den Graph-Nachbau).
+    await expect(portalUsers).toContainText("eingeladen gerade eben");
   });
 
   test("ohne Freischaltung: kein Zugang", async ({ page }) => {

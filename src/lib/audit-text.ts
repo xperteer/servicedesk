@@ -38,6 +38,8 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   "portal.login_denied": "Anmeldung im Kundenportal abgelehnt",
   "portal.logout": "Abmeldung im Kundenportal",
   "contact.portal_link": "Kundenportal: Microsoft-Konto verknüpft",
+  "contact.portal_invite": "Einladung zum Kundenportal gesendet",
+  "user.invite": "Einladung an Mitarbeiter gesendet",
   "ticket.create": "Ticket angelegt",
   "ticket.update": "Ticket geändert",
   "ticket.merge": "Tickets zusammengeführt",

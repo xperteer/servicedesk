@@ -50,6 +50,8 @@ model User {
   /// true: Benutzer sieht nur Kunden aus `organizationAccess`.
   restrictedToOrganizations Boolean   @default(false)
   lastLoginAt               DateTime?
+  /// Zuletzt per E-Mail eingeladen (Hinweis auf Adresse und Anmeldung mit Microsoft).
+  invitedAt                 DateTime?
   createdAt                 DateTime  @default(now())
   updatedAt                 DateTime  @updatedAt
 
@@ -293,6 +295,8 @@ model Contact {
   portalEntraObjectId         String?
   portalLinkedAt              DateTime?
   portalLastLoginAt           DateTime?
+  /// Zuletzt per E-Mail zum Kundenportal eingeladen (Link gilt 7 Tage).
+  portalInvitedAt             DateTime?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 

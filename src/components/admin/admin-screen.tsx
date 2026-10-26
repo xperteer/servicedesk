@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Pencil, Plus, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Mail, Pencil, Plus, Trash2 } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
 import { CategoryLabel } from "@/components/common/badges";
@@ -48,12 +48,26 @@ function UserForm({ user, onClose }: { user?: UserDto; onClose: () => void }) {
     restricted: user?.restrictedToOrganizations ?? false,
     organizationIds: user?.organizationIds ?? ([] as string[]),
   });
+  const canInvite = meta.data?.invitationsAvailable ?? false;
+  const [invite, setInvite] = React.useState(true);
+  const saved = useSave("users", onClose, user ? "Benutzer gespeichert" : "Benutzer angelegt");
   const save = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       const body = { name: form.name, role: form.role, isActive: form.isActive, restrictedToOrganizations: form.restricted, organizationIds: form.restricted ? form.organizationIds : [] };
-      return user ? apiFetch(`/api/v1/admin/users/${user.id}`, { method: "PATCH", body }) : apiFetch("/api/v1/admin/users", { method: "POST", body: { ...body, email: form.email } });
+      if (user) return apiFetch(`/api/v1/admin/users/${user.id}`, { method: "PATCH", body });
+      const created = await apiFetch<{ id: string }>("/api/v1/admin/users", { method: "POST", body: { ...body, email: form.email } });
+      if (invite && canInvite) {
+        // Der Benutzer ist angelegt; scheitert nur die Einladung, bleibt er bestehen – sie lässt sich in der Liste erneut senden.
+        try {
+          await apiFetch(`/api/v1/admin/users/${created.id}/invite`, { method: "POST" });
+          toast.success(`Einladung an ${form.email} gesendet`);
+        } catch (err) {
+          toast.error(`Benutzer angelegt, Einladung nicht gesendet: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      return created;
     },
-    ...useSave("users", onClose, user ? "Benutzer gespeichert" : "Benutzer angelegt"),
+    ...saved,
   });
   return (
     <form onSubmit={(e) => { e.preventDefault(); save.mutate(); }} className="space-y-3">
@@ -79,6 +93,11 @@ function UserForm({ user, onClose }: { user?: UserDto; onClose: () => void }) {
             <Picker multiple label="Zugängliche Kunden" placeholder="Kunden auswählen" options={meta.data?.organizations.map((o) => ({ value: o.id, label: o.name })) ?? []} value={form.organizationIds} onChange={(v) => setForm({ ...form, organizationIds: v })} className="h-auto min-h-8 py-1" />
           ) : null}
         </div>
+      ) : null}
+      {!user ? (
+        <label className={cn("flex items-center gap-2", !canInvite && "text-ink-3")} title={canInvite ? undefined : "Nur mit E-Mail-Anbindung (Verwaltung → E-Mail)"}>
+          <Checkbox checked={invite && canInvite} disabled={!canInvite} onChange={(e) => setInvite(e.target.checked)} /> Einladung per E-Mail senden (Adresse des ServiceDesk, Anmeldung mit Microsoft)
+        </label>
       ) : null}
       {user ? (
         <label className="flex items-center gap-2">
@@ -107,6 +126,17 @@ function UserDialog({ state, onClose }: { state: { open: boolean; user?: UserDto
 function UsersTab() {
   const users = useAdminList<UserDto[]>("users", "/api/v1/admin/users");
   const [dialog, setDialog] = React.useState<{ open: boolean; user?: UserDto }>({ open: false });
+  const meta = useMeta();
+  const qc = useQueryClient();
+  const confirm = useConfirm();
+  const invite = useMutation({
+    mutationFn: (u: UserDto) => apiFetch(`/api/v1/admin/users/${u.id}/invite`, { method: "POST" }),
+    onSuccess: (_data, u) => {
+      toast.success(`Einladung an ${u.email} gesendet`);
+      void qc.invalidateQueries({ queryKey: ["admin", "users"] });
+    },
+    onError: showError,
+  });
   return (
     <Panel title="Benutzer" description="Es gibt keine offene Registrierung. Nur hier angelegte Benutzer können sich anmelden." action={<Button variant="primary" size="sm" onClick={() => setDialog({ open: true })}><Plus /> Benutzer anlegen</Button>}>
       <ErrorNote error={users.error} className="m-3" />
@@ -132,8 +162,25 @@ function UsersTab() {
               <td className="text-ink-2">{u.email}</td>
               <td>{ROLE_LABEL[u.role]}</td>
               <td className="text-ink-2">{u.role === "ADMIN" || !u.restrictedToOrganizations ? "Alle Kunden" : `${u.organizationIds.length} Kunde(n)`}</td>
-              <td className="text-ink-2">{u.lastLoginAt ? formatDateTime(u.lastLoginAt) : "noch nie"}</td>
-              <td className="pr-2 text-right">
+              <td className="text-ink-2">
+                {u.lastLoginAt ? formatDateTime(u.lastLoginAt) : "noch nie"}
+                {!u.lastLoginAt && u.invitedAt ? <span className="block text-[12px] text-ink-3">eingeladen {formatDateTime(u.invitedAt)}</span> : null}
+              </td>
+              <td className="pr-2 text-right whitespace-nowrap">
+                {meta.data?.invitationsAvailable && u.isActive ? (
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    disabled={invite.isPending}
+                    title={u.invitedAt ? `Zuletzt eingeladen ${formatDateTime(u.invitedAt)}` : "Einladung per E-Mail senden"}
+                    aria-label={`Einladung an ${u.name} senden`}
+                    onClick={async () => {
+                      if (await confirm({ title: `Einladung an ${u.name} senden?`, description: `E-Mail an ${u.email} mit der Adresse des ServiceDesk und dem Hinweis, sich mit dem Microsoft-Konto anzumelden.`, confirmLabel: "Einladung senden" })) invite.mutate(u);
+                    }}
+                  >
+                    <Mail />
+                  </Button>
+                ) : null}
                 <Button variant="ghost" size="icon-sm" onClick={() => setDialog({ open: true, user: u })} aria-label={`${u.name} bearbeiten`}><Pencil /></Button>
               </td>
             </tr>

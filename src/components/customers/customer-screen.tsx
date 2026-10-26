@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeft, Globe, MapPin, Pencil, Phone, Plus, Star } from "lucide-react";
+import { ChevronLeft, Globe, Mail, MapPin, Pencil, Phone, Plus, Star } from "lucide-react";
 import Link from "next/link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import * as React from "react";
@@ -14,7 +14,8 @@ import { Button } from "@/components/ui/button";
 import { EmptyState, Skeleton } from "@/components/ui/misc";
 import type { TicketStatus } from "@/generated/prisma/enums";
 import { ApiError, apiFetch } from "@/lib/client/api";
-import { showError, useCan, useOrganization, useTickets, useViews, type OrganizationDto } from "@/lib/client/queries";
+import { showError, useCan, useMeta, useOrganization, useTickets, useViews, type OrganizationDto } from "@/lib/client/queries";
+import { useConfirm } from "@/components/ui/confirm";
 import { formatDate, formatMinutes, formatMoney, formatRelative } from "@/lib/format";
 import { ACTIVE_STATUSES, CONTRACT_STATUS_LABEL, QUOTA_PERIOD_LABEL, ROUNDING_LABEL, STATUS_LABEL, STATUS_ORDER } from "@/lib/labels";
 import { cn } from "@/lib/utils";
@@ -37,6 +38,36 @@ function VipToggle({ organizationId, isVip }: { organizationId: string; isVip: b
     <Button aria-pressed={isVip} disabled={toggle.isPending} onClick={() => toggle.mutate()} title={isVip ? "VIP-Kennzeichen entfernen" : "Als VIP-Kunde kennzeichnen (Bedingung in Regeln)"}>
       <Star className={cn(isVip && "fill-current text-warn")} /> {isVip ? "VIP-Kunde" : "Als VIP kennzeichnen"}
     </Button>
+  );
+}
+
+/** „Einladen“ bzw. „Erneut einladen“: E-Mail mit Adresse des Portals und Anmeldelink (7 Tage gültig). */
+function PortalInviteButton({ contact }: { contact: { id: string; name: string; email: string | null; portalInvitedAt: string | null; portalLastLoginAt: string | null } }) {
+  const available = useMeta().data?.invitationsAvailable ?? false;
+  const qc = useQueryClient();
+  const confirm = useConfirm();
+  const invite = useMutation({
+    mutationFn: () => apiFetch(`/api/v1/contacts/${contact.id}/portal-invite`, { method: "POST" }),
+    onSuccess: () => {
+      toast.success(`Einladung an ${contact.email} gesendet`);
+      invalidateCustomers(qc);
+    },
+    onError: showError,
+  });
+  if (!available) return null;
+  const label = contact.portalInvitedAt || contact.portalLastLoginAt ? "Erneut einladen" : "Einladen";
+  return (
+    <button
+      type="button"
+      disabled={invite.isPending}
+      className="inline-flex items-center gap-1 text-accent hover:underline disabled:opacity-60"
+      aria-label={`${label}: ${contact.name}`}
+      onClick={async () => {
+        if (await confirm({ title: `${contact.name} zum Kundenportal einladen?`, description: `E-Mail an ${contact.email} mit der Adresse des Portals und einem persönlichen Anmeldelink (7 Tage gültig, einmal verwendbar).`, confirmLabel: "Einladung senden" })) invite.mutate();
+      }}
+    >
+      <Mail className="size-3.5" aria-hidden /> {label}
+    </button>
   );
 }
 
@@ -247,10 +278,13 @@ export function CustomerScreen({ id }: { id: string }) {
                           {c.name}
                           <span className="ml-2 font-normal text-ink-3">{c.email}</span>
                         </span>
-                        <span className="text-[12px] text-ink-3">
-                          {c.portalSeesAllCompanyTickets ? "alle Tickets der Firma" : "eigene Tickets"} ·{" "}
-                          {c.portalLastLoginAt ? `zuletzt angemeldet ${formatRelative(c.portalLastLoginAt)}` : "noch nicht angemeldet"}
-                          {!c.isActive ? " · inaktiv (kein Zugang)" : null}
+                        <span className="flex flex-wrap items-center gap-x-2 text-[12px] text-ink-3">
+                          <span>
+                            {c.portalSeesAllCompanyTickets ? "alle Tickets der Firma" : "eigene Tickets"} ·{" "}
+                            {c.portalLastLoginAt ? `zuletzt angemeldet ${formatRelative(c.portalLastLoginAt)}` : c.portalInvitedAt ? `eingeladen ${formatRelative(c.portalInvitedAt)}` : "noch nicht angemeldet"}
+                            {!c.isActive ? " · inaktiv (kein Zugang)" : null}
+                          </span>
+                          {canWrite && c.isActive && c.email ? <PortalInviteButton contact={c} /> : null}
                         </span>
                       </li>
                     ))}

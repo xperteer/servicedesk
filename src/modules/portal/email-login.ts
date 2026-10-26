@@ -106,12 +106,7 @@ export async function requestEmailLogin(input: { email: string; returnTo: string
     await audit(prisma, { actorType: "SYSTEM", user: null, scope: { kind: "all" }, ip: meta.ip, requestId: meta.requestId }, { action: "portal.login_denied", entityType: "contact", entityId: "unbekannt", metadata: { reason: "email_unknown", method: "EMAIL", email } }).catch(() => undefined);
     return { sent: true };
   }
-  const token = randomBytes(32).toString("base64url");
-  const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
-  const row = await prisma.portalLoginCode.create({ data: { contactId: contact.id, tokenHash: hashToken(token), codeHash: "", expiresAt: new Date(Date.now() + CODE_TTL_MS), ip: meta.ip ?? null } });
-  await prisma.portalLoginCode.update({ where: { id: row.id }, data: { codeHash: codeHash(row.id, code) } });
-  const portal = env().portal;
-  const link = new URL(`${portalHref("/anmelden/link", portal.pathPrefix)}?token=${encodeURIComponent(token)}&returnTo=${encodeURIComponent(input.returnTo)}`, portal.origin).toString();
+  const { row, code, link } = await issueLoginCode(contact.id, CODE_TTL_MS, input.returnTo, meta.ip);
   const language: Lang = contact.language ?? input.language;
   const content = loginMailContent({ name: contactDisplayName(contact), link, code, language });
   try {
@@ -131,6 +126,20 @@ export async function requestEmailLogin(input: { email: string; returnTo: string
   return { sent: true };
 }
 
+/**
+ * Link und Code für einen Ansprechpartner anlegen (nur Hashes gespeichert). Auch für Einladungen (längere Gültigkeit).
+ * Liefert den Link mit `returnTo` und den Klartext-Code – beide nur zum Versand, nie gespeichert.
+ */
+export async function issueLoginCode(contactId: string, ttlMs: number, returnTo: string, ip?: string) {
+  const token = randomBytes(32).toString("base64url");
+  const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+  const row = await prisma.portalLoginCode.create({ data: { contactId, tokenHash: hashToken(token), codeHash: "", expiresAt: new Date(Date.now() + ttlMs), ip: ip ?? null } });
+  await prisma.portalLoginCode.update({ where: { id: row.id }, data: { codeHash: codeHash(row.id, code) } });
+  const portal = env().portal;
+  const link = new URL(`${portalHref("/anmelden/link", portal.pathPrefix)}?token=${encodeURIComponent(token)}&returnTo=${encodeURIComponent(returnTo)}`, portal.origin).toString();
+  return { row, code, link };
+}
+
 const INVALID = "Der Link oder Code ist ungültig oder abgelaufen. Bitte fordern Sie eine neue E-Mail an.";
 
 /** Prüft Link-Token bzw. Adresse + Code, verbraucht den Eintrag (einmalig) und liefert den Ansprechpartner. */
@@ -141,13 +150,12 @@ export async function redeemEmailLogin(input: { token: string } | { email: strin
   } else {
     const email = normalizeEmail(input.email);
     const contact = await eligibleContact(email);
-    row = contact ? await prisma.portalLoginCode.findFirst({ where: { contactId: contact.id, usedAt: null, expiresAt: { gt: now } }, orderBy: { createdAt: "desc" } }) : null;
-    if (row) {
-      if (row.attempts >= MAX_CODE_ATTEMPTS) throw new UnauthorizedError(INVALID);
-      if (!sameHash(row.codeHash, codeHash(row.id, input.code.trim()))) {
-        await prisma.portalLoginCode.update({ where: { id: row.id }, data: { attempts: { increment: 1 } } });
-        throw new UnauthorizedError(INVALID);
-      }
+    // Alle offenen Einträge prüfen (z. B. Einladung und eine spätere Anmelde-E-Mail); Fehlversuche zählen für alle.
+    const candidates = contact ? await prisma.portalLoginCode.findMany({ where: { contactId: contact.id, usedAt: null, expiresAt: { gt: now }, attempts: { lt: MAX_CODE_ATTEMPTS } }, orderBy: { createdAt: "desc" }, take: 10 }) : [];
+    row = candidates.find((c) => sameHash(c.codeHash, codeHash(c.id, input.code.trim()))) ?? null;
+    if (!row) {
+      if (candidates.length) await prisma.portalLoginCode.updateMany({ where: { id: { in: candidates.map((c) => c.id) } }, data: { attempts: { increment: 1 } } });
+      throw new UnauthorizedError(INVALID);
     }
   }
   if (!row || row.usedAt || row.expiresAt <= now || row.attempts >= MAX_CODE_ATTEMPTS) throw new UnauthorizedError(INVALID);
@@ -160,7 +168,8 @@ export async function redeemEmailLogin(input: { token: string } | { email: strin
   return { id: contact.id, organizationId: contact.organizationId, organizationName: contact.organization.name, name: contactDisplayName(contact), email: contact.email, seesAllCompanyTickets: contact.portalSeesAllCompanyTickets };
 }
 
-/** Aufräumen: abgelaufene bzw. verwendete Einträge älter als einen Tag. */
+/** Aufräumen: seit mehr als einem Tag abgelaufene bzw. verwendete Einträge (Einladungen gelten 7 Tage). */
 export async function deleteOldLoginCodes(now = new Date()): Promise<number> {
-  return (await prisma.portalLoginCode.deleteMany({ where: { createdAt: { lt: new Date(now.getTime() - 24 * 60 * 60_000) } } })).count;
+  const cutoff = new Date(now.getTime() - 24 * 60 * 60_000);
+  return (await prisma.portalLoginCode.deleteMany({ where: { OR: [{ expiresAt: { lt: cutoff } }, { usedAt: { lt: cutoff } }] } })).count;
 }

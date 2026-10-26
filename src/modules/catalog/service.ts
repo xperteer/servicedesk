@@ -9,6 +9,7 @@ import { assertCan, can, orgIdWhere, orgScopeWhere, requireUser } from "@/module
 import { ROLE_PERMISSIONS } from "@/modules/auth/permissions";
 import { requestSlaRecompute } from "@/modules/tickets/holiday-service";
 import type { categorySchema, serviceTypeSchema, slaPolicySchema, updateCategorySchema, updateServiceTypeSchema } from "./schemas";
+import { invitationsAvailable } from "@/modules/invitations/service";
 
 /** Stammdaten für Formulare und Filter – einmal geladen, clientseitig gecacht. */
 export async function getMeta(ctx: Ctx) {
@@ -44,6 +45,8 @@ export async function getMeta(ctx: Ctx) {
     /** Gelöschte Tickets bleiben so viele Tage im Papierkorb (TICKET_TRASH_RETENTION_DAYS). */
     trashRetentionDays: env().TICKET_TRASH_RETENTION_DAYS,
     /** KI (Phase 3): eingeschaltet, Sprachmodell bzw. semantische Suche nutzbar (ohne Kundenbezug geprüft). */
+    /** Einladungen per E-Mail (Mitarbeiter, Kundenportal) – nur mit E-Mail-Anbindung. */
+    invitationsAvailable: invitationsAvailable(),
     ai: {
       enabled: ai.enabled,
       llm: evaluateAvailability(ai, "llm", null).ok,

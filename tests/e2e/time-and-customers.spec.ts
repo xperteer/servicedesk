@@ -218,7 +218,7 @@ test.describe("Verwaltung", () => {
     await page.getByRole("button", { name: "Benutzer anlegen" }).click();
     const dialog = page.getByRole("dialog", { name: "Benutzer anlegen" });
     const email = `neu-${Date.now()}@xperteer.example`;
-    await dialog.getByLabel("E-Mail").fill(email);
+    await dialog.getByLabel("E-Mail", { exact: true }).fill(email);
     await dialog.getByLabel("Name").fill("Neue Kollegin");
     await dialog.getByRole("button", { name: "Benutzer anlegen" }).click();
     await expect(page.getByRole("row").filter({ hasText: email })).toContainText("Agent");
