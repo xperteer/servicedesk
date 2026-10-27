@@ -1116,6 +1116,9 @@ model Mailbox {
   /// Eingangsbestätigung auch für Tickets aus E-Mails, die ein Mitarbeiter an das Postfach weitergeleitet hat
   /// (an den ursprünglichen Absender). Standard: aus.
   acknowledgeStaffForwards Boolean @default(false)
+  /// Bisherigen öffentlichen Verlauf (höchstens 5 Nachrichten, ohne interne Notizen) als Zitat unter Antworten
+  /// anhängen – wie die zitierte Antwort in Outlook; E-Mail-Programme klappen ihn meist ein. Standard: an.
+  quoteHistory    Boolean   @default(true)
   /// Letzte erfolgreiche Synchronisation.
   lastSyncAt      DateTime?
   lastSyncError   String?

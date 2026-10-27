@@ -166,6 +166,19 @@ function MailboxPanel({ settings, status }: { settings: MailSettingsDto; status:
             {settings.isActive ? "Anbindung pausieren" : "Anbindung fortsetzen"}
           </Button>
         </dd>
+        <dt>Verlauf in Antworten</dt>
+        <dd className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <span className="text-ink-2" data-testid="mail-quote-history">
+            {settings.quoteHistory ? "Unter jeder Antwort steht der bisherige öffentliche Verlauf als Zitat (höchstens 5 Nachrichten, ohne interne Notizen)." : "Antworten enthalten nur die neue Nachricht."}
+          </span>
+          <Button
+            size="sm"
+            disabled={update.isPending}
+            onClick={() => update.mutate({ quoteHistory: !settings.quoteHistory }, { onSuccess: () => toast.success(settings.quoteHistory ? "Verlauf in Antworten ausgeschaltet" : "Verlauf in Antworten eingeschaltet"), onError: showError })}
+          >
+            {settings.quoteHistory ? "Verlauf weglassen" : "Verlauf anhängen"}
+          </Button>
+        </dd>
         <dt>Letzter Abruf</dt>
         <dd className="text-ink-2">{mailbox?.lastSyncAt ? `${formatDateTime(mailbox.lastSyncAt)} (${formatRelative(mailbox.lastSyncAt)})` : "Noch kein vollständiger Abruf."}</dd>
         <dt>Letzter Fehler</dt>

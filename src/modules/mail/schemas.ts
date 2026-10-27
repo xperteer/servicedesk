@@ -68,6 +68,8 @@ export const mailSettingsSchema = z
     acknowledgementHtml: z.string().max(20_000).nullable(),
     /** Eingangsbestätigung auch für Tickets aus E-Mails, die ein Mitarbeiter weitergeleitet hat (Standard: aus). */
     acknowledgeStaffForwards: z.boolean(),
+    /** Bisherigen öffentlichen Verlauf als Zitat unter Antworten anhängen (Standard: an). */
+    quoteHistory: z.boolean(),
     /** Englische Fassungen (optional; leer = es gilt die deutsche). */
     signatureHtmlEn: z.string().max(20_000).nullable(),
     acknowledgementHtmlEn: z.string().max(20_000).nullable(),

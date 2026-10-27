@@ -73,6 +73,8 @@ export async function getMailSettings(ctx: Ctx) {
     /** Vorschau mit den Angaben des angemeldeten Benutzers. */
     signaturePreviewHtml: ctx.user ? renderSignature(mailbox?.signatureHtml, ctx.user) : "",
     placeholders: SIGNATURE_PLACEHOLDERS,
+    /** Bisheriger öffentlicher Verlauf (höchstens 5 Nachrichten) als Zitat unter Antworten. */
+    quoteHistory: mailbox?.quoteHistory ?? true,
     /** Nur lesbar: Nachrichten vor diesem Zeitpunkt werden nie importiert. */
     syncFromAt: mailbox?.syncFromAt ?? null,
     acknowledgement: {
@@ -116,6 +118,7 @@ export async function updateMailSettings(ctx: Ctx, patch: z.output<typeof mailSe
     acknowledgementHtml?: string | null;
     acknowledgementHtmlEn?: string | null;
     acknowledgeStaffForwards?: boolean;
+    quoteHistory?: boolean;
   } = {};
   if (patch.displayName !== undefined) data.displayName = patch.displayName;
   if (patch.isActive !== undefined) data.isActive = patch.isActive;
@@ -125,6 +128,7 @@ export async function updateMailSettings(ctx: Ctx, patch: z.output<typeof mailSe
   if (patch.acknowledgementHtmlEn !== undefined) data.acknowledgementHtmlEn = cleanAcknowledgementHtml(patch.acknowledgementHtmlEn);
   if (patch.acknowledgementEnabled !== undefined) data.acknowledgementEnabled = patch.acknowledgementEnabled;
   if (patch.acknowledgeStaffForwards !== undefined) data.acknowledgeStaffForwards = patch.acknowledgeStaffForwards;
+  if (patch.quoteHistory !== undefined) data.quoteHistory = patch.quoteHistory;
   const ackEnabled = data.acknowledgementEnabled ?? mailbox.acknowledgementEnabled;
   const ackHtml = data.acknowledgementHtml !== undefined ? data.acknowledgementHtml : mailbox.acknowledgementHtml;
   if (ackEnabled && !ackHtml) {
@@ -138,6 +142,7 @@ export async function updateMailSettings(ctx: Ctx, patch: z.output<typeof mailSe
     metadata: {
       ...(data.displayName !== undefined && data.displayName !== mailbox.displayName ? { displayName: data.displayName } : {}),
       ...(data.isActive !== undefined && data.isActive !== mailbox.isActive ? { isActive: data.isActive } : {}),
+      ...(data.quoteHistory !== undefined && data.quoteHistory !== mailbox.quoteHistory ? { quoteHistory: data.quoteHistory } : {}),
       ...(data.signatureHtml !== undefined && data.signatureHtml !== mailbox.signatureHtml ? { signatureChanged: true } : {}),
       ...(data.signatureHtmlEn !== undefined && data.signatureHtmlEn !== mailbox.signatureHtmlEn ? { signatureEnChanged: true } : {}),
       ...(data.acknowledgementHtmlEn !== undefined && data.acknowledgementHtmlEn !== mailbox.acknowledgementHtmlEn ? { acknowledgementTextEnChanged: true } : {}),

@@ -430,6 +430,7 @@ export function describeAuditEntry(entry: AuditEntryLike): string {
       if (m.signatureChanged) changes.push("Signatur");
       if (m.acknowledgementEnabled !== undefined) changes.push(m.acknowledgementEnabled ? "Eingangsbestätigung eingeschaltet" : "Eingangsbestätigung ausgeschaltet");
       if (m.acknowledgementTextChanged) changes.push("Text der Eingangsbestätigung");
+      if (m.quoteHistory !== undefined) changes.push(m.quoteHistory ? "Verlauf in Antworten an" : "Verlauf in Antworten aus");
       if (m.acknowledgeStaffForwards !== undefined) changes.push(m.acknowledgeStaffForwards ? "Eingangsbestätigung auch bei Weiterleitungen von Mitarbeitern" : "keine Eingangsbestätigung bei Weiterleitungen von Mitarbeitern");
       if (changes.length) parts.push(changes.join(", "));
       break;

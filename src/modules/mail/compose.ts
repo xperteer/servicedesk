@@ -11,6 +11,7 @@ import { normalizeAddress, parseStoredRecipients, type MailAddress } from "./add
 import { parseStoredForwardOrigin } from "./forwarded";
 import { languageForRecipients } from "./language";
 import { ensureMailbox, findConfiguredMailbox, MAIL_PAUSED_MESSAGE, mailConfig } from "./mailbox";
+import { historyQuoteHtml } from "./history";
 import { buildOutboundSubject } from "./subject";
 
 /** Signatur des Postfachs in der Sprache der E-Mail (englische Fassung, sonst die deutsche). */
@@ -145,7 +146,10 @@ export async function queueOutboundMail(
   const subject = await outboundSubject(tx, input.ticket, language);
   // Unter der Signatur ggf. der Hinweis auf das Kundenportal (nur mit eigenem Host und für Empfänger mit Portalzugang).
   const portalLink = await portalLinkHtml(tx, { ...input.ticket, contactId: input.ticket.contactId ?? null }, recipients.to, language);
-  const bodyHtml = composeMailHtml(input.comment.bodyHtml, renderSignature(signatureFor(mailbox, language), input.author), portalLink);
+  const composed = composeMailHtml(input.comment.bodyHtml, renderSignature(signatureFor(mailbox, language), input.author), portalLink);
+  // Darunter der bisherige öffentliche Verlauf als Zitat (abschaltbar unter Verwaltung → E-Mail).
+  const history = mailbox.quoteHistory ? await historyQuoteHtml(tx, { ticketId: input.ticket.id, ticketNumber: input.ticket.number, excludeCommentId: input.comment.id, language }) : "";
+  const bodyHtml = `${composed}${history}`;
   const message = await insertOutboundMessage(tx, {
     mailbox,
     ticket: input.ticket,
