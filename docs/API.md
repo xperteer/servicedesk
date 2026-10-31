@@ -1,6 +1,6 @@
 # REST-API
 
-Basis: `/api/v1`. Authentifizierung über das Sitzungscookie der Anmeldung. Alle Antworten sind JSON; Fehler haben die Form
+Basis: `/api/v1`. Authentifizierung über das Sitzungscookie der Anmeldung. Für externe KI-Assistenten gibt es den MCP-Zugang mit Token: [MCP.md](MCP.md). Alle Antworten sind JSON; Fehler haben die Form
 
 ```json
 { "error": { "code": "validation", "message": "Die Eingabe ist ungültig.", "details": [{ "path": "subject", "message": "…" }] } }

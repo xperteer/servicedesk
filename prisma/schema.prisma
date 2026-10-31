@@ -83,6 +83,7 @@ model User {
   scheduledReplies     ScheduledReply[]
   remoteSessions       RemoteSession[]          @relation("RemoteSessionCreator")
   closedRemoteSessions RemoteSession[]          @relation("RemoteSessionCloser")
+  apiTokens            ApiToken[]
   /// TeamViewer-Benutzer-ID (z. B. „u1234567“), beim ersten Servicefall über die E-Mail-Adresse ermittelt; null = unbekannt.
   teamViewerUserId     String?
   /// Zeitpunkt der letzten Suche nach dem TeamViewer-Benutzer (auch ohne Treffer – nicht bei jedem Servicefall erneut suchen).
@@ -2093,4 +2094,36 @@ model MonitorSettings {
   /// Fehlschläge in Folge bis „gestört“ (Vorgabe für Prüfungen ohne eigene Schwelle).
   failureThreshold Int            @default(3)
   updatedAt        DateTime       @updatedAt
+}
+
+// ───────────────────────────── MCP-Zugang (docs/MCP.md) ─────────────────────────────
+
+enum ApiTokenScope {
+  /// Nur lesen: Tickets, Kunden, Wissen.
+  READ
+  /// Zusätzlich interne Notizen und Tickets anlegen – nie E-Mails senden, Status setzen, Zeit buchen oder schließen.
+  READ_NOTES
+}
+
+/// Zugang für externe KI-Assistenten über MCP (`/api/mcp`). Das Token handelt im Namen seines Benutzers – mit dessen
+/// Kundenumfang, ohne Kunden mit „KI-Verarbeitung ausgeschaltet“ – und nur mit den Werkzeugen seines Umfangs.
+model ApiToken {
+  id              String        @id @default(cuid())
+  name            String
+  /// SHA-256 (hex) des Tokens; das Token selbst wird nur beim Anlegen einmal angezeigt.
+  tokenHash       String
+  last4           String
+  userId          String
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  scope           ApiTokenScope @default(READ)
+  expiresAt       DateTime?
+  revokedAt       DateTime?
+  lastUsedAt      DateTime?
+  lastUsedIp      String?
+  /// Einfache Ratenbegrenzung: Anfragen im laufenden Minutenfenster.
+  rateWindowStart DateTime?
+  rateCount       Int           @default(0)
+  createdAt       DateTime      @default(now())
+
+  @@index([userId])
 }

@@ -36,6 +36,8 @@ export type Ctx = {
    * Ereignisse ihrer Änderungen tragen `causedByRuleId` – sie lösen keine weiteren Regeln aus (Schleifenschutz).
    */
   rule?: { id: string; name: string };
+  /** Nur über den MCP-Zugang (docs/MCP.md): das Token, mit dem der Benutzer handelt – steht in jedem Audit-Eintrag. */
+  apiToken?: { id: string; name: string };
   requestId?: string;
   ip?: string;
 };

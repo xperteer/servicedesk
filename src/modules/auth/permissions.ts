@@ -39,6 +39,8 @@ export const PERMISSIONS = [
   "survey.manage",
   /** Monitoring: Agenten, Prüfungen, Wartungsfenster und Vorgaben pflegen (nur Administratoren; Ansehen: customer.read). */
   "monitoring.manage",
+  /** MCP-Zugang: Tokens für externe KI-Assistenten anlegen und widerrufen (nur Administratoren, docs/MCP.md). */
+  "apitoken.manage",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];

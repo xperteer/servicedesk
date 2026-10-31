@@ -27,7 +27,7 @@ export async function audit(db: Db, ctx: Ctx, input: AuditInput): Promise<void> 
       organizationId: input.organizationId ?? null,
       ticketId: input.ticketId ?? null,
       changes: (input.changes && Object.keys(input.changes).length > 0 ? input.changes : undefined) as Prisma.InputJsonValue | undefined,
-      metadata: (input.metadata ?? undefined) as Prisma.InputJsonValue | undefined,
+      metadata: (ctx.apiToken ? { ...input.metadata, viaApiToken: { id: ctx.apiToken.id, name: ctx.apiToken.name } } : (input.metadata ?? undefined)) as Prisma.InputJsonValue | undefined,
       ip: ctx.ip ?? null,
       requestId: ctx.requestId ?? null,
     },

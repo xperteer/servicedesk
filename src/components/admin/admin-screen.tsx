@@ -29,6 +29,7 @@ import { MailTab } from "./mail-admin";
 import { RulesTab } from "./rules-admin";
 import { MacroManager } from "@/components/tickets/macro-picker";
 import { MonitoringTab } from "./monitoring-admin";
+import { McpTab } from "./mcp-admin";
 import { bodyRow, headRow, Panel, th, useAdminList, useSave } from "./shared";
 
 const euro = (cents: number | null | undefined) => (cents == null ? "" : (cents / 100).toFixed(2).replace(".", ","));
@@ -605,6 +606,7 @@ const TABS = [
   { key: "teamviewer", label: "TeamViewer", component: TeamViewerTab },
   { key: "ai", label: "KI", component: AiTab },
   { key: "monitoring", label: "Monitoring", component: MonitoringTab },
+  { key: "mcp", label: "MCP-Zugang", component: McpTab },
   { key: "audit", label: "Audit-Log", component: AuditTab },
 ] as const;
 
