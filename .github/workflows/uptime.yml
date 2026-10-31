@@ -5,7 +5,7 @@
 # in der GitHub-App. Ist der ServiceDesk wieder erreichbar, wird das Issue mit einem Vermerk geschlossen.
 #
 # Adresse: Repository-Variable SD_HEALTH_URL, sonst die Azure-Adresse der Produktivumgebung (Settings → Secrets and variables → Actions → Variables), z. B.
-# https://servicedesk-4ccfa102.germanywestcentral.cloudapp.azure.com/api/health
+# https://servicedesk.xperteer.com/api/health
 #
 # Hinweis: Zeitgesteuerte Abläufe startet GitHub nur aus dem Standardzweig (main); bei sehr hoher Last
 # auch einmal verspätet. Für die Prüfung von Minute zu Minute ist ein eigener Dienst besser geeignet.
@@ -33,7 +33,7 @@ jobs:
       - name: Abfragen
         id: check
         env:
-          URL: ${{ vars.SD_HEALTH_URL || 'https://servicedesk-4ccfa102.germanywestcentral.cloudapp.azure.com/api/health' }}
+          URL: ${{ vars.SD_HEALTH_URL || 'https://servicedesk.xperteer.com/api/health' }}
         run: |
           if [[ -z "$URL" ]]; then
             echo "::warning::Repository-Variable SD_HEALTH_URL fehlt – keine Prüfung."
