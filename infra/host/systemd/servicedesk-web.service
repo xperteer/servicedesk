@@ -11,7 +11,12 @@ Group=servicedesk
 WorkingDirectory=/opt/servicedesk/current
 EnvironmentFile=/etc/servicedesk/servicedesk.env
 # Nur lokal erreichbar: Nach außen spricht ausschließlich der Webserver (Caddy) mit TLS.
-ExecStart=/usr/bin/node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000
+# Gebunden wird nur an die Loopback-Adresse 127.0.0.1 – angegeben als „localhost“ (mit ipv4first, damit Node
+# stets 127.0.0.1 wählt). Grund: Next.js vergleicht das Ziel einer Umschreibung im Proxy (src/proxy.ts) mit
+# http(s)://<Wert von -H>:3000 und schreibt dabei 127.0.0.1 als „localhost“. Mit „-H 127.0.0.1“ hält Next die
+# Umschreibung für eine fremde Adresse, leitet per HTTPS an sich selbst weiter und scheitert (Kundenportal: 500).
+Environment=NODE_OPTIONS=--dns-result-order=ipv4first
+ExecStart=/usr/bin/node node_modules/next/dist/bin/next start -H localhost -p 3000
 Restart=always
 RestartSec=3
 TimeoutStopSec=20

@@ -110,3 +110,15 @@ test.describe.serial("Kundenportal", () => {
     expect((await page.request.get("/api/portal/me")).status()).toBe(404);
   });
 });
+
+test("hinter dem Webserver (HTTPS, X-Forwarded-Proto): Portalseiten ohne Serverfehler", async ({ request }) => {
+  // Wie in der Produktion: Caddy nimmt HTTPS an und reicht per HTTP an Next weiter. Die Umschreibungen im Proxy müssen
+  // intern bleiben – sonst leitet Next per HTTPS an sich selbst weiter und antwortet mit 500 (Ausfall 31.10.2026).
+  const port = new URL(E2E.baseURL).port;
+  const as = (host: string) => ({ headers: { host: `${host}:${port}`, "x-forwarded-proto": "https" }, maxRedirects: 0 });
+  const login = await request.get(`${E2E.baseURL}/anmelden`, as(E2E.portalHostname));
+  expect(login.status()).toBe(200);
+  expect(await login.text()).toContain("Kundenportal");
+  // Ohne Sitzung führt jede andere Seite zur Anmeldung – nicht zu einem Fehler.
+  for (const path of ["/", "/tickets", "/gibt-es-nicht"]) expect((await request.get(`${E2E.baseURL}${path}`, as(E2E.portalHostname))).status()).toBe(307);
+});

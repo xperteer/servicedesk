@@ -40,11 +40,12 @@ export default defineConfig({
       gracefulShutdown: { signal: "SIGTERM", timeout: 5_000 },
     },
     {
-      command: `npx next start -p ${E2E.port}`,
+      // Gestartet wie in der Produktion (infra/host/systemd/servicedesk-web.service).
+      command: `node node_modules/next/dist/bin/next start -H localhost -p ${E2E.port}`,
       url: `${E2E.baseURL}/api/health`,
       reuseExistingServer: false,
       timeout: 60_000,
-      env: { ...appEnv(), ...mailEnv(), APP_URL: E2E.baseURL, PORTAL_HOSTNAME: E2E.portalHostname },
+      env: { ...appEnv(), ...mailEnv(), APP_URL: E2E.baseURL, PORTAL_HOSTNAME: E2E.portalHostname, NODE_OPTIONS: "--dns-result-order=ipv4first" },
     },
     {
       command: `npx next start -p ${E2E.portNoMail}`,
