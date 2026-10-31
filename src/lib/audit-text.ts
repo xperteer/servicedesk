@@ -99,6 +99,8 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   "lexware.sync": "Kundenabgleich mit Lexware Office",
   "teamviewer.settings_update": "TeamViewer-Einstellungen geändert",
   "teamviewer.test": "Verbindungstest TeamViewer",
+  "teams.settings_update": "Teams-Einstellungen geändert",
+  "teams.test": "Testnachricht an Teams gesendet",
   "apitoken.create": "MCP-Token angelegt",
   "apitoken.revoke": "MCP-Token widerrufen",
   "mcp.read": "Abfrage über den MCP-Zugang",

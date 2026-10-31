@@ -20,7 +20,8 @@ describe("Kanäle je Benachrichtigungsart", () => {
     expect(defaultChannels("MENTION").push).toBe(true);
     expect(defaultChannels("SLA_BREACHED").push).toBe(true);
     expect(defaultChannels("SLA_AT_RISK").push).toBe(true);
-    expect(defaultChannels("TICKET_CREATED_BY_EMAIL")).toEqual({ inApp: true, push: false, email: false });
+    expect(defaultChannels("TICKET_CREATED_BY_EMAIL")).toEqual({ inApp: true, push: true, email: false });
+    expect(defaultChannels("TICKET_CREATED_BY_PORTAL").push).toBe(true);
     expect(defaultChannels("RULE_NOTIFICATION").push).toBe(false);
   });
 

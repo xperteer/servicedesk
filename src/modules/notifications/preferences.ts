@@ -32,8 +32,8 @@ export const NOTIFICATION_PREFERENCES: { type: NotificationType; label: string; 
   { type: "RULE_NOTIFICATION", label: "Benachrichtigung durch eine Regel", hint: "Verwaltung → Regeln", group: "Weitere" },
 ];
 
-/** Vorgaben: In der Anwendung alles; Push für das Persönliche und Fristen; E-Mail nur, wenn man es selbst einschaltet. */
-const PUSH_BY_DEFAULT: ReadonlySet<NotificationType> = new Set(["TICKET_ASSIGNED", "CUSTOMER_REPLY", "MENTION", "SLA_AT_RISK", "SLA_BREACHED", "SCHEDULED_REPLY_PAUSED", "SCHEDULED_REPLY_FAILED", "SURVEY_UNSATISFIED"]);
+/** Vorgaben: In der Anwendung alles; Push für das Persönliche, neue Tickets (E-Mail, Portal) und Fristen; E-Mail nur, wenn man es selbst einschaltet. */
+const PUSH_BY_DEFAULT: ReadonlySet<NotificationType> = new Set(["TICKET_ASSIGNED", "CUSTOMER_REPLY", "MENTION", "TICKET_CREATED_BY_EMAIL", "TICKET_CREATED_BY_PORTAL", "SLA_AT_RISK", "SLA_BREACHED", "SCHEDULED_REPLY_PAUSED", "SCHEDULED_REPLY_FAILED", "SURVEY_UNSATISFIED"]);
 
 export function defaultChannels(type: NotificationType): Channels {
   return { inApp: true, push: PUSH_BY_DEFAULT.has(type), email: false };

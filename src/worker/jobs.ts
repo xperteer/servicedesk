@@ -30,6 +30,7 @@ import { logSurveySkip, queueSurveyForSolvedTicket } from "@/modules/survey/serv
 import { processQuotaAlerts } from "@/modules/time/quota-alerts";
 import { purgeExpiredTickets } from "@/modules/tickets/trash";
 import { slaState } from "@/modules/tickets/sla";
+import { notifyTeamsNewTicket } from "@/modules/teams/service";
 
 /**
  * Hintergrundjobs. Jede Funktion ist für sich aufrufbar und idempotent –
@@ -53,6 +54,8 @@ const handlers: { [T in DomainEventType]?: Handler<T> } = {
   // langsamer KI-Aufruf die Outbox nicht aufhält. Ausgeschaltet, Kunde ausgeschlossen oder Budget erreicht: nichts.
   "ticket.created": async (event) => {
     await queueAutoAnalysis(event.ticketId);
+    // Teams-Meldung für E-Mail- und Portal-Tickets (wirft nie; Fehler stehen in der Verwaltung).
+    await notifyTeamsNewTicket(event.ticketId);
     await runEventRules("TICKET_CREATED", { eventId: event.eventId, ticketId: event.ticketId, causedByRuleId: event.causedByRuleId });
   },
   "ticket.updated": async (event) => {

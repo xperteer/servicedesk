@@ -1345,6 +1345,22 @@ model TeamViewerSettings {
   updatedAt         DateTime  @updatedAt
 }
 
+/// Teams-Anbindung (docs/TEAMS.md): Neue Tickets per E-Mail oder Kundenportal werden in einen Teams-Kanal gemeldet.
+model TeamsSettings {
+  id                String    @id @default("default")
+  /// false: keine Meldungen; der Verbindungstest bleibt möglich.
+  enabled           Boolean   @default(false)
+  /// Webhook-Adresse des Kanals, verschlüsselt: „v1:“ + Base64(IV ‖ Tag ‖ Chiffrat). Sie ist ein Geheimnis.
+  webhookEncrypted  String?
+  webhookLast4      String?
+  webhookUpdatedAt  DateTime?
+  lastSentAt        DateTime?
+  lastError         String?
+  lastErrorAt       DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+}
+
 enum RemoteSessionState {
   /// Servicefall offen – der Kunde kann sich über den Link verbinden.
   OPEN

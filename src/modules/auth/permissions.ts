@@ -27,6 +27,8 @@ export const PERMISSIONS = [
   "lexware.manage",
   /** TeamViewer: Skript-Token, Ein/Aus, Gruppe und Verbindungstest (nur Administratoren). Fernwartung am Ticket: ticket.write. */
   "teamviewer.manage",
+  /** Teams: Webhook-Adresse des Kanals, Ein/Aus und Verbindungstest (nur Administratoren, docs/TEAMS.md). */
+  "teams.manage",
   /** KI: Anbieter, Zugangsdaten, Preise, Budget, Kostenübersicht und die KI-Regel je Kunde (nur Administratoren). */
   "ai.manage",
   /** Wissensartikel anlegen, bearbeiten, freigeben und löschen (Lesen: ticket.read). */

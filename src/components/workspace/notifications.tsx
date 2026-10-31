@@ -22,6 +22,17 @@ export function NotificationsBell() {
     onSuccess: () => qc.invalidateQueries({ queryKey: qk.notifications }),
   });
   const unread = notifications.data?.unread ?? 0;
+  // Zähler im Tab und in der Fensterleiste: „(3) xperteer ServiceDesk“, solange etwas ungelesen ist. Die Glocke wird alle
+  // 30 s aktualisiert – damit erscheinen auch neue Tickets im Tab, ohne dass die Anwendung im Vordergrund sein muss.
+  const baseTitle = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (baseTitle.current === null) baseTitle.current = document.title.replace(/^\(\d+(\+)?\)\s*/, "");
+    const base = baseTitle.current;
+    document.title = unread > 0 ? `(${unread > 99 ? "99+" : unread}) ${base}` : base;
+  }, [unread]);
+  React.useEffect(() => () => {
+    if (baseTitle.current !== null) document.title = baseTitle.current;
+  }, []);
 
   return (
     <Popover

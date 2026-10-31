@@ -14,14 +14,14 @@ Endpunkte: [API.md](API.md), Abschnitt „Benachrichtigungen, Anwesenheit und Sp
 
 ### 1.1 Anlässe und Vorgaben
 
-Jede Benachrichtigung entsteht wie bisher in der Anwendung (Glocke oben rechts). Zusätzlich kann jeder Mitarbeiter je Anlass wählen, ob sie als **Push-Nachricht** auf seine Geräte und/oder als **E-Mail** an seine Adresse geht – unter **„Mein Profil“ → „Benachrichtigungen“** (Benutzermenü unten links am Arbeitsplatz, auf dem Smartphone unter „Mehr“; Adresse `/profile`).
+Jede Benachrichtigung entsteht wie bisher in der Anwendung (Glocke oben rechts). Die Anzahl ungelesener Benachrichtigungen steht zusätzlich im Titel des Browser-Tabs, z. B. „(3) xperteer ServiceDesk“; die Glocke aktualisiert sich alle 30 Sekunden. Zusätzlich kann jeder Mitarbeiter je Anlass wählen, ob sie als **Push-Nachricht** auf seine Geräte und/oder als **E-Mail** an seine Adresse geht – unter **„Mein Profil“ → „Benachrichtigungen“** (Benutzermenü unten links am Arbeitsplatz, auf dem Smartphone unter „Mehr“; Adresse `/profile`).
 
 | Anlass (Art) | Empfänger | Vorgabe |
 |---|---|---|
 | Mir wurde ein Ticket zugewiesen (`TICKET_ASSIGNED`) | der neue Bearbeiter (nicht, wer sich selbst zuweist) | In-App, Push |
 | Erwähnung in einer internen Notiz (`MENTION`) | der Erwähnte (Abschnitt 2) | In-App, Push |
 | Kunde hat auf mein Ticket geantwortet (`CUSTOMER_REPLY`) | Bearbeiter; ohne Bearbeiter alle mit Zugriff auf den Kunden | In-App, Push |
-| Neues Ticket per E-Mail bzw. im Kundenportal (`TICKET_CREATED_BY_EMAIL`, `TICKET_CREATED_BY_PORTAL`) | alle mit Zugriff auf den Kunden – das Ticket hat noch keinen Bearbeiter | In-App |
+| Neues Ticket per E-Mail bzw. im Kundenportal (`TICKET_CREATED_BY_EMAIL`, `TICKET_CREATED_BY_PORTAL`) | alle mit Zugriff auf den Kunden – das Ticket hat noch keinen Bearbeiter | In-App, Push (Vorgabe, ausschaltbar) |
 | Kunde hat ein Ticket als gelöst markiert, Antwort auf eine Weiterleitung | Bearbeiter bzw. alle mit Zugriff | In-App |
 | SLA-Frist läuft bald ab / überschritten (`SLA_AT_RISK`, `SLA_BREACHED`) | Bearbeiter, sonst Administratoren | In-App, Push |
 | Wiedervorlage fällig, Fälligkeit erreicht | Bearbeiter, sonst Administratoren | In-App |
@@ -31,7 +31,7 @@ Jede Benachrichtigung entsteht wie bisher in der Anwendung (Glocke oben rechts).
 | Kunde ist unzufrieden (`SURVEY_UNSATISFIED`) – Bewertung „Unzufrieden“ in der Zufriedenheitsumfrage | Bearbeiter, sonst Administratoren; je Umfrage einmal ([AUSWERTUNG.md](AUSWERTUNG.md), Abschnitt 2) | In-App, Push |
 | Supportkontingent fast verbraucht bzw. aufgebraucht (`QUOTA_WARNING`) | Administratoren und Bearbeiter offener Tickets des Vertrags; je Periode und Schwelle einmal; Ziel ist die Kundenseite ([AUSWERTUNG.md](AUSWERTUNG.md), Abschnitt 3) | In-App |
 
-E-Mails gibt es nur, wenn man sie selbst einschaltet. Wer „In-App“ abwählt, sieht die Meldung nicht mehr in der Glocke (sie wird trotzdem als erledigt festgehalten, damit z. B. die SLA-Überwachung nicht jede Minute neu meldet). Die Vorgaben stehen in `src/modules/notifications/preferences.ts`; gespeichert wird nur, was der Mitarbeiter selbst einstellt (`UserNotificationSettings`).
+E-Mails gibt es nur, wenn man sie selbst einschaltet. Die Vorgabe für Push gilt, solange man die Einstellungen nicht selbst gespeichert hat: Wer sie schon einmal gespeichert hat, behält seine Auswahl und muss „Neues Ticket …“ bei Push selbst ankreuzen. Wer „In-App“ abwählt, sieht die Meldung nicht mehr in der Glocke (sie wird trotzdem als erledigt festgehalten, damit z. B. die SLA-Überwachung nicht jede Minute neu meldet). Die Vorgaben stehen in `src/modules/notifications/preferences.ts`; gespeichert wird nur, was der Mitarbeiter selbst einstellt (`UserNotificationSettings`).
 
 ### 1.2 Ruhezeit und Dringendes
 
