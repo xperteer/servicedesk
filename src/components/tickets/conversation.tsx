@@ -499,10 +499,14 @@ export const Composer = React.forwardRef<
   const internal = kind === "INTERNAL_NOTE";
   const isPublic = kind === "PUBLIC_REPLY";
   // Smartphone: Der Editor ist eingeklappt (eine Zeile über der Navigation), bis man zu schreiben beginnt –
-  // sonst bliebe vom Verlauf kaum etwas sichtbar. Mit Entwurf oder Anhängen bleibt er offen.
+  // sonst bliebe vom Verlauf kaum etwas sichtbar. Auch mit Entwurf lässt er sich einklappen, um im Verlauf
+  // nachzulesen; Text und Anhänge bleiben erhalten (Entwurf im Speicher, der Editor übernimmt ihn beim Aufklappen).
   const phone = useMediaQuery(PHONE_MEDIA_QUERY);
   const [expanded, setExpanded] = React.useState(false);
-  const collapsed = phone && !expanded && !html && files.length === 0 && !forwarding;
+  const collapsed = phone && !expanded && !forwarding;
+  const hasDraft = html.replace(/<[^>]*>|&nbsp;|\s/g, "").length > 0 || files.length > 0;
+  /** Smartphone: nach unten wischen auf dem Griff klappt den Editor ein. */
+  const swipeStart = React.useRef<number | null>(null);
 
   // ── E-Mail-Versand (nur öffentliche Antworten) ──
   const mailInfo = useTicketMail(ticket.number, !closed);
@@ -768,9 +772,17 @@ export const Composer = React.forwardRef<
         {closed ? <p className="mb-1.5 text-[12px] text-ink-2">Geschlossen – nur noch interne Notizen.</p> : null}
         <div className="flex items-center gap-2">
           {closed ? null : (
-            <button type="button" onClick={() => openAs("PUBLIC_REPLY")} className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-full border border-line-strong bg-canvas px-4 text-left text-[15px] text-ink-3">
+            <button
+              type="button"
+              onClick={() => (hasDraft ? openAs(kind) : openAs("PUBLIC_REPLY"))}
+              data-testid="composer-open"
+              className={cn(
+                "flex h-11 min-w-0 flex-1 items-center gap-2 rounded-full border px-4 text-left text-[15px]",
+                hasDraft ? "border-accent/40 bg-accent-soft text-ink" : "border-line-strong bg-canvas text-ink-3",
+              )}
+            >
               <MessageSquareReply className="size-4 shrink-0" />
-              <span className="truncate">Antworten …</span>
+              <span className="truncate">{hasDraft ? (internal ? "Notiz fortsetzen …" : "Entwurf fortsetzen …") : "Antworten …"}</span>
             </button>
           )}
           <button type="button" onClick={() => openAs("INTERNAL_NOTE")} className={cn("flex h-11 shrink-0 items-center gap-1.5 rounded-full border border-note-line bg-note px-4 text-[14px] font-medium text-note-ink", closed && "flex-1 justify-center")}>
@@ -806,6 +818,27 @@ export const Composer = React.forwardRef<
   return (
     // Smartphone: höchstens drei Viertel der Höhe – der Rest gehört dem Verlauf; bei wenig Platz scrollt der Editorbereich.
     <div className="shrink-0 border-t border-line bg-surface px-4 pt-2.5 pb-3 max-md:max-h-[75%] max-md:overflow-y-auto max-md:overscroll-contain max-sm:px-3 max-sm:pt-2 max-sm:pb-2">
+      {phone && !forwarding ? (
+        // Griff: antippen oder nach unten wischen klappt den Editor ein (der Entwurf bleibt erhalten).
+        <button
+          type="button"
+          aria-label="Editor einklappen"
+          data-testid="composer-grabber"
+          onClick={() => setExpanded(false)}
+          onTouchStart={(e) => {
+            swipeStart.current = e.touches[0]?.clientY ?? null;
+          }}
+          onTouchEnd={(e) => {
+            const start = swipeStart.current;
+            swipeStart.current = null;
+            const end = e.changedTouches[0]?.clientY;
+            if (start !== null && end !== undefined && end - start > 30) setExpanded(false);
+          }}
+          className="mx-auto -mt-1 mb-1.5 flex h-5 w-16 touch-none items-center justify-center"
+        >
+          <span className="h-1 w-10 rounded-full bg-line-strong" aria-hidden />
+        </button>
+      ) : null}
       {closed ? <p className="mb-2 text-[12px] text-ink-2">Dieses Ticket ist geschlossen. Es können nur noch interne Notizen ergänzt werden.</p> : null}
       <div className="mb-2 flex items-center gap-1">
         {/* Smartphone: eine Zeile, die waagerecht scrollt, mit kurzen Beschriftungen. */}
@@ -834,8 +867,8 @@ export const Composer = React.forwardRef<
             );
           })}
         </div>
-        {phone && !forwarding && !html && files.length === 0 ? (
-          <Button variant="ghost" size="icon-sm" onClick={() => setExpanded(false)} aria-label="Editor einklappen" className="shrink-0">
+        {phone && !forwarding ? (
+          <Button variant="ghost" size="icon-sm" onClick={() => setExpanded(false)} aria-label="Editor einklappen" title={hasDraft ? "Einklappen – der Entwurf bleibt erhalten" : "Einklappen"} className="shrink-0">
             <ChevronDown />
           </Button>
         ) : null}

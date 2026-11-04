@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { confirmAnchor, confirmMarker, splitSignature } from "./signature";
+import { anchorOffset, confirmAnchor, confirmMarker, splitSignature } from "./signature";
+import { sanitizeEmailHtml } from "./html";
 
 describe("splitSignature", () => {
   it("klappt Signatur nach dem Signaturtrenner „-- “ ein", () => {
@@ -110,5 +111,39 @@ describe("Firmen-Anker ohne Grußformel", () => {
 
   it("ohne Anker bleibt es bei der Heuristik", () => {
     expect(splitSignature(samples[0]!, { anchor: null })).toBeNull();
+  });
+});
+
+describe("Bodenjäger: Signatur in einer Tabelle mit Leerzeile vor der Firmenzeile", () => {
+  const raw = `<div><p>Hallo Herr Jackels, das sind die beiden Kreditoren.</p><p>&nbsp;</p><p>70164 Kreditor Trello</p><p>Beide Kosten werden auf das sachkonto 4964 gebucht , im Reverse charge E13 Steuerschlüssel</p><p>&nbsp;</p>
+<table><tr><td><p><img src="cid:image001.png" alt="Foto"></p></td><td><p><b>Beate Küppers</b></p><p>Assistenz der Geschäftsführung,&nbsp; Buchhaltung</p><p>&nbsp;</p><p><b>Bodenjäger GmbH &amp; Co. KG</b></p><p>02433938884</p><p>Neckarstraße 9, 41836 Hückelhoven</p></td></tr></table>
+<p>&nbsp;</p><p>Bitte denken Sie an Ihre Verantwortung gegenüber der Umwelt. Bevor Sie diese E-Mail ausdrucken, fragen Sie sich, ob Sie wirklich eine Papierkopie benötigen.</p><p>Bodenjäger GmbH &amp; Co. KG | Geschäftsführer: Dominik Jäger | Amtsgericht Mönchengladbach HRA 10101</p></div>`;
+  const html = sanitizeEmailHtml(raw);
+  const anchor = "Bodenjäger GmbH & Co. KG";
+
+  it("lernt den Abstand Foto → Firmenzeile (Leerzeilen zählen nicht)", () => {
+    expect(anchorOffset(html, anchor, "[Bild: Foto]")).toBe(3);
+    expect(anchorOffset(html, anchor, "Gibt es nicht")).toBeNull();
+  });
+
+  it("klappt Foto, Name, Funktion und alles darunter ein; der Nachrichtentext bleibt", () => {
+    const split = splitSignature(html, { anchor, anchorOffset: 3 })!;
+    expect(split.main).toContain("Steuerschlüssel");
+    expect(split.main).not.toContain("Beate Küppers");
+    expect(split.signature).toContain("[Bild: Foto]");
+    expect(split.signature).toContain("Beate Küppers");
+    expect(split.signature).toContain("Amtsgericht");
+  });
+
+  it("ohne gelernten Abstand: auch über eine Leerzeile im Signaturblock hinweg, ohne Nachrichtentext", () => {
+    const split = splitSignature(html, { anchor })!;
+    expect(split.main).toContain("Steuerschlüssel");
+    expect(split.signature).toContain("[Bild: Foto]");
+    expect(split.signature).toContain("Beate Küppers");
+  });
+
+  it("klappt nie einen ganzen Satz ein, auch wenn der Abstand zu groß wäre", () => {
+    const split = splitSignature(html, { anchor, anchorOffset: 10 })!;
+    expect(split.main).toContain("Steuerschlüssel");
   });
 });
