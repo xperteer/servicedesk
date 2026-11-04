@@ -94,24 +94,72 @@ function splitByMarker(blocks: Block[], marker: string): number {
 }
 
 /** Gelerntes Muster eines Kunden: Grußzeile bzw. Trenner (`marker`) oder eine Firmen-Zeile aus der Signatur (`anchor`). */
-export type SignatureRule = { marker?: string | null; anchor?: string | null };
+export type SignatureRule = { marker?: string | null; anchor?: string | null; anchorOffset?: number | null };
 
 /**
  * Sucht die letzte Zeile der eigenen Nachricht, die den Anker enthält (Firmenname, Adresszeile …), und klappt ab dem
  * ersten Absatz nach der Leerzeile davor ein. Ohne Leerzeile davor: Nur wenn der Block davor nicht zu lang ist.
  */
-function splitByAnchor(blocks: Block[], anchor: string): number {
+function splitByAnchor(blocks: Block[], anchor: string, offset: number | null): number {
   const wanted = normalizeMarker(anchor);
   const limit = blocks.findIndex((b, j) => j > 0 && (b.quote || HISTORY.test(b.text)));
   const searchEnd = limit < 0 ? blocks.length : limit;
   // Die erste Fundstelle zählt: Die Firmenzeile steht im Signaturblock und wiederholt sich oft in der Fußzeile darunter.
   for (let i = 0; i < searchEnd; i++) {
     if (!normalizeMarker(blocks[i]!.text).includes(wanted)) continue;
+    if (offset !== null) {
+      // Gelernter Abstand: so viele Textzeilen über dem Anker beginnt die Signatur (Leerzeilen zählen nicht).
+      // Eine Zeile, die nach Nachrichtentext aussieht, wird nie eingeklappt.
+      let start = i;
+      let remaining = offset;
+      for (let j = i - 1; j >= 0 && remaining > 0; j--) {
+        const text = blocks[j]!.text;
+        if (!text) continue;
+        if (looksLikeBody(text)) break;
+        start = j;
+        remaining--;
+      }
+      return start;
+    }
+    // Ohne gelernten Abstand: nach oben bis zur zweiten Leerzeile (eine Leerzeile darf im Signaturblock stehen, z. B.
+    // zwischen Funktion und Firmenzeile), nie über Nachrichtentext hinweg.
     let start = i;
-    while (start - 1 >= 0 && blocks[start - 1]!.text.length > 0) start--;
-    if (i - start <= MAX_ANCHOR_BLOCKS) return start;
+    let gaps = 0;
+    let lines = 0;
+    for (let j = i - 1; j >= 0; j--) {
+      const text = blocks[j]!.text;
+      if (!text) {
+        if (j + 1 <= i && blocks[j + 1]!.text) gaps++;
+        if (gaps >= 2) break;
+        continue;
+      }
+      if (looksLikeBody(text) || ++lines > MAX_ANCHOR_BLOCKS) break;
+      start = j;
+    }
+    return start;
   }
   return -1;
+}
+
+/** Nachrichtentext statt Signatur: Grußformel, lange Zeile oder ein ganzer Satz. */
+function looksLikeBody(text: string): boolean {
+  return CLOSING_PHRASE.test(text) || text.length > 70 || (/[.!?]$/.test(text) && text.length > 25);
+}
+
+/**
+ * Abstand der ersten Signaturzeile über dem Anker (Textzeilen, ohne Leerzeilen) in einer Beispielnachricht; `null`, wenn
+ * eine der beiden Zeilen fehlt. Die erste Signaturzeile ist die nächstgelegene über dem Anker.
+ */
+export function anchorOffset(html: string, anchor: string, firstLine: string | null | undefined): number | null {
+  const first = normalizeMarker(firstLine ?? "");
+  if (!first) return null;
+  const texts = blockTexts(html).map(normalizeMarker);
+  const a = texts.findIndex((t) => t.includes(normalizeMarker(anchor)));
+  if (a < 0) return null;
+  for (let j = a; j >= 0; j--) {
+    if (texts[j]!.startsWith(first)) return a - j <= MAX_ANCHOR_BLOCKS ? a - j : null;
+  }
+  return null;
 }
 
 export function splitSignature(html: string, rule?: string | SignatureRule | null): SignatureSplit | null {
@@ -119,7 +167,8 @@ export function splitSignature(html: string, rule?: string | SignatureRule | nul
   const marker = typeof rule === "string" ? rule : (rule?.marker ?? null);
   const anchor = typeof rule === "object" && rule ? (rule.anchor ?? null) : null;
   let start = marker ? splitByMarker(blocks, marker) : -1;
-  if (start < 0 && anchor) start = splitByAnchor(blocks, anchor);
+  const offset = typeof rule === "object" && rule ? (rule.anchorOffset ?? null) : null;
+  if (start < 0 && anchor) start = splitByAnchor(blocks, anchor, offset);
   const learned = start >= 0;
   for (let i = 0; i < blocks.length && start < 0; i++) {
     const block = blocks[i]!;

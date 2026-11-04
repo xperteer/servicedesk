@@ -229,6 +229,8 @@ model Organization {
   /// Firmen-Zeile, die in der Signatur der Kundennachrichten steht (z. B. „Firma GmbH & Co. KG“). Dient als Anker,
   /// wenn es keine Grußzeile gibt: Die Signatur beginnt dann nach der Leerzeile vor dieser Zeile.
   signatureAnchor       String?
+  /// Wie viele Textzeilen über dem Anker die Signatur beginnt (z. B. Foto, Name, Funktion = 3). null: bis zur Leerzeile davor.
+  signatureAnchorOffset Int?
 
   /// VIP-Kunde: Bedingung „VIP-Kunde“ in Regeln (docs/AUTOMATIONEN.md); in der Oberfläche als Kennzeichen sichtbar.
   isVip                 Boolean            @default(false)

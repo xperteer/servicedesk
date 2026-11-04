@@ -245,7 +245,7 @@ export async function getTicket(ctx: Ctx, ref: string) {
   const t = await prisma.ticket.findFirst({
     where: { AND: [ticketRefWhere(ref), orgScopeWhere(ctx)] },
     include: {
-      organization: { select: { id: true, name: true, customerNumber: true, phone: true, technicalNotes: true, notes: true, isVip: true, signatureMarker: true, signatureAnchor: true, ...logoUrlSelect } },
+      organization: { select: { id: true, name: true, customerNumber: true, phone: true, technicalNotes: true, notes: true, isVip: true, signatureMarker: true, signatureAnchor: true, signatureAnchorOffset: true, ...logoUrlSelect } },
       contact: { select: { id: true, firstName: true, lastName: true, email: true, phone: true, mobile: true, position: true } },
       assignee: { select: { id: true, name: true, email: true } },
       createdBy: { select: { id: true, name: true } },
@@ -309,7 +309,7 @@ export async function getTicket(ctx: Ctx, ref: string) {
       isVip: t.organization.isVip,
       logoUrl: organizationLogoUrl(t.organization),
       /** Gelerntes Signatur-Muster des Kunden (Ticketverlauf klappt Signaturen danach ein). */
-      signatureRule: { marker: t.organization.signatureMarker, anchor: t.organization.signatureAnchor },
+      signatureRule: { marker: t.organization.signatureMarker, anchor: t.organization.signatureAnchor, anchorOffset: t.organization.signatureAnchorOffset },
     },
     contact: t.contact ? { ...t.contact, name: contactName(t.contact)! } : null,
     assignee: t.assignee,
