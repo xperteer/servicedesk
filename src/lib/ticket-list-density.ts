@@ -6,9 +6,9 @@
  * Darstellung – dort fehlen der Tabelle ohnehin die meisten Spalten.
  */
 
-export type ListDensity = "table" | "twoLine";
+export type ListDensity = "table" | "twoLine" | "threeLine";
 
-export const LIST_DENSITIES: readonly ListDensity[] = ["table", "twoLine"];
+export const LIST_DENSITIES: readonly ListDensity[] = ["table", "twoLine", "threeLine"];
 
 /** Schlüssel im lokalen Speicher: `{ [userId]: ListDensity }`. */
 export const LIST_DENSITY_STORAGE_KEY = "sd-ticket-list-density-v1";
@@ -18,7 +18,7 @@ export const NARROW_MEDIA_QUERY = "(max-width: 767.98px)";
 
 type StorageLike = Pick<Storage, "getItem" | "setItem">;
 
-const isDensity = (value: unknown): value is ListDensity => value === "table" || value === "twoLine";
+const isDensity = (value: unknown): value is ListDensity => value === "table" || value === "twoLine" || value === "threeLine";
 
 /** Liest die gespeicherten Einstellungen; Unlesbares (fremde Inhalte, alte Formate) zählt als „nichts gespeichert“. */
 export function parseDensityStore(raw: string | null): Record<string, ListDensity> {

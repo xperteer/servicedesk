@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, BookmarkPlus, ListChecks, CalendarClock, ChevronLeft, ChevronRight, Inbox, Link2, PanelLeft, Pencil, Plus, RotateCcw, Rows2, Search, Table2, Trash2, UserRound, UserRoundCheck, X, Zap } from "lucide-react";
+import { ArrowDown, ArrowUp, BookmarkPlus, ListChecks, CalendarClock, ChevronLeft, ChevronRight, Inbox, Link2, PanelLeft, Pencil, Plus, RotateCcw, Rows2, Rows3, Search, Table2, Trash2, UserRound, UserRoundCheck, X, Zap } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import * as React from "react";
@@ -703,12 +703,142 @@ function TicketTwoLineRow(props: RowProps) {
   );
 }
 
+/**
+ * Dreizeilige Darstellung mit Bearbeitung in der Liste: Status, Priorität und Bearbeiter lassen sich direkt am Ticket
+ * ändern, ohne es zu öffnen. Im Papierkorb und bei geschlossenen Tickets ist nichts editierbar. „Geschlossen“ bleibt
+ * dem Ticket selbst vorbehalten (mit Rückfrage).
+ */
+function TicketThreeLineRow(props: RowProps) {
+  const { ticket, selected, focused, onToggle, onOpen, onQuick, trash } = props;
+  const rowRef = useScrollIntoViewWhen<HTMLLIElement>(focused);
+  const meta = useMeta();
+  const closed = ticket.status === "CLOSED";
+  const editable = !trash && !closed;
+  const statusOptions = STATUS_ORDER.filter((s) => s !== "CLOSED" && (s !== "NEW" || ticket.status === "NEW")).map((s) => ({ value: s, label: STATUS_LABEL[s] }));
+  const priorityOptions = [...PRIORITY_ORDER].reverse().map((p) => ({ value: p, label: PRIORITY_LABEL[p], icon: <PriorityMark priority={p} withLabel={false} /> }));
+  const users = (meta.data?.users ?? []).map((u) => ({ value: u.id, label: u.id === meta.data?.me.id ? `${u.name} (ich)` : u.name, hint: u.email }));
+  return (
+    <TicketRowMenu {...props}>
+      <li
+        ref={rowRef}
+        onClick={onOpen}
+        data-focused={focused || undefined}
+        data-selected={selected || undefined}
+        data-ticket={ticket.number}
+        data-testid="ticket-three-line"
+        className={cn(
+          "group flex cursor-pointer gap-3 border-b border-line py-2.5 pr-3 pl-3 hover:bg-surface-2/70 max-sm:gap-2.5",
+          selected && "bg-accent-soft/60 hover:bg-accent-soft/80",
+          focused && "shadow-[inset_2px_0_0_var(--accent)]",
+        )}
+      >
+        <label className="flex items-center self-center pointer-coarse:-my-2 pointer-coarse:-ml-3 pointer-coarse:self-stretch pointer-coarse:px-3" onClick={(e) => e.stopPropagation()}>
+          <Checkbox checked={selected} onChange={() => undefined} onClick={(e) => onToggle(e.shiftKey)} aria-label={`Ticket ${ticket.number} auswählen`} />
+        </label>
+        <div className="flex shrink-0 items-center self-center" title={ticket.organization.name}>
+          <OrgLogo name={ticket.organization.name} logoUrl={ticket.organization.logoUrl} size={38} className="max-sm:hidden" />
+          <OrgLogo name={ticket.organization.name} logoUrl={ticket.organization.logoUrl} size={32} className="sm:hidden" />
+        </div>
+        <div className="min-w-0 flex-1 space-y-1">
+          {/* Zeile 1: Nummer, Betreff, Frist, letzte Aktivität */}
+          <div className="flex h-5 min-w-0 items-center gap-2">
+            <span className="tnum shrink-0 text-[12px] text-ink-3 max-sm:hidden sm:w-12">#{ticket.number}</span>
+            <Link href={`/tickets/${ticket.number}`} onClick={(e) => e.stopPropagation()} className={cn("min-w-0 truncate", closed ? "font-medium text-ink-2" : "font-semibold text-ink")}>
+              {ticket.subject}
+            </Link>
+            {ticket.unansweredCustomerMessage ? (
+              <span className="inline-flex shrink-0 items-center gap-1 text-[12px] font-medium text-accent" title="Der Kunde hat nach der letzten Antwort geschrieben.">
+                <span className="size-1.5 rounded-full bg-accent" aria-hidden />
+                <span className="max-sm:sr-only">Neue Nachricht</span>
+              </span>
+            ) : null}
+            <div className="ml-auto flex shrink-0 items-center gap-2 pl-2">
+              {trash ? null : <DueIndicator ticket={ticket} />}
+              <span className="tnum text-[12px] text-ink-3 max-sm:hidden" title={`Zuletzt aktualisiert am ${new Date(ticket.updatedAt).toLocaleString("de-DE")}`}>
+                {formatRelative(ticket.updatedAt)}
+              </span>
+            </div>
+          </div>
+          {/* Zeile 2: Kunde, Ansprechpartner, Kategorie, Tags */}
+          <div className="flex h-[18px] min-w-0 items-center gap-x-3.5 text-[12px] text-ink-3">
+            <span className="flex max-w-60 min-w-0 shrink items-center text-ink-2" title="Kunde">
+              <span className="truncate">{ticket.organization.name}</span>
+            </span>
+            {ticket.contact ? (
+              <span className="hidden max-w-44 min-w-0 shrink items-center gap-1 sm:inline-flex" title="Ansprechpartner">
+                <UserRound className="size-3 shrink-0" aria-hidden />
+                <span className="truncate">{ticket.contact.name}</span>
+              </span>
+            ) : null}
+            {ticket.category ? (
+              <span className="hidden min-w-0 shrink-0 md:inline-flex" title="Kategorie">
+                <CategoryLabel category={ticket.category} />
+              </span>
+            ) : null}
+            {ticket.tags.length ? (
+              <span className="hidden shrink-0 items-center gap-1 lg:inline-flex">
+                {ticket.tags.slice(0, 3).map((tag) => (
+                  <TagChip key={tag} name={tag} />
+                ))}
+                {ticket.tags.length > 3 ? <span title={ticket.tags.slice(3).join(", ")}>+{ticket.tags.length - 3}</span> : null}
+              </span>
+            ) : null}
+          </div>
+          {/* Zeile 3: Status, Priorität, Bearbeiter – direkt änderbar */}
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1" onClick={(e) => e.stopPropagation()} data-testid="ticket-inline-edit">
+            <Picker
+              variant="inline"
+              label="Status"
+              disabled={!editable}
+              options={statusOptions}
+              value={ticket.status}
+              onChange={(v) => v && v !== ticket.status && onQuick({ status: v as TicketStatus })}
+              renderValue={() => <StatusBadge status={ticket.status} />}
+            />
+            <Picker
+              variant="inline"
+              label="Priorität"
+              disabled={!editable}
+              options={priorityOptions}
+              value={ticket.priority}
+              onChange={(v) => v && v !== ticket.priority && onQuick({ priority: v as TicketPriority })}
+              renderValue={() => <PriorityMark priority={ticket.priority} />}
+            />
+            <Picker
+              variant="inline"
+              label="Bearbeiter"
+              disabled={!editable}
+              clearable
+              placeholder="Nicht zugewiesen"
+              options={users}
+              value={ticket.assignee?.id ?? null}
+              onChange={(v) => onQuick({ assigneeId: v })}
+              className="max-w-48"
+              renderValue={() =>
+                ticket.assignee ? (
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <Avatar name={ticket.assignee.name} size={16} />
+                    <span className="truncate">{ticket.assignee.name}</span>
+                  </span>
+                ) : (
+                  <span className="text-ink-3">Nicht zugewiesen</span>
+                )
+              }
+            />
+          </div>
+        </div>
+      </li>
+    </TicketRowMenu>
+  );
+}
+
 /** Umschalter „Tabelle | Zweizeilig“ (Radiogruppe: Pfeiltasten wechseln, Tab verlässt die Gruppe). */
 function DensitySwitch({ value, onChange }: { value: ListDensity; onChange: (density: ListDensity) => void }) {
   const refs = React.useRef<(HTMLButtonElement | null)[]>([]);
   const options = [
     { value: "table" as const, label: "Tabelle", icon: Table2 },
     { value: "twoLine" as const, label: "Zweizeilig", icon: Rows2 },
+    { value: "threeLine" as const, label: "Dreizeilig", icon: Rows3 },
   ];
   const onKeyDown = (e: React.KeyboardEvent, index: number) => {
     const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
@@ -926,6 +1056,7 @@ export function TicketListScreen() {
   const restoreOne = useRestoreTicket();
   const purgeOne = usePurgeTicket();
   const [density, setDensity] = useListDensity(meta.data?.me.id);
+  const RowComponent = density === "threeLine" ? TicketThreeLineRow : TicketTwoLineRow;
 
   const [searchText, setSearchText] = React.useState(state.filter.q ?? "");
   const setState = React.useCallback(
@@ -1188,7 +1319,7 @@ export function TicketListScreen() {
         {/* Tabelle */}
         <div className="scroll-thin min-h-0 flex-1 overflow-auto bg-surface">
           <ErrorNote error={tickets.error ?? views.error} className="m-3" />
-          {density === "twoLine" ? (
+          {density !== "table" ? (
             <>
               <div className="sticky top-0 z-10 flex h-8 items-center gap-3 bg-surface pr-2 pl-3 text-[12px] text-ink-3 shadow-[inset_0_-1px_0_var(--line)]">
                 <Checkbox checked={allSelected} onChange={() => setSelected(allSelected ? new Set() : new Set(items.map((t) => t.id)))} aria-label="Alle Tickets dieser Seite auswählen" disabled={items.length === 0} />
@@ -1228,7 +1359,7 @@ export function TicketListScreen() {
                       </li>
                     ))
                   : items.map((ticket, index) => (
-                      <TicketTwoLineRow
+                      <RowComponent
                         key={ticket.id}
                         ticket={ticket}
                         selected={selected.has(ticket.id)}
