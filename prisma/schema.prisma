@@ -1707,6 +1707,8 @@ model KnowledgeArticle {
   /// null = allgemein (alle Kunden); sonst nur für Benutzer mit Zugriff auf diesen Kunden sichtbar.
   organizationId String?
   tags           String[]               @default([])
+  /// Kategorie (Freitext, z. B. „SAP Business One“, „Drucker“) – gliedert die Artikel im Kundenportal.
+  category       String?
   authorId       String?
   updatedById    String?
   sourceTicketId String?

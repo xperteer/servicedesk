@@ -25,7 +25,7 @@ type UpdateData = z.output<typeof updateKnowledgeSchema>;
 type ListQuery = z.output<typeof listKnowledgeQuerySchema>;
 
 const PAGE_SIZE = 50;
-const FIELDS = ["title", "status", "organizationId", "tags"] as const;
+const FIELDS = ["title", "status", "organizationId", "tags", "category"] as const;
 
 const include = {
   organization: { select: { id: true, name: true } },
@@ -49,6 +49,7 @@ function toView(ctx: Ctx, a: Row) {
     status: a.status,
     organization: a.organization,
     tags: a.tags,
+    category: a.category,
     author: a.author,
     updatedBy: a.updatedBy,
     // Das Ursprungsticket nur zeigen, wenn der Benutzer es sehen darf.
@@ -123,9 +124,10 @@ export async function listKnowledgeArticles(ctx: Ctx, query: ListQuery) {
     filters.push({ OR: [{ id: { in: rankedIds } }, { title: { contains: q, mode: "insensitive" } }] });
   }
   const where = { AND: filters };
-  const [total, rows] = await Promise.all([
+  const [total, rows, categories] = await Promise.all([
     prisma.knowledgeArticle.count({ where }),
     prisma.knowledgeArticle.findMany({ where, include, orderBy: { updatedAt: "desc" }, take: rankedIds ? 500 : PAGE_SIZE, skip: rankedIds ? 0 : (query.page - 1) * PAGE_SIZE }),
+    prisma.knowledgeArticle.groupBy({ by: ["category"], where: { AND: [visibleWhere(ctx), { category: { not: null } }] }, orderBy: { category: "asc" } }),
   ]);
   let items = rows;
   if (rankedIds) {
@@ -142,6 +144,8 @@ export async function listKnowledgeArticles(ctx: Ctx, query: ListQuery) {
     pageSize: PAGE_SIZE,
     /** Allgemeine Artikel anlegen darf nur, wer alle Kunden sieht. */
     canCreateGlobal: ctx.scope.kind === "all",
+    /** Vorhandene Kategorien – Vorschläge im Editor. */
+    categories: categories.map((c) => c.category!).filter(Boolean),
   };
 }
 export type KnowledgeList = Awaited<ReturnType<typeof listKnowledgeArticles>>;
@@ -175,6 +179,7 @@ export async function createKnowledgeArticle(ctx: Ctx, input: CreateData, intern
         status,
         organizationId,
         tags: input.tags ?? [],
+        category: input.category ?? null,
         authorId: user.id,
         updatedById: user.id,
         sourceTicketId: internal.sourceTicketId ?? null,
@@ -204,6 +209,7 @@ export async function updateKnowledgeArticle(ctx: Ctx, id: string, patch: Update
     const data: Prisma.KnowledgeArticleUncheckedUpdateInput = {};
     if (patch.title !== undefined) data.title = patch.title;
     if (patch.tags !== undefined) data.tags = patch.tags;
+    if (patch.category !== undefined) data.category = patch.category;
     if (patch.organizationId !== undefined && patch.organizationId !== before.organizationId) {
       assertCanUseScope(ctx, patch.organizationId);
       if (patch.organizationId && !(await tx.organization.findUnique({ where: { id: patch.organizationId }, select: { id: true } }))) throw new NotFoundError("Kunde");

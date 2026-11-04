@@ -1,7 +1,7 @@
 "use client";
 
 import { Activity, BellRing, BookOpen, Building2, ChartColumnBig, Clock, Inbox, Keyboard, LogOut, Mail, Menu, Monitor, Moon, Plus, Search, Settings2, Sun, X } from "lucide-react";
-import { BrandMark } from "@/components/common/brand";
+import { BrandLogo } from "@/components/common/brand";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
@@ -284,9 +284,6 @@ export function Shell({ user, children }: { user: SessionUser; children: React.R
 
       {/* Schmale Hauptnavigation */}
       <nav aria-label="Hauptnavigation" className="flex w-[52px] shrink-0 flex-col items-center border-r border-line bg-surface py-2.5 max-md:hidden">
-        <Link href="/" className="mb-3 flex size-8 items-center justify-center rounded-lg transition-colors hover:bg-surface-2" aria-label="xperteer ServiceDesk – Startseite">
-          <BrandMark size={22} />
-        </Link>
         <div className="flex flex-col gap-1">
           {NAV.filter((item) => item.href !== "/mail" || mailVisible).map((item) => (
             <RailLink key={item.href} href={item.href === "/tickets" ? lastListUrl : item.href} label={item.label} shortcut={item.shortcut} active={pathname.startsWith(item.href)} badge={item.href === "/mail" ? mailAttention : undefined}>
@@ -336,6 +333,12 @@ export function Shell({ user, children }: { user: SessionUser; children: React.R
         {/* Kopfzeile: Ticket-Tabs und globale Werkzeuge */}
         {/* Smartphone: Abstand zur Statusleiste (als App vom Startbildschirm); die Tab-Leiste scrollt waagerecht. */}
         <header className="flex h-11 shrink-0 items-stretch border-b border-line bg-surface max-md:h-[calc(3rem+env(safe-area-inset-top))] max-md:pt-[env(safe-area-inset-top)]">
+          {/* Marke oben links: Schriftzug xperteer, daneben „ServiceDesk“ – führt zur Startseite. */}
+          <Link href="/" aria-label="xperteer ServiceDesk – Startseite" data-testid="brand-home" className="flex shrink-0 items-center gap-2 border-r border-line px-3 hover:bg-surface-2 max-md:px-2.5">
+            <BrandLogo width={104} className="max-md:hidden" />
+            <BrandLogo width={72} className="md:hidden" />
+            <span className="text-[14px] font-semibold tracking-tight text-ink max-md:hidden">ServiceDesk</span>
+          </Link>
           <div role="tablist" aria-label="Geöffnete Tickets" className="scroll-thin flex min-w-0 flex-1 items-stretch overflow-x-auto max-md:scroll-x-touch">
             <Link
               href={lastListUrl}
