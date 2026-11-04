@@ -11,7 +11,7 @@ import { RichHtml } from "@/components/common/rich-html";
 import { Avatar, ErrorNote, Skeleton } from "@/components/ui/misc";
 import { useConfirm } from "@/components/ui/confirm";
 import { ApiError } from "@/lib/client/api";
-import { portalFetch, usePortalTicket, type PortalTicketDto } from "@/lib/client/portal";
+import { portalFetch, usePortalApiBase, usePortalTicket, type PortalTicketDto } from "@/lib/client/portal";
 import { cn } from "@/lib/utils";
 import { usePortal, usePortalText } from "./context";
 import { FilePicker } from "./files";
@@ -32,6 +32,7 @@ function SupportAvatar({ src }: { src: string | null }) {
 
 function Attachments({ items }: { items: Message["attachments"] }) {
   const { t, fmt } = usePortalText();
+  const { attachments: base } = usePortalApiBase();
   if (items.length === 0) return null;
   const images = items.filter((a) => a.inline);
   const files = items.filter((a) => !a.inline);
@@ -40,8 +41,8 @@ function Attachments({ items }: { items: Message["attachments"] }) {
       {images.length > 0 ? (
         <div className="flex flex-wrap gap-2">
           {images.map((a) => (
-            <a key={a.id} href={`/api/portal/attachments/${a.id}?inline=1`} target="_blank" rel="noopener" className="block overflow-hidden rounded-lg border border-line" title={a.fileName}>
-              <img src={`/api/portal/attachments/${a.id}?inline=1`} alt={a.fileName} className="h-24 w-auto max-w-48 object-cover" />
+            <a key={a.id} href={`${base}/${a.id}?inline=1`} target="_blank" rel="noopener" className="block overflow-hidden rounded-lg border border-line" title={a.fileName}>
+              <img src={`${base}/${a.id}?inline=1`} alt={a.fileName} className="h-24 w-auto max-w-48 object-cover" />
             </a>
           ))}
         </div>
@@ -50,7 +51,7 @@ function Attachments({ items }: { items: Message["attachments"] }) {
         <ul className="flex flex-wrap gap-2" aria-label={t.detail.attachments}>
           {files.map((a) => (
             <li key={a.id}>
-              <a href={`/api/portal/attachments/${a.id}`} className="inline-flex max-w-full items-center gap-2 rounded-lg border border-line bg-surface px-3 py-1.5 text-[13px] hover:border-accent hover:text-accent">
+              <a href={`${base}/${a.id}`} className="inline-flex max-w-full items-center gap-2 rounded-lg border border-line bg-surface px-3 py-1.5 text-[13px] hover:border-accent hover:text-accent">
                 <FileText className="size-4 shrink-0 text-ink-3" aria-hidden />
                 <span className="truncate">{a.fileName}</span>
                 <span className="shrink-0 text-ink-3">{fmt.bytes(a.sizeBytes)}</span>
@@ -88,7 +89,7 @@ function MessageItem({ m }: { m: Message }) {
 }
 
 function ReplyForm({ ticket }: { ticket: PortalTicketDto }) {
-  const { loginPath } = usePortal();
+  const { loginPath, readOnly } = usePortal();
   const { t } = usePortalText();
   const qc = useQueryClient();
   const [message, setMessage] = React.useState("");
@@ -107,6 +108,13 @@ function ReplyForm({ ticket }: { ticket: PortalTicketDto }) {
       toast.success(t.detail.replySent);
     },
   });
+  if (readOnly) {
+    return (
+      <div className="rounded-xl border border-dashed border-line-strong bg-surface-2 px-5 py-4 text-[14px] text-ink-2" data-testid="portal-preview-reply">
+        Vorschau: Hier kann der Kunde antworten und Dateien anhängen.
+      </div>
+    );
+  }
   return (
     <form
       onSubmit={(e) => {
@@ -140,7 +148,7 @@ function ReplyForm({ ticket }: { ticket: PortalTicketDto }) {
 }
 
 function Facts({ ticket }: { ticket: PortalTicketDto }) {
-  const { loginPath } = usePortal();
+  const { loginPath, readOnly } = usePortal();
   const { t, fmt } = usePortalText();
   const qc = useQueryClient();
   const confirm = useConfirm();
@@ -177,7 +185,7 @@ function Facts({ ticket }: { ticket: PortalTicketDto }) {
             </p>
           </div>
         ) : null}
-        {ticket.canMarkSolved ? (
+        {ticket.canMarkSolved && !readOnly ? (
           <div className="mt-5 border-t border-line pt-4">
             <p className="mb-3 text-[14px] text-ink-2">{t.detail.doneQuestion}</p>
             <button
@@ -200,7 +208,7 @@ function Facts({ ticket }: { ticket: PortalTicketDto }) {
 
 /** Ein Ticket: öffentlicher Verlauf, Antworten, „Problem gelöst“. */
 export function PortalTicketDetail({ number }: { number: number }) {
-  const { href, loginPath } = usePortal();
+  const { href, loginPath, readOnly } = usePortal();
   const { t } = usePortalText();
   const router = useRouter();
   const ticket = usePortalTicket(loginPath, number);
@@ -254,7 +262,7 @@ export function PortalTicketDetail({ number }: { number: number }) {
                   </a>
                 </section>
               ))}
-              {detail.survey ? (
+              {detail.survey && !readOnly ? (
                 <section aria-label={t.detail.surveyRegion} className="rounded-xl border border-accent/30 bg-surface p-4 sm:p-5" data-portal-survey>
                   <p className="mb-3 text-[13px] text-ink-3">{t.detail.surveyIntro}</p>
                   <SurveyForm key={`${detail.survey.state}-${detail.survey.rating ?? ""}`} initial={detail.survey} action={`/api/portal/tickets/${detail.number}/survey`} compact />

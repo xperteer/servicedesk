@@ -42,7 +42,7 @@ function ThemeButton({ className }: { className?: string }) {
 
 /** Kopfzeile des Portals: Marke, Navigation, Benutzer. Liegt auf dem dunkelblauen Kopfband, das jede Seite fortsetzt. */
 export function PortalHeader() {
-  const { href, me } = usePortal();
+  const { href, me, readOnly } = usePortal();
   const pathname = usePathname();
   const logout = useLogout();
   const { t, lang } = usePortalText();
@@ -101,10 +101,14 @@ export function PortalHeader() {
                   </DropdownMenuItem>
                 ))}
               </div>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => void logout()}>
-                <LogOut className="size-4" /> {t.shell.logout}
-              </DropdownMenuItem>
+              {readOnly ? null : (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => void logout()}>
+                    <LogOut className="size-4" /> {t.shell.logout}
+                  </DropdownMenuItem>
+                </>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>

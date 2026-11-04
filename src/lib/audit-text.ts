@@ -101,6 +101,7 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   "teamviewer.test": "Verbindungstest TeamViewer",
   "teams.settings_update": "Teams-Einstellungen geändert",
   "teams.test": "Testnachricht an Teams gesendet",
+  "portal.preview": "Kundenportal-Vorschau geöffnet",
   "releasenote.create": "Versionshinweis angelegt",
   "releasenote.update": "Versionshinweis geändert",
   "releasenote.publish": "Versionshinweis veröffentlicht",

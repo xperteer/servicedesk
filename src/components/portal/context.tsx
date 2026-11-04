@@ -10,17 +10,19 @@ import { cn } from "@/lib/utils";
 export type PortalMe = { name: string; email: string; organizationName: string; seesAllCompanyTickets: boolean };
 
 type PortalContextValue = {
-  /** "" auf dem eigenen Host des Portals, sonst "/portal" (Entwicklung und Tests). */
-  prefix: "" | "/portal";
+  /** "" auf dem eigenen Host des Portals, sonst "/portal" (Entwicklung und Tests) bzw. der Pfad der Vorschau. */
+  prefix: string;
   me: PortalMe | null;
   /** Sprache des Portals (Deutsch oder Englisch). */
   lang: Lang;
+  /** Vorschau für Mitarbeiter: nur lesen, keine Abmeldung, Anmeldung der Mitarbeiter bei abgelaufener Sitzung. */
+  readOnly?: boolean;
 };
 
 const PortalContext = React.createContext<PortalContextValue>({ prefix: "", me: null, lang: "DE" });
 
-export function PortalProvider({ prefix, me, lang, children }: PortalContextValue & { children: React.ReactNode }) {
-  const value = React.useMemo(() => ({ prefix, me, lang }), [prefix, me, lang]);
+export function PortalProvider({ prefix, me, lang, readOnly = false, children }: PortalContextValue & { children: React.ReactNode }) {
+  const value = React.useMemo(() => ({ prefix, me, lang, readOnly }), [prefix, me, lang, readOnly]);
   return (
     <PortalContext.Provider value={value}>
       <div lang={lang === "EN" ? "en" : "de"} className="contents">
@@ -32,8 +34,11 @@ export function PortalProvider({ prefix, me, lang, children }: PortalContextValu
 
 /** Pfade des Portals aus Sicht des Browsers und der angemeldete Ansprechpartner. */
 export function usePortal() {
-  const { prefix, me } = React.useContext(PortalContext);
-  return React.useMemo(() => ({ prefix, me, href: (path: string) => portalHref(path, prefix), loginPath: portalHref("/anmelden", prefix) }), [prefix, me]);
+  const { prefix, me, readOnly = false } = React.useContext(PortalContext);
+  return React.useMemo(
+    () => ({ prefix, me, readOnly, href: (path: string) => portalHref(path, prefix), loginPath: readOnly ? "/login" : portalHref("/anmelden", prefix) }),
+    [prefix, me, readOnly],
+  );
 }
 
 /** Texte und Formate in der Sprache des Portals. `override`: Sprache außerhalb des Providers (Anmeldung, Umfrage). */

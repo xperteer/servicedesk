@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeft, Globe, Mail, MapPin, Pencil, Phone, Plus, Star } from "lucide-react";
+import { ChevronLeft, Eye, Globe, Mail, MapPin, Pencil, Phone, Plus, Star } from "lucide-react";
 import Link from "next/link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import * as React from "react";
@@ -228,7 +228,7 @@ export function CustomerScreen({ id }: { id: string }) {
                       <th className="hidden font-medium sm:table-cell">Funktion</th>
                       <th className="font-medium">E-Mail</th>
                       <th className="hidden font-medium md:table-cell">Telefon</th>
-                      <th className="w-10" />
+                      <th className="w-20" />
                     </tr>
                   </thead>
                   <tbody>
@@ -254,7 +254,16 @@ export function CustomerScreen({ id }: { id: string }) {
                         <td className="hidden text-ink-2 sm:table-cell">{c.position ?? "–"}</td>
                         <td>{c.email ? <a href={`mailto:${c.email}`} className="text-ink-2 hover:text-accent">{c.email}</a> : "–"}</td>
                         <td className="hidden text-ink-2 md:table-cell">{[c.phone, c.mobile].filter(Boolean).join(", ") || "–"}</td>
-                        <td className="pr-2 text-right">
+                        <td className="pr-2 text-right whitespace-nowrap">
+                          <Link
+                            href={`/portal-vorschau/${c.id}`}
+                            target="_blank"
+                            aria-label={`Kundenportal aus Sicht von ${c.name} ansehen`}
+                            title="Kundenportal aus Sicht dieses Ansprechpartners ansehen (nur lesend)"
+                            className="inline-flex size-7 items-center justify-center rounded-md align-middle text-ink-2 hover:bg-surface-2 hover:text-ink [&_svg]:size-4"
+                          >
+                            <Eye />
+                          </Link>
                           {canWrite ? (
                             <Button variant="ghost" size="icon-sm" onClick={() => setContactDialog({ open: true, contact: c })} aria-label={`${c.name} bearbeiten`}>
                               <Pencil />
@@ -285,6 +294,9 @@ export function CustomerScreen({ id }: { id: string }) {
                             {c.portalLastLoginAt ? `zuletzt angemeldet ${formatRelative(c.portalLastLoginAt)}` : c.portalInvitedAt ? `eingeladen ${formatRelative(c.portalInvitedAt)}` : "noch nicht angemeldet"}
                             {!c.isActive ? " · inaktiv (kein Zugang)" : null}
                           </span>
+                          <Link href={`/portal-vorschau/${c.id}`} target="_blank" className="font-medium text-accent hover:underline">
+                            Vorschau
+                          </Link>
                           {canWrite && c.isActive && c.email ? <PortalInviteButton contact={c} /> : null}
                         </span>
                       </li>

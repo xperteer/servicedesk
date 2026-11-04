@@ -70,7 +70,7 @@ export function apiAllowed(input: { host: string | null | undefined; pathname: s
 }
 
 /** Pfad einer Portalseite aus Sicht des Browsers: auf dem eigenen Host ohne Präfix, sonst unter /portal. */
-export function portalHref(path: string, pathPrefix: "" | "/portal"): string {
+export function portalHref(path: string, pathPrefix: string): string {
   const clean = path.startsWith("/") ? path : `/${path}`;
   if (!pathPrefix) return clean;
   return clean === "/" ? pathPrefix : `${pathPrefix}${clean}`;
