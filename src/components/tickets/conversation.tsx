@@ -26,7 +26,7 @@ import { formatBytes, formatDate, formatDateTime, formatMinutes, formatRelative 
 import { AUDIT_FIELD_LABEL, LINK_LABEL, PRIORITY_LABEL, SATISFACTION_EMOJI, SATISFACTION_LABEL, STATUS_LABEL, CHANNEL_LABEL } from "@/lib/labels";
 import { formatMegabytes, summarizeRecipients, validateRecipients } from "@/lib/mail-ui";
 import { formatSendAt, schedulePresets } from "@/lib/schedule-presets";
-import { splitSignature } from "@/lib/signature";
+import { splitSignature, type SignatureRule } from "@/lib/signature";
 import { cn } from "@/lib/utils";
 import type { CommentKind, CreateCommentInput } from "@/modules/tickets/schemas";
 import { AttachButton, AttachmentList, PendingFileChips, type PendingFile } from "./attachments";
@@ -126,7 +126,7 @@ function RuleMessage({ comment, ticketNumber, canWrite }: { comment: CommentDto;
   );
 }
 
-function Message({ comment, ticketNumber, canWrite, signatureMarker }: { comment: CommentDto; ticketNumber: number; canWrite: boolean; signatureMarker: string | null }) {
+function Message({ comment, ticketNumber, canWrite, signatureRule }: { comment: CommentDto; ticketNumber: number; canWrite: boolean; signatureRule: SignatureRule | null }) {
   const mail = comment.mail;
   if (comment.rule) return <RuleMessage comment={comment} ticketNumber={ticketNumber} canWrite={canWrite} />;
   if (comment.authorType === "SYSTEM" && comment.visibility === "PUBLIC") {
@@ -181,7 +181,7 @@ function Message({ comment, ticketNumber, canWrite, signatureMarker }: { comment
         {!internal && mail?.direction === "INBOUND" ? <InboundMailLine mail={mail} /> : null}
         {!internal && mail?.direction === "OUTBOUND" ? <OutboundMailLine mail={mail} ticketNumber={ticketNumber} canRetry={canWrite} /> : null}
         {/* Das HTML wurde beim Speichern serverseitig bereinigt (sanitizeRichText bzw. sanitizeEmailHtml). */}
-        {byMail && fromCustomer ? <MailBody html={comment.bodyHtml} marker={signatureMarker} /> : <RichHtml html={comment.bodyHtml} />}
+        {byMail && fromCustomer ? <MailBody html={comment.bodyHtml} rule={signatureRule} /> : <RichHtml html={comment.bodyHtml} />}
         <AttachmentList attachments={comment.attachments} className="mt-2.5" />
       </article>
     </li>
@@ -192,9 +192,9 @@ function Message({ comment, ticketNumber, canWrite, signatureMarker }: { comment
  * Text einer Kundennachricht. Die Signatur ist standardmäßig eingeklappt, damit der eigentliche Inhalt im Verlauf
  * sichtbar bleibt; ein Klick zeigt sie. Zitierte Vorgänger-E-Mails bleiben immer offen.
  */
-function MailBody({ html, marker }: { html: string; marker: string | null }) {
+function MailBody({ html, rule }: { html: string; rule: SignatureRule | null }) {
   const [open, setOpen] = React.useState(false);
-  const parts = React.useMemo(() => splitSignature(html, marker), [html, marker]);
+  const parts = React.useMemo(() => splitSignature(html, rule), [html, rule]);
   if (!parts) return <RichHtml html={html} />;
   return (
     <>
@@ -332,7 +332,7 @@ function EventLine({ event }: { event: EventDto }) {
   );
 }
 
-export function Timeline({ timeline, loading, ticketNumber, readOnly = false, onEditScheduled, signatureMarker = null }: { timeline: TimelineDto | undefined; loading: boolean; ticketNumber: number; readOnly?: boolean; onEditScheduled?: (draft: ScheduledDraft) => void; signatureMarker?: string | null }) {
+export function Timeline({ timeline, loading, ticketNumber, readOnly = false, onEditScheduled, signatureRule = null }: { timeline: TimelineDto | undefined; loading: boolean; ticketNumber: number; readOnly?: boolean; onEditScheduled?: (draft: ScheduledDraft) => void; signatureRule?: SignatureRule | null }) {
   const [showEvents, setShowEvents] = React.useState(false);
   // Schreibgeschützt (Ticket im Papierkorb): kein „Erneut senden“.
   const canWrite = useCan("ticket.write") && !readOnly;
@@ -382,7 +382,7 @@ export function Timeline({ timeline, loading, ticketNumber, readOnly = false, on
           </div>
           <ol className="space-y-3.5">
             {entries.map((entry) =>
-              entry.kind === "comment" ? <Message key={entry.comment.id} comment={entry.comment} ticketNumber={ticketNumber} canWrite={canWrite} signatureMarker={signatureMarker} /> : <EventLine key={entry.event.id} event={entry.event} />,
+              entry.kind === "comment" ? <Message key={entry.comment.id} comment={entry.comment} ticketNumber={ticketNumber} canWrite={canWrite} signatureRule={signatureRule} /> : <EventLine key={entry.event.id} event={entry.event} />,
             )}
             {/* Geplante Antworten („Später senden“) stehen am Ende – sie sind noch keine Nachrichten. */}
             {timeline?.scheduled.map((reply) => <ScheduledReplyCard key={reply.id} reply={reply} ticketNumber={ticketNumber} onEdit={onEditScheduled} readOnly={!canWrite} />)}

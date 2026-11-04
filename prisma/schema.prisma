@@ -225,6 +225,9 @@ model Organization {
   /// (z. B. „Mit freundlichen Grüßen“ oder „--“). Von der KI gelernt und durch Zählen in den Nachrichten geprüft.
   signatureMarker       String?
   signatureMarkerAt     DateTime?
+  /// Firmen-Zeile, die in der Signatur der Kundennachrichten steht (z. B. „Firma GmbH & Co. KG“). Dient als Anker,
+  /// wenn es keine Grußzeile gibt: Die Signatur beginnt dann nach der Leerzeile vor dieser Zeile.
+  signatureAnchor       String?
 
   /// VIP-Kunde: Bedingung „VIP-Kunde“ in Regeln (docs/AUTOMATIONEN.md); in der Oberfläche als Kennzeichen sichtbar.
   isVip                 Boolean            @default(false)
