@@ -277,137 +277,140 @@ export function Shell({ user, children }: { user: SessionUser; children: React.R
 
   return (
     // Höhe: sichtbarer Bereich (auf Touch-Geräten über der Bildschirmtastatur); seitlich Abstand zu Kamera und Rundungen.
-    <div className="flex h-app overflow-hidden pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
+    <div className="flex h-app flex-col overflow-hidden pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:m-2 focus:rounded-md focus:bg-surface focus:px-3 focus:py-2">
         Zum Inhalt springen
       </a>
 
-      {/* Schmale Hauptnavigation */}
-      <nav aria-label="Hauptnavigation" className="flex w-[52px] shrink-0 flex-col items-center border-r border-line bg-surface py-2.5 max-md:hidden">
-        <div className="flex flex-col gap-1">
-          {NAV.filter((item) => item.href !== "/mail" || mailVisible).map((item) => (
-            <RailLink key={item.href} href={item.href === "/tickets" ? lastListUrl : item.href} label={item.label} shortcut={item.shortcut} active={pathname.startsWith(item.href)} badge={item.href === "/mail" ? mailAttention : undefined}>
-              <item.icon />
-            </RailLink>
-          ))}
-          {isAdmin ? (
-            <RailLink href="/admin" label="Verwaltung" active={pathname.startsWith("/admin")}>
-              <Settings2 />
-            </RailLink>
-          ) : null}
-        </div>
-        <div className="mt-auto flex flex-col items-center gap-1">
-          <Tip label="Tastaturkürzel" shortcut="?" side="right">
-            {/* Mit Touch-Bedienung ohne Tastatur bedeutungslos. */}
-            <button type="button" onClick={() => setHelpOpen(true)} aria-label="Tastaturkürzel anzeigen" className="flex size-9 items-center justify-center rounded-lg text-ink-3 hover:bg-surface-2 hover:text-ink pointer-coarse:hidden">
-              <Keyboard className="size-[18px]" />
-            </button>
-          </Tip>
-          <DropdownMenu>
-            <DropdownMenuTrigger aria-label={`Benutzermenü ${user.name}`} className="mt-1 rounded-full outline-offset-2">
-              <Avatar name={user.name} size={30} />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent side="right" align="end" className="w-56">
-              <div className="px-2 py-1.5">
-                <p className="truncate font-medium">{user.name}</p>
-                <p className="truncate text-[12px] text-ink-3">
-                  {user.email} – {ROLE_LABEL[user.role]}
-                </p>
-              </div>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => router.push("/profile")}>
-                <BellRing /> Mein Profil · Benachrichtigungen
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <ThemeMenuItems />
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={logout}>
-                <LogOut /> Abmelden
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </nav>
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* Kopfzeile: Ticket-Tabs und globale Werkzeuge */}
-        {/* Smartphone: Abstand zur Statusleiste (als App vom Startbildschirm); die Tab-Leiste scrollt waagerecht. */}
-        <header className="flex h-11 shrink-0 items-stretch border-b border-line bg-surface max-md:h-[calc(3rem+env(safe-area-inset-top))] max-md:pt-[env(safe-area-inset-top)]">
-          {/* Marke oben links: Schriftzug xperteer, daneben „ServiceDesk“ – führt zur Startseite. */}
-          <Link href="/" aria-label="xperteer ServiceDesk – Startseite" data-testid="brand-home" className="flex shrink-0 items-center gap-2 border-r border-line px-3 hover:bg-surface-2 max-md:px-2.5">
-            <BrandLogo width={104} className="max-md:hidden" />
-            <BrandLogo width={72} className="md:hidden" />
-            <span className="text-[14px] font-semibold tracking-tight text-ink max-md:hidden">ServiceDesk</span>
+      {/* Kopfzeile: Ticket-Tabs und globale Werkzeuge */}
+      {/* Smartphone: Abstand zur Statusleiste (als App vom Startbildschirm); die Tab-Leiste scrollt waagerecht. */}
+      <header className="flex h-11 shrink-0 items-stretch border-b border-line bg-surface max-md:h-[calc(3rem+env(safe-area-inset-top))] max-md:pt-[env(safe-area-inset-top)]">
+        {/* Marke oben links: Schriftzug xperteer, daneben „ServiceDesk“ – führt zur Startseite. */}
+        <Link href="/" aria-label="xperteer ServiceDesk – Startseite" data-testid="brand-home" className="flex shrink-0 items-center gap-2 border-r border-line px-3 hover:bg-surface-2 max-md:px-2.5">
+          <BrandLogo width={104} className="max-md:hidden" />
+          <BrandLogo width={72} className="md:hidden" />
+          <span className="text-[14px] font-semibold tracking-tight text-ink max-md:hidden">ServiceDesk</span>
+        </Link>
+        <div role="tablist" aria-label="Geöffnete Tickets" className="scroll-thin flex min-w-0 flex-1 items-stretch overflow-x-auto max-md:scroll-x-touch">
+          <Link
+            href={lastListUrl}
+            role="tab"
+            aria-selected={pathname === "/tickets"}
+            className={cn(
+              "flex shrink-0 items-center gap-2 border-r border-line px-3.5 text-ink-2 hover:bg-surface-2",
+              pathname === "/tickets" && "bg-canvas font-medium text-ink shadow-[inset_0_-2px_0_var(--accent)]",
+            )}
+          >
+            <Inbox className="size-4" /> <span className="max-md:sr-only">Tickets</span>
           </Link>
-          <div role="tablist" aria-label="Geöffnete Tickets" className="scroll-thin flex min-w-0 flex-1 items-stretch overflow-x-auto max-md:scroll-x-touch">
-            <Link
-              href={lastListUrl}
-              role="tab"
-              aria-selected={pathname === "/tickets"}
-              className={cn(
-                "flex shrink-0 items-center gap-2 border-r border-line px-3.5 text-ink-2 hover:bg-surface-2",
-                pathname === "/tickets" && "bg-canvas font-medium text-ink shadow-[inset_0_-2px_0_var(--accent)]",
-              )}
-            >
-              <Inbox className="size-4" /> <span className="max-md:sr-only">Tickets</span>
+          {ready &&
+            tabs.map((tab) => {
+              const active = String(tab.number) === activeNumber;
+              return (
+                <div key={tab.number} data-tab-number={tab.number} className={cn("group flex max-w-56 min-w-28 shrink items-stretch border-r border-line max-md:max-w-44 max-md:min-w-32 max-md:shrink-0", active ? "bg-canvas shadow-[inset_0_-2px_0_var(--accent)]" : "hover:bg-surface-2")}>
+                  <Link href={`/tickets/${tab.number}`} role="tab" aria-selected={active} title={`#${tab.number} ${tab.subject}`} className="flex min-w-0 flex-1 items-center gap-1.5 pr-1 pl-3">
+                    <span className={cn("tnum shrink-0 text-[12px]", active ? "text-accent" : "text-ink-3")}>#{tab.number}</span>
+                    <span className={cn("truncate", active ? "font-medium text-ink" : "text-ink-2")}>{tab.subject}</span>
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => close(tab.number)}
+                    aria-label={`Tab #${tab.number} schließen`}
+                    // Mit Touch immer sichtbar (kein Darüberfahren) und groß genug zum Antippen.
+                    className={cn("mr-1.5 flex size-5 shrink-0 items-center justify-center self-center rounded text-ink-3 hover:bg-line hover:text-ink pointer-coarse:mr-0.5 pointer-coarse:size-9", !active && "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100")}
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </div>
+              );
+            })}
+          <Tip label="Neues Ticket" shortcut="N">
+            <Link href="/tickets/new" aria-label="Neues Ticket" className={cn("flex w-10 shrink-0 items-center justify-center text-ink-3 hover:bg-surface-2 hover:text-ink pointer-coarse:w-11", pathname === "/tickets/new" && "bg-canvas text-accent")}>
+              <Plus className="size-4" />
             </Link>
-            {ready &&
-              tabs.map((tab) => {
-                const active = String(tab.number) === activeNumber;
-                return (
-                  <div key={tab.number} data-tab-number={tab.number} className={cn("group flex max-w-56 min-w-28 shrink items-stretch border-r border-line max-md:max-w-44 max-md:min-w-32 max-md:shrink-0", active ? "bg-canvas shadow-[inset_0_-2px_0_var(--accent)]" : "hover:bg-surface-2")}>
-                    <Link href={`/tickets/${tab.number}`} role="tab" aria-selected={active} title={`#${tab.number} ${tab.subject}`} className="flex min-w-0 flex-1 items-center gap-1.5 pr-1 pl-3">
-                      <span className={cn("tnum shrink-0 text-[12px]", active ? "text-accent" : "text-ink-3")}>#{tab.number}</span>
-                      <span className={cn("truncate", active ? "font-medium text-ink" : "text-ink-2")}>{tab.subject}</span>
-                    </Link>
-                    <button
-                      type="button"
-                      onClick={() => close(tab.number)}
-                      aria-label={`Tab #${tab.number} schließen`}
-                      // Mit Touch immer sichtbar (kein Darüberfahren) und groß genug zum Antippen.
-                      className={cn("mr-1.5 flex size-5 shrink-0 items-center justify-center self-center rounded text-ink-3 hover:bg-line hover:text-ink pointer-coarse:mr-0.5 pointer-coarse:size-9", !active && "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100")}
-                    >
-                      <X className="size-3.5" />
-                    </button>
-                  </div>
-                );
-              })}
-            <Tip label="Neues Ticket" shortcut="N">
-              <Link href="/tickets/new" aria-label="Neues Ticket" className={cn("flex w-10 shrink-0 items-center justify-center text-ink-3 hover:bg-surface-2 hover:text-ink pointer-coarse:w-11", pathname === "/tickets/new" && "bg-canvas text-accent")}>
-                <Plus className="size-4" />
-              </Link>
+          </Tip>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1 border-l border-line px-2 max-md:gap-0.5 max-md:px-1">
+          <TimerIndicator />
+          <button
+            type="button"
+            onClick={() => setPaletteOpen(true)}
+            className="flex h-7 items-center gap-2 rounded-md border border-line bg-canvas pr-1.5 pl-2 text-ink-3 hover:border-line-strong hover:text-ink-2 pointer-coarse:h-10 pointer-coarse:px-3 max-md:border-0 max-md:bg-transparent max-md:px-2.5"
+            aria-label="Suche öffnen"
+          >
+            <Search className="size-3.5 pointer-coarse:size-[18px]" />
+            <span className="hidden lg:inline">Suchen</span>
+            {/* Tastaturkürzel nur mit Maus und Tastatur anzeigen. */}
+            <Kbd className="hidden sm:inline pointer-coarse:hidden">Strg K</Kbd>
+          </button>
+          <NotificationsBell />
+        </div>
+      </header>
+
+      <div className="flex min-h-0 flex-1">
+        {/* Schmale Hauptnavigation */}
+        <nav aria-label="Hauptnavigation" className="flex w-[52px] shrink-0 flex-col items-center border-r border-line bg-surface py-2.5 max-md:hidden">
+          <div className="flex flex-col gap-1">
+            {NAV.filter((item) => item.href !== "/mail" || mailVisible).map((item) => (
+              <RailLink key={item.href} href={item.href === "/tickets" ? lastListUrl : item.href} label={item.label} shortcut={item.shortcut} active={pathname.startsWith(item.href)} badge={item.href === "/mail" ? mailAttention : undefined}>
+                <item.icon />
+              </RailLink>
+            ))}
+            {isAdmin ? (
+              <RailLink href="/admin" label="Verwaltung" active={pathname.startsWith("/admin")}>
+                <Settings2 />
+              </RailLink>
+            ) : null}
+          </div>
+          <div className="mt-auto flex flex-col items-center gap-1">
+            <Tip label="Tastaturkürzel" shortcut="?" side="right">
+              {/* Mit Touch-Bedienung ohne Tastatur bedeutungslos. */}
+              <button type="button" onClick={() => setHelpOpen(true)} aria-label="Tastaturkürzel anzeigen" className="flex size-9 items-center justify-center rounded-lg text-ink-3 hover:bg-surface-2 hover:text-ink pointer-coarse:hidden">
+                <Keyboard className="size-[18px]" />
+              </button>
             </Tip>
+            <DropdownMenu>
+              <DropdownMenuTrigger aria-label={`Benutzermenü ${user.name}`} className="mt-1 rounded-full outline-offset-2">
+                <Avatar name={user.name} size={30} />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent side="right" align="end" className="w-56">
+                <div className="px-2 py-1.5">
+                  <p className="truncate font-medium">{user.name}</p>
+                  <p className="truncate text-[12px] text-ink-3">
+                    {user.email} – {ROLE_LABEL[user.role]}
+                  </p>
+                </div>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => router.push("/profile")}>
+                  <BellRing /> Mein Profil · Benachrichtigungen
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <ThemeMenuItems />
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={logout}>
+                  <LogOut /> Abmelden
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
-
-          <div className="flex shrink-0 items-center gap-1 border-l border-line px-2 max-md:gap-0.5 max-md:px-1">
-            <TimerIndicator />
-            <button
-              type="button"
-              onClick={() => setPaletteOpen(true)}
-              className="flex h-7 items-center gap-2 rounded-md border border-line bg-canvas pr-1.5 pl-2 text-ink-3 hover:border-line-strong hover:text-ink-2 pointer-coarse:h-10 pointer-coarse:px-3 max-md:border-0 max-md:bg-transparent max-md:px-2.5"
-              aria-label="Suche öffnen"
-            >
-              <Search className="size-3.5 pointer-coarse:size-[18px]" />
-              <span className="hidden lg:inline">Suchen</span>
-              {/* Tastaturkürzel nur mit Maus und Tastatur anzeigen. */}
-              <Kbd className="hidden sm:inline pointer-coarse:hidden">Strg K</Kbd>
-            </button>
-            <NotificationsBell />
-          </div>
-        </header>
-
-        <main id="main" className="min-h-0 flex-1 overflow-hidden">
-          {ready ? children : null}
-        </main>
-
-        {/* Smartphone: Hauptnavigation unten – mit dem Daumen erreichbar; verschwindet während der Eingabe (globals.css). */}
-        <nav aria-label="Hauptnavigation" data-mobile-nav className="flex shrink-0 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] md:hidden">
-          <BottomNavLink href={lastListUrl} label="Tickets" icon={Inbox} active={pathname.startsWith("/tickets")} />
-          {mailVisible ? <BottomNavLink href="/mail" label="E-Mail" icon={Mail} active={pathname.startsWith("/mail")} badge={mailAttention} /> : null}
-          <BottomNavLink href="/customers" label="Kunden" icon={Building2} active={pathname.startsWith("/customers")} />
-          <BottomNavLink href="/knowledge" label="Wissen" icon={BookOpen} active={pathname.startsWith("/knowledge")} />
-          <BottomNavLink label="Mehr" icon={Menu} active={moreOpen || pathname.startsWith("/time") || pathname.startsWith("/reports") || pathname.startsWith("/admin") || pathname.startsWith("/profile")} onClick={() => setMoreOpen(true)} />
         </nav>
+
+        <div className="flex min-w-0 flex-1 flex-col">
+
+          <main id="main" className="min-h-0 flex-1 overflow-hidden">
+            {ready ? children : null}
+          </main>
+
+          {/* Smartphone: Hauptnavigation unten – mit dem Daumen erreichbar; verschwindet während der Eingabe (globals.css). */}
+          <nav aria-label="Hauptnavigation" data-mobile-nav className="flex shrink-0 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] md:hidden">
+            <BottomNavLink href={lastListUrl} label="Tickets" icon={Inbox} active={pathname.startsWith("/tickets")} />
+            {mailVisible ? <BottomNavLink href="/mail" label="E-Mail" icon={Mail} active={pathname.startsWith("/mail")} badge={mailAttention} /> : null}
+            <BottomNavLink href="/customers" label="Kunden" icon={Building2} active={pathname.startsWith("/customers")} />
+            <BottomNavLink href="/knowledge" label="Wissen" icon={BookOpen} active={pathname.startsWith("/knowledge")} />
+            <BottomNavLink label="Mehr" icon={Menu} active={moreOpen || pathname.startsWith("/time") || pathname.startsWith("/reports") || pathname.startsWith("/admin") || pathname.startsWith("/profile")} onClick={() => setMoreOpen(true)} />
+          </nav>
+        </div>
       </div>
 
       <MoreSheet open={moreOpen} onOpenChange={setMoreOpen} user={user} isAdmin={isAdmin} pathname={pathname} onLogout={logout} />

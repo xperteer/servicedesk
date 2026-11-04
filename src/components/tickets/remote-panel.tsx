@@ -9,6 +9,8 @@ import { useConfirm } from "@/components/ui/confirm";
 import { Checkbox } from "@/components/ui/input";
 import { ErrorNote } from "@/components/ui/misc";
 import { showError, useCan, type TicketDto } from "@/lib/client/queries";
+import { TeamViewerId } from "@/components/common/teamviewer-id";
+import { useOrganizationDiagnosis } from "@/lib/client/monitoring";
 import { useCreateRemoteSession, useRemoteSessions, useUpdateRemoteSession, type RemoteSessionDto } from "@/lib/client/teamviewer";
 import { formatDateTime, formatMinutes, localDayKey } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -155,6 +157,9 @@ function SessionCard({ session, ticket, canWrite, onInsertInvitation, onBookTime
 /** Fernwartung am Ticket: Servicefall in TeamViewer anlegen, verbinden, Einladung als Entwurf, Zeitvorschlag. */
 export function RemotePanel({ ticket, onInsertInvitation, onBookTime }: Props) {
   const remote = useRemoteSessions(ticket.number, ticket.deletedAt === null);
+  // Rechner des Kunden mit TeamViewer (vom Monitoring-Agenten gemeldet) – direkt verbinden.
+  const diagnosis = useOrganizationDiagnosis(ticket.organization.id);
+  const machines = (diagnosis.data?.agents ?? []).flatMap((a) => (a.inventory?.teamViewer ? [{ id: a.id, name: a.name, hostname: a.hostname, status: a.status, teamViewer: a.inventory.teamViewer }] : []));
   const create = useCreateRemoteSession(ticket.number);
   const canWrite = useCan("ticket.write");
   const [starting, setStarting] = React.useState(false);
@@ -162,10 +167,11 @@ export function RemotePanel({ ticket, onInsertInvitation, onBookTime }: Props) {
   const [insertInvitation, setInsertInvitation] = React.useState(true);
   const [open, setOpen] = useSidebarOpen("fernwartung");
   const data = remote.data;
-  if (!data || (!data.enabled && data.sessions.length === 0)) return null;
+  const sessionsVisible = Boolean(data && (data.enabled || data.sessions.length > 0));
+  if (!sessionsVisible && machines.length === 0) return null;
   const closed = ticket.status === "CLOSED" || ticket.deletedAt !== null;
-  const canStart = canWrite && data.enabled && !closed;
-  const anyOpen = data.sessions.some((s) => s.state === "OPEN");
+  const canStart = canWrite && Boolean(data?.enabled) && !closed;
+  const anyOpen = Boolean(data?.sessions.some((s) => s.state === "OPEN"));
 
   return (
     <section aria-labelledby="remote-panel-title" className="border-b border-line px-4 py-3.5">
@@ -223,8 +229,22 @@ export function RemotePanel({ ticket, onInsertInvitation, onBookTime }: Props) {
         </form>
       ) : null}
 
-      {!data.enabled && data.reason ? <p className="mb-2 text-[12px] text-ink-3">{data.reason}</p> : null}
-      {data.sessions.length > 0 ? (
+      {machines.length > 0 ? (
+        <ul className="mb-2.5 space-y-1.5" aria-label="Rechner des Kunden mit TeamViewer" data-testid="remote-machines">
+          {machines.map((m) => (
+            <li key={m.id} className="rounded-md border border-line bg-canvas px-2.5 py-1.5">
+              <span className="flex items-center gap-1.5 text-[12px] font-medium">
+                <span className={cn("size-1.5 shrink-0 rounded-full", m.status === "online" ? "bg-ok" : "bg-ink-3")} aria-hidden />
+                <span className="truncate">{m.name}</span>
+                {m.hostname && m.hostname !== m.name ? <span className="truncate font-normal text-ink-3">{m.hostname}</span> : null}
+              </span>
+              <TeamViewerId id={m.teamViewer.id} version={m.teamViewer.version} />
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {data && !data.enabled && data.reason && sessionsVisible ? <p className="mb-2 text-[12px] text-ink-3">{data.reason}</p> : null}
+      {!data || !sessionsVisible ? null : data.sessions.length > 0 ? (
         <ul className="space-y-2" aria-label="Fernwartungen">
           {data.sessions.map((s) => (
             <SessionCard key={s.id} session={s} ticket={ticket} canWrite={canWrite && !closed} onInsertInvitation={onInsertInvitation} onBookTime={onBookTime} />

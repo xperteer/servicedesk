@@ -563,6 +563,9 @@ export function ReportScreen() {
           <div className="min-w-0 flex-1">
             <h1 className="flex items-center gap-2 text-[18px] font-semibold">
               <Gauge className="size-5 text-accent" aria-hidden /> Auswertung
+              <Link href="/reports/installed-base" className="ml-2 rounded-md border border-line bg-surface px-2 py-0.5 text-[12px] font-medium text-ink-2 hover:border-accent hover:text-accent">
+                Installed Base
+              </Link>
             </h1>
             <p className="text-[12px] text-ink-3">
               {data ? (

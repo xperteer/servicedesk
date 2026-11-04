@@ -45,6 +45,10 @@ func collectPlatform(_ context.Context, inv *Inventory) {
 	}
 	inv.Disks = linuxDisks()
 	inv.Software = linuxSAP()
+	// TeamViewer: ID aus der globalen Konfiguration (nur lesen, kein Aufruf von „teamviewer info“).
+	if b, err := os.ReadFile("/etc/teamviewer/global.conf"); err == nil && len(b) < 1<<20 {
+		inv.TeamViewer = parseTeamViewerConf(string(b))
+	}
 }
 
 func charsToString(chars []int8) string {
@@ -109,7 +113,11 @@ func linuxSAP() []Software {
 	if dirs, err := filepath.Glob("/usr/sap/*/HDB[0-9][0-9]"); err == nil {
 		for _, d := range dirs {
 			sid := filepath.Base(filepath.Dir(d))
-			out = append(out, Software{Name: clean("SAP HANA "+sid+" ("+filepath.Base(d)+")", 120), Publisher: "SAP"})
+			version := ""
+			if b, err := os.ReadFile(filepath.Join(d, "exe", "manifest")); err == nil && len(b) < 1<<20 {
+				version = hanaVersion(string(b))
+			}
+			out = append(out, Software{Name: clean("SAP HANA "+sid+" ("+filepath.Base(d)+")", 120), Version: version, Publisher: "SAP"})
 		}
 	}
 	if entries, err := os.ReadDir("/usr/sap/SAPBusinessOne"); err == nil {
