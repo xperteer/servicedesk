@@ -162,6 +162,7 @@ model UserOrganizationAccess {
 // ───────────────────────────── Kunden ─────────────────────────────
 
 model Organization {
+  releaseNoteOrganizations ReleaseNoteOrganization[]
   id                     String   @id @default(cuid())
   name                   String
   /// Kundennummer, z. B. der CardCode aus SAP Business One.
@@ -1343,6 +1344,49 @@ model TeamViewerSettings {
   lastSyncError     String?
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
+}
+
+/// Versionshinweise (docs/VERSIONSHINWEISE.md): Änderungen je Add-on-Lösung, im Kundenportal lesbar.
+enum ReleaseNoteStatus {
+  /// Nur im ServiceDesk sichtbar.
+  DRAFT
+  PUBLISHED
+}
+
+enum ReleaseNoteAudience {
+  /// Alle Ansprechpartner im Kundenportal.
+  ALL
+  /// Nur die Kunden in ReleaseNoteOrganization.
+  SELECTED
+}
+
+model ReleaseNote {
+  id            String              @id @default(cuid())
+  product       String
+  version       String
+  title         String
+  summary       String?
+  /// Abschnitte: [{ kind: "NEW" | "IMPROVED" | "FIXED" | "SECURITY" | "DEPRECATED", items: [Text, …] }] – nur Klartext.
+  sections      Json
+  status        ReleaseNoteStatus   @default(DRAFT)
+  audience      ReleaseNoteAudience @default(ALL)
+  publishedAt   DateTime?
+  createdById   String?
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+  organizations ReleaseNoteOrganization[]
+
+  @@index([status, publishedAt])
+}
+
+model ReleaseNoteOrganization {
+  noteId         String
+  organizationId String
+  note           ReleaseNote  @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@id([noteId, organizationId])
+  @@index([organizationId])
 }
 
 /// Teams-Anbindung (docs/TEAMS.md): Neue Tickets per E-Mail oder Kundenportal werden in einen Teams-Kanal gemeldet.

@@ -29,6 +29,8 @@ export const PERMISSIONS = [
   "teamviewer.manage",
   /** Teams: Webhook-Adresse des Kanals, Ein/Aus und Verbindungstest (nur Administratoren, docs/TEAMS.md). */
   "teams.manage",
+  /** Versionshinweise für Add-on-Lösungen: anlegen, veröffentlichen, Sichtbarkeit festlegen (nur Administratoren). Lesen im Kundenportal. */
+  "releasenotes.manage",
   /** KI: Anbieter, Zugangsdaten, Preise, Budget, Kostenübersicht und die KI-Regel je Kunde (nur Administratoren). */
   "ai.manage",
   /** Wissensartikel anlegen, bearbeiten, freigeben und löschen (Lesen: ticket.read). */
