@@ -1,8 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import * as React from "react";
 import { StatusBadge } from "@/components/common/badges";
 import { ErrorNote, Skeleton } from "@/components/ui/misc";
+import { useDashboard } from "@/lib/client/dashboard";
+import { DashboardError, DashboardSkeleton, PriorityPanel, SatisfactionPanel, TicketListPanel, TrendPanel } from "./dashboard-panels";
 import { useMeta, useTickets, useViews, type TicketListItemDto, type ViewDto } from "@/lib/client/queries";
 import { formatRelative } from "@/lib/format";
 import { ACTIVE_STATUSES } from "@/lib/labels";
@@ -25,6 +28,8 @@ const KPIS: { systemKey: string; label: string; tone?: "warn" | "danger" }[] = [
 export function HomeScreen() {
   const me = useMeta().data?.me;
   const views = useViews();
+  const dashboard = useDashboard();
+  const [now] = React.useState(() => Date.now());
   const recent = useTickets({ filter: { status: ACTIVE_STATUSES }, sort: "updatedAt", dir: "desc", page: 1, pageSize: 8 });
 
   const byKey = new Map((views.data ?? []).filter((v) => v.systemKey).map((v) => [v.systemKey as string, v]));
@@ -75,6 +80,39 @@ export function HomeScreen() {
           </ul>
         )}
       </section>
+
+      {dashboard.isLoading ? (
+        <DashboardSkeleton />
+      ) : dashboard.error ? (
+        <DashboardError error={dashboard.error} />
+      ) : dashboard.data ? (
+        <>
+          <div className="grid gap-4 lg:grid-cols-4" data-testid="home-dashboard">
+            <TrendPanel data={dashboard.data} />
+            <PriorityPanel data={dashboard.data} />
+            <SatisfactionPanel data={dashboard.data} />
+          </div>
+          <div className="grid gap-4 lg:grid-cols-3">
+            <TicketListPanel
+              title="Neue Kundenantworten"
+              description={dashboard.data.customerReplies.count > 0 ? `${dashboard.data.customerReplies.count} eigene Tickets warten auf Ihre Antwort` : "auf Ihre Tickets"}
+              items={dashboard.data.customerReplies.items}
+              kind="reply"
+              empty="Keine offenen Kundenantworten. Alles beantwortet."
+              now={now}
+            />
+            <TicketListPanel title="Meine Wiedervorlagen" description="bis heute" items={dashboard.data.followUps} kind="followUp" empty="Heute steht keine Wiedervorlage an." now={now} />
+            <TicketListPanel
+              title="Fällig"
+              description={`${dashboard.data.due.overdue} überfällig · ${dashboard.data.due.today} heute fällig`}
+              items={dashboard.data.due.items}
+              kind="due"
+              empty="Nichts überfällig oder heute fällig."
+              now={now}
+            />
+          </div>
+        </>
+      ) : null}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
         <section aria-labelledby="home-recent" className="min-w-0">
