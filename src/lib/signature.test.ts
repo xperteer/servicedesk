@@ -147,3 +147,21 @@ describe("Bodenjäger: Signatur in einer Tabelle mit Leerzeile vor der Firmenzei
     expect(split.main).toContain("Steuerschlüssel");
   });
 });
+
+describe("Bodenjäger: Geschäftsführer mit Grußformel, Firma in der Funktionszeile", () => {
+  const html = sanitizeEmailHtml(
+    `<div><p>Punkt 6.</p><p>&nbsp;</p><p>&nbsp;</p><p>Mit freundlichen Grüßen</p><p>&nbsp;</p><p>&nbsp;</p>
+<table><tr><td><p><img src="cid:a" alt="Foto"></p></td><td><p><b>Dominik Jäger</b></p><p>Geschäftsführer,&nbsp; Bodenjäger GmbH &amp; Co. KG</p><p>02433938884</p><p>Neckarstraße 9, 41836 Hückelhoven</p></td></tr></table><p>YouTube</p></div>`,
+  );
+  const anchor = "Bodenjäger GmbH & Co. KG";
+
+  for (const rule of [{ anchor, anchorOffset: 3 }, { anchor }, null]) {
+    it(`Gruß bleibt sichtbar, Foto und Name sind eingeklappt (${rule ? JSON.stringify(rule) : "ohne Muster"})`, () => {
+      const split = splitSignature(html, rule)!;
+      expect(split.main).toContain("Mit freundlichen Grüßen");
+      expect(split.main).not.toContain("Dominik Jäger");
+      expect(split.signature).toContain("Dominik Jäger");
+      expect(split.signature).toContain("Hückelhoven");
+    });
+  }
+});
