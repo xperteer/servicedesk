@@ -17,6 +17,13 @@ export const SIDEBAR_MIN_WIDTH = 280;
 export const SIDEBAR_MAX_WIDTH = 560;
 const KEY_STEP = 16;
 
+/** Linke Spalte (Eigenschaften): eigene Breite, ebenfalls ziehbar. */
+export type SidebarSide = "left" | "right";
+const LIMITS: Record<SidebarSide, { key: string; def: number; min: number; max: number }> = {
+  right: { key: SIDEBAR_WIDTH_KEY, def: SIDEBAR_DEFAULT_WIDTH, min: SIDEBAR_MIN_WIDTH, max: SIDEBAR_MAX_WIDTH },
+  left: { key: `${PREFIX}left-width`, def: 304, min: 240, max: 480 },
+};
+
 function readStorage(key: string): string | null {
   try {
     return window.localStorage.getItem(key);
@@ -25,8 +32,6 @@ function readStorage(key: string): string | null {
   }
 }
 
-const clampWidth = (w: number) =>
-  Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, Math.round(w)));
 
 /** Benachrichtigt andere Abschnitte im selben Fenster; Änderungen aus anderen Fenstern meldet das `storage`-Ereignis. */
 const CHANGE_EVENT = "sd:ticket-sidebar";
@@ -81,19 +86,18 @@ export function useStoredFlag(key: string, fallback: boolean): [boolean, (value:
 }
 
 /** Breite der rechten Spalte in Pixeln (nur ab Bildschirmbreite xl sichtbar; darunter liegt sie über dem Inhalt). */
-export function useSidebarWidth(): [number, (w: number) => void] {
+export function useSidebarWidth(side: SidebarSide = "right"): [number, (w: number) => void] {
+  const l = LIMITS[side];
+  const clamp = React.useCallback((w: number) => Math.min(l.max, Math.max(l.min, Math.round(w))), [l]);
   const width = React.useSyncExternalStore(
     subscribe,
     () => {
-      const stored = Number(readStorage(SIDEBAR_WIDTH_KEY));
-      return stored > 0 ? clampWidth(stored) : SIDEBAR_DEFAULT_WIDTH;
+      const stored = Number(readStorage(l.key));
+      return stored > 0 ? clamp(stored) : l.def;
     },
-    () => SIDEBAR_DEFAULT_WIDTH,
+    () => l.def,
   );
-  const setWidth = React.useCallback(
-    (w: number) => store(SIDEBAR_WIDTH_KEY, String(clampWidth(w))),
-    [],
-  );
+  const setWidth = React.useCallback((w: number) => store(l.key, String(clamp(w))), [l, clamp]);
   return [width, setWidth];
 }
 
@@ -130,30 +134,35 @@ export function PanelToggle({
 export function SidebarResizer({
   width,
   onChange,
+  side = "right",
 }: {
   width: number;
   onChange: (w: number) => void;
+  side?: SidebarSide;
 }) {
   const drag = React.useRef<{ x: number; width: number } | null>(null);
+  const l = LIMITS[side];
+  // Rechte Spalte wächst beim Ziehen nach links, die linke beim Ziehen nach rechts.
+  const sign = side === "right" ? -1 : 1;
   return (
     <div
       role="separator"
       aria-orientation="vertical"
-      aria-label="Breite der rechten Spalte ändern"
-      aria-valuemin={SIDEBAR_MIN_WIDTH}
-      aria-valuemax={SIDEBAR_MAX_WIDTH}
+      aria-label={side === "right" ? "Breite der rechten Spalte ändern" : "Breite der linken Spalte ändern"}
+      aria-valuemin={l.min}
+      aria-valuemax={l.max}
       aria-valuenow={width}
       tabIndex={0}
       title="Ziehen, um die Breite zu ändern · Doppelklick: zurücksetzen"
-      className="hidden w-1.5 shrink-0 cursor-col-resize touch-none bg-transparent hover:bg-accent/25 focus-visible:bg-accent/40 focus-visible:outline-none xl:block"
+      data-testid={`resizer-${side}`}
+      className={cn("w-1.5 shrink-0 cursor-col-resize touch-none bg-transparent hover:bg-accent/25 focus-visible:bg-accent/40 focus-visible:outline-none", side === "right" ? "hidden xl:block" : "block")}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);
         drag.current = { x: e.clientX, width };
       }}
       onPointerMove={(e) => {
-        if (drag.current)
-          onChange(drag.current.width + (drag.current.x - e.clientX));
+        if (drag.current) onChange(drag.current.width + sign * (e.clientX - drag.current.x));
       }}
       onPointerUp={() => {
         drag.current = null;
@@ -161,12 +170,12 @@ export function SidebarResizer({
       onPointerCancel={() => {
         drag.current = null;
       }}
-      onDoubleClick={() => onChange(SIDEBAR_DEFAULT_WIDTH)}
+      onDoubleClick={() => onChange(l.def)}
       onKeyDown={(e) => {
-        if (e.key === "ArrowLeft") onChange(width + KEY_STEP);
-        else if (e.key === "ArrowRight") onChange(width - KEY_STEP);
-        else if (e.key === "Home") onChange(SIDEBAR_MAX_WIDTH);
-        else if (e.key === "End") onChange(SIDEBAR_MIN_WIDTH);
+        if (e.key === "ArrowLeft") onChange(width - sign * KEY_STEP);
+        else if (e.key === "ArrowRight") onChange(width + sign * KEY_STEP);
+        else if (e.key === "Home") onChange(l.max);
+        else if (e.key === "End") onChange(l.min);
         else return;
         e.preventDefault();
       }}

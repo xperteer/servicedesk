@@ -202,6 +202,7 @@ export const AUDIT_FIELD_LABEL: Record<string, string> = {
   followUpAt: "Wiedervorlage",
   followUpNote: "Wiedervorlage-Notiz",
   tags: "Tags",
+  category: "Kategorie",
   channel: "Kanal",
   ccEmails: "CC-Empfänger",
   // Kunden und Ansprechpartner

@@ -97,7 +97,10 @@ export function KnowledgeListScreen() {
                   {a.aiGenerated && a.status === "DRAFT" ? <span className="rounded bg-violet-soft px-1.5 text-[11px] font-medium text-violet">KI-Entwurf</span> : null}
                   <span className="ml-auto text-[12px] text-ink-3">{a.organization ? a.organization.name : "Allgemein"} · {formatRelative(a.updatedAt)}</span>
                 </span>
-                <span className="mt-0.5 block truncate text-[12px] text-ink-3">{a.excerpt}</span>
+                <span className="mt-0.5 block truncate text-[12px] text-ink-3">
+                  {a.category ? <span className="mr-1.5 rounded bg-surface-2 px-1.5 py-px text-[11px] font-medium text-ink-2">{a.category}</span> : null}
+                  {a.excerpt}
+                </span>
                 {a.tags.length ? <span className="mt-0.5 block text-[11px] text-ink-3">{a.tags.map((t) => `#${t}`).join(" ")}</span> : null}
               </Link>
             </li>
@@ -126,9 +129,10 @@ function ArticleForm({ article, onDone }: { article?: KnowledgeArticleDto; onDon
   const [status, setStatus] = React.useState<KnowledgeArticleStatus>(article?.status ?? "DRAFT");
   const [organizationId, setOrganizationId] = React.useState<string | null>(article ? (article.organization?.id ?? null) : null);
   const [tags, setTags] = React.useState<string[]>(article?.tags ?? []);
+  const [category, setCategory] = React.useState(article?.category ?? "");
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    save.mutate({ title, bodyHtml, status, organizationId, tags }, { onSuccess: (saved) => (toast.success(article ? "Artikel gespeichert" : "Artikel angelegt"), onDone(saved)) });
+    save.mutate({ title, bodyHtml, status, organizationId, tags, category: category.trim() || null }, { onSuccess: (saved) => (toast.success(article ? "Artikel gespeichert" : "Artikel angelegt"), onDone(saved)) });
   };
   return (
     <form onSubmit={submit} className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_17rem]">
@@ -172,6 +176,14 @@ function ArticleForm({ article, onDone }: { article?: KnowledgeArticleDto; onDon
           />
           <p className="mt-1 text-[12px] text-ink-3">{organizationId ? "Nur sichtbar für Benutzer mit Zugriff auf diesen Kunden." : "Allgemein: für alle Benutzer sichtbar – bitte keine Kundendaten."}</p>
         </div>
+        <Field label="Kategorie" hint="Gliedert das Wissen im Kundenportal, z. B. „SAP Business One“ oder „Drucker“.">
+          <Input value={category} onChange={(e) => setCategory(e.target.value)} maxLength={60} list="knowledge-categories" placeholder="Ohne Kategorie" />
+          <datalist id="knowledge-categories">
+            {(list.data?.categories ?? []).map((c) => (
+              <option key={c} value={c} />
+            ))}
+          </datalist>
+        </Field>
         <div>
           <Label>Schlagwörter</Label>
           <Picker
@@ -283,7 +295,12 @@ export function KnowledgeArticleScreen({ id }: { id: string }) {
             <article className="rounded-lg border border-line bg-surface px-5 py-4">
               <RichHtml html={a.bodyHtml} />
             </article>
-            {a.tags.length ? <p className="mt-2 text-[12px] text-ink-3">{a.tags.map((t) => `#${t}`).join(" ")}</p> : null}
+            {a.category || a.tags.length ? (
+              <p className="mt-2 text-[12px] text-ink-3">
+                {a.category ? <span className="mr-2 rounded bg-surface-2 px-1.5 py-px font-medium text-ink-2">{a.category}</span> : null}
+                {a.tags.map((t) => `#${t}`).join(" ")}
+              </p>
+            ) : null}
           </>
         )}
       </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, BookPlus, CopyPlus, GitMerge, Link2, MoreHorizontal, PanelRight, RotateCcw, SlidersHorizontal, Trash2, Zap } from "lucide-react";
+import { Activity, BookPlus, CopyPlus, Eye, EyeOff, GitMerge, Link2, MoreHorizontal, PanelRight, RotateCcw, SlidersHorizontal, Trash2, Zap } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import * as React from "react";
@@ -21,7 +21,7 @@ import { useDeleteTicket, usePurgeTicket, useRestoreTicket } from "@/lib/client/
 import { BELOW_LG_MEDIA_QUERY, PHONE_MEDIA_QUERY, useMediaQuery } from "@/lib/client/viewport";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { AnalysisPanel, SimilarPanel } from "./ai-panel";
+import { AnalysisPanel, SimilarPanel, useAnalysisHidden } from "./ai-panel";
 import { Composer, Timeline, type ComposerHandle } from "./conversation";
 import { RemotePanel } from "./remote-panel";
 import { SidebarResizer, useSidebarWidth } from "./sidebar-state";
@@ -212,6 +212,7 @@ export function TicketScreen({ number }: { number: number }) {
   // Versandangaben des Antwort-Editors parallel zum Ticket laden: Der Editor weiß dann sofort, ob eine E-Mail hinausgeht.
   useTicketMail(number);
   const meta = useMeta();
+  const [analysisHidden, setAnalysisHidden] = useAnalysisHidden();
   const update = useUpdateTicket(number);
   const openTab = useWorkspace((s) => s.openTab);
   const closeTab = useWorkspace((s) => s.closeTab);
@@ -224,6 +225,7 @@ export function TicketScreen({ number }: { number: number }) {
   const [mergeOpen, setMergeOpen] = React.useState(false);
   const [contextOpen, setContextOpen] = React.useState(false);
   const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
+  const [leftWidth, setLeftWidth] = useSidebarWidth("left");
   const confirm = useConfirm();
   const canDelete = useCan("ticket.delete");
   const remove = useDeleteTicket();
@@ -389,6 +391,11 @@ export function TicketScreen({ number }: { number: number }) {
                   <DropdownMenuItem onSelect={() => router.push(`/tickets/new?followUpOf=${data.number}`)}>
                     <CopyPlus /> Folgeticket anlegen
                   </DropdownMenuItem>
+                  {meta.data?.ai.llm ? (
+                    <DropdownMenuItem onSelect={() => setAnalysisHidden(!analysisHidden)}>
+                      {analysisHidden ? <Eye /> : <EyeOff />} {analysisHidden ? "KI-Analyse einblenden" : "KI-Analyse ausblenden"}
+                    </DropdownMenuItem>
+                  ) : null}
                   {canWriteKnowledge && meta.data?.ai.llm ? (
                     <DropdownMenuItem
                       disabled={knowledgeDraft.isPending}
@@ -456,9 +463,10 @@ export function TicketScreen({ number }: { number: number }) {
         <div className="relative flex min-h-0 flex-1">
           <div className="flex min-h-0 min-w-0 flex-1">
             {/* Links: Eigenschaften */}
-            <aside className="scroll-thin w-[19rem] shrink-0 overflow-y-auto border-r border-line bg-surface" aria-label="Ticketeigenschaften">
+            <aside className="scroll-thin shrink-0 overflow-y-auto border-r border-line bg-surface" style={{ width: leftWidth }} aria-label="Ticketeigenschaften">
               <TicketProperties ticket={data} onLink={() => setLinkOpen(true)} />
             </aside>
+            <SidebarResizer side="left" width={leftWidth} onChange={setLeftWidth} />
 
             {/* Mitte: Verlauf und Editor */}
             <section className="flex min-w-0 flex-1 flex-col" aria-label="Unterhaltung">

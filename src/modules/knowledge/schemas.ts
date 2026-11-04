@@ -21,9 +21,16 @@ const fields = {
   /** null = allgemein (für alle Kunden); sonst nur für Benutzer mit Zugriff auf diesen Kunden sichtbar. */
   organizationId: id.nullable(),
   tags: z.array(tag).max(20).transform((list) => [...new Set(list)]),
+  /** Kategorie (Freitext); leer = ohne Kategorie. */
+  category: z
+    .string()
+    .trim()
+    .max(60, "Die Kategorie darf höchstens 60 Zeichen haben.")
+    .nullable()
+    .transform((v) => (v ? v.replace(/\s+/g, " ") : null)),
 };
 
-export const createKnowledgeSchema = z.object(fields).partial({ status: true, organizationId: true, tags: true });
+export const createKnowledgeSchema = z.object(fields).partial({ status: true, organizationId: true, tags: true, category: true });
 export const updateKnowledgeSchema = z.object(fields).partial();
 export type CreateKnowledgeInput = z.input<typeof createKnowledgeSchema>;
 export type UpdateKnowledgeInput = z.input<typeof updateKnowledgeSchema>;

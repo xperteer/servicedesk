@@ -386,21 +386,21 @@ export async function listPortalArticles(ctx: Ctx, query: { q?: string }) {
     where: { AND: [articleWhere(contact), ...(rankedIds ? [{ id: { in: rankedIds } }] : [])] },
     orderBy: { updatedAt: "desc" },
     take: 50,
-    select: { id: true, number: true, title: true, bodyText: true, tags: true, organizationId: true, updatedAt: true },
+    select: { id: true, number: true, title: true, bodyText: true, tags: true, category: true, organizationId: true, updatedAt: true },
   });
   const order = rankedIds ? new Map(rankedIds.map((id, i) => [id, i])) : null;
   if (order) rows.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
   return {
-    items: rows.map((a) => ({ number: a.number, title: a.title, excerpt: a.bodyText.replace(/\s+/g, " ").slice(0, 220), tags: a.tags, forYourCompany: a.organizationId !== null, updatedAt: a.updatedAt })),
+    items: rows.map((a) => ({ number: a.number, title: a.title, excerpt: a.bodyText.replace(/\s+/g, " ").slice(0, 220), tags: a.tags, category: a.category, forYourCompany: a.organizationId !== null, updatedAt: a.updatedAt })),
   };
 }
 export type PortalArticleList = Awaited<ReturnType<typeof listPortalArticles>>;
 
 export async function getPortalArticle(ctx: Ctx, number: number) {
   const contact = contactOf(ctx);
-  const a = await prisma.knowledgeArticle.findFirst({ where: { AND: [{ number }, articleWhere(contact)] }, select: { number: true, title: true, bodyHtml: true, tags: true, organizationId: true, updatedAt: true } });
+  const a = await prisma.knowledgeArticle.findFirst({ where: { AND: [{ number }, articleWhere(contact)] }, select: { number: true, title: true, bodyHtml: true, tags: true, category: true, organizationId: true, updatedAt: true } });
   if (!a) throw new NotFoundError("Artikel");
   // Bilder verweisen auf die Anhang-Route der Mitarbeiter – im Portal stattdessen ihr Alternativtext.
-  return { number: a.number, title: a.title, bodyHtml: sanitizeRichText(replaceInlineImages(a.bodyHtml)), tags: a.tags, forYourCompany: a.organizationId !== null, updatedAt: a.updatedAt };
+  return { number: a.number, title: a.title, bodyHtml: sanitizeRichText(replaceInlineImages(a.bodyHtml)), tags: a.tags, category: a.category, forYourCompany: a.organizationId !== null, updatedAt: a.updatedAt };
 }
 export type PortalArticle = Awaited<ReturnType<typeof getPortalArticle>>;
