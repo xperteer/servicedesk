@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import { AiPolicyPanel } from "./ai-policy-panel";
 import { ContactDialog, ContractDialog, invalidateCustomers, OrganizationDialog } from "./customer-dialogs";
 import { LogoPanel } from "./logo-panel";
+import { SignaturePanel } from "./signature-panel";
 
 /** Schalter „VIP-Kunde“ auf der Kundenseite – protokolliert wie jede Änderung am Kunden. */
 function VipToggle({ organizationId, isVip }: { organizationId: string; isVip: boolean }) {
@@ -389,6 +390,9 @@ export function CustomerScreen({ id }: { id: string }) {
             </Section>
             <Section title="Logo">
               <LogoPanel organization={org} canWrite={canWrite} />
+            </Section>
+            <Section title="Signatur">
+              <SignaturePanel organization={org} canWrite={canWrite} />
             </Section>
             <Section title="Zugangsdaten (Keeper)">
               <VaultLinksManager organizationId={org.id} />

@@ -21,7 +21,8 @@ import { SurveyForm } from "./survey";
 
 type Message = PortalTicketDto["messages"][number];
 
-function SupportAvatar() {
+function SupportAvatar({ src }: { src: string | null }) {
+  if (src) return <img src={src} alt="" width={36} height={36} loading="lazy" className="size-9 shrink-0 rounded-full object-cover" />;
   return (
     <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-band" aria-hidden>
       <img src="/brand/xperteer-mark-white.png" alt="" width={16} height={16} />
@@ -68,7 +69,7 @@ function MessageItem({ m }: { m: Message }) {
   const support = m.from === "support";
   return (
     <li className="flex gap-3 sm:gap-4">
-      {support ? <SupportAvatar /> : <Avatar name={m.authorName} size={36} />}
+      {support ? <SupportAvatar src={m.authorAvatarUrl} /> : <Avatar name={m.authorName} size={36} />}
       <article className={cn("min-w-0 flex-1 rounded-xl border px-4 py-3.5 sm:px-5", support ? "border-line bg-surface" : "border-accent/20 bg-accent-soft/50")}>
         <header className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
           <span className="font-semibold">

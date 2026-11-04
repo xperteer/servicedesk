@@ -50,6 +50,11 @@ model User {
   /// true: Benutzer sieht nur Kunden aus `organizationAccess`.
   restrictedToOrganizations Boolean   @default(false)
   lastLoginAt               DateTime?
+  /// Profilbild (Datei in der Anhang-Ablage; Typ und Prüfsumme wie bei Kundenlogos).
+  avatarStorageKey          String?
+  avatarMimeType            String?
+  avatarSha256              String?
+  avatarUpdatedAt           DateTime?
   /// Zuletzt per E-Mail eingeladen (Hinweis auf Adresse und Anmeldung mit Microsoft).
   invitedAt                 DateTime?
   createdAt                 DateTime  @default(now())
@@ -216,6 +221,10 @@ model Organization {
   /// DISABLED: weder Sprachmodell noch Embeddings – der Kunde ist dann nur über die Volltextsuche auffindbar.
   aiProcessing          AiProcessingPolicy @default(ALLOWED)
   aiProcessingChangedAt DateTime?
+  /// Erkanntes Signatur-Muster des Kunden: der Text der Zeile, mit der die Signatur in Kundennachrichten beginnt
+  /// (z. B. „Mit freundlichen Grüßen“ oder „--“). Von der KI gelernt und durch Zählen in den Nachrichten geprüft.
+  signatureMarker       String?
+  signatureMarkerAt     DateTime?
 
   /// VIP-Kunde: Bedingung „VIP-Kunde“ in Regeln (docs/AUTOMATIONEN.md); in der Oberfläche als Kennzeichen sichtbar.
   isVip                 Boolean            @default(false)
@@ -1431,6 +1440,8 @@ enum AiPurpose {
   COPILOT_DRAFT
   /// Copilot: markierten Text umschreiben („Umschreiben“).
   COPILOT_REWRITE
+  /// Signatur-Muster eines Kunden lernen (Verwaltung je Kunde).
+  SIGNATURE_LEARN
 }
 
 enum AiCallStatus {

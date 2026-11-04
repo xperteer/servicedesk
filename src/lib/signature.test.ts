@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { splitSignature } from "./signature";
+import { confirmMarker, splitSignature } from "./signature";
 
 describe("splitSignature", () => {
   it("klappt Signatur nach dem Signaturtrenner „-- “ ein", () => {
@@ -49,5 +49,35 @@ describe("splitSignature", () => {
     const html = "<div>Hallo&nbsp;Team</div><div>--</div><div>Sig</div><blockquote>Zitat</blockquote>";
     const split = splitSignature(html)!;
     expect(split.main + split.signature + split.rest).toBe(html);
+  });
+});
+
+describe("gelerntes Signatur-Muster", () => {
+  it("klappt nach der gelernten Grußformel ein, auch über die Heuristik-Grenzen hinaus", () => {
+    const long = "Hinweis zur Vertraulichkeit. ".repeat(120);
+    const html = `<p>Danke.</p><p>Freundliche Grüße aus Hamburg</p><p>Erika</p><p>${long}</p>`;
+    const split = splitSignature(html, "Freundliche Grüße aus Hamburg")!;
+    expect(split.main).toBe("<p>Danke.</p><p>Freundliche Grüße aus Hamburg</p>");
+    expect(split.signature).toContain("Erika");
+  });
+
+  it("fällt auf die Heuristik zurück, wenn das Muster nicht vorkommt", () => {
+    const html = "<p>Bitte prüfen.</p><p>Mit freundlichen Grüßen</p><p>Erika</p>";
+    expect(splitSignature(html, "Ganz anderer Text")!.signature).toBe("<p>Erika</p>");
+  });
+
+  it("erkennt den Trenner als Muster", () => {
+    const split = splitSignature("<p>Text</p><p>--</p><p>Sig</p>", "--")!;
+    expect(split.main).toBe("<p>Text</p>");
+  });
+
+  it("bestätigt einen Vorschlag nur, wenn er in den meisten Nachrichten vorkommt", () => {
+    const a = "<p>x</p><p>Mit freundlichen Grüßen</p><p>A</p>";
+    const b = "<p>y</p><p>Mit freundlichen Grüßen</p><p>B</p>";
+    const c = "<p>z</p><p>Ohne Gruß</p>";
+    expect(confirmMarker("Mit freundlichen Grüßen", [a, b, c])).toBe("Mit freundlichen Grüßen");
+    expect(confirmMarker("Mit freundlichen Grüßen", [a, c, c])).toBeNull();
+    expect(confirmMarker("Ein\nZeile", [a, b, a])).toBeNull();
+    expect(confirmMarker(null, [a, b, a])).toBeNull();
   });
 });

@@ -23,7 +23,12 @@ function hueFor(seed: string): number {
   return AVATAR_HUES[h % AVATAR_HUES.length]!;
 }
 
-export function Avatar({ name, size = 24, className }: { name: string; size?: number; className?: string }) {
+export function Avatar({ name, size = 24, className, src }: { name: string; size?: number; className?: string; src?: string | null }) {
+  if (src) {
+    // Profilbild (Adresse mit Prüfsumme). Fällt die Datei aus, bleibt der Name als Text sichtbar.
+    // eslint-disable-next-line @next/next/no-img-element -- Profilbild aus dem eigenen Endpunkt, keine Optimierung nötig
+    return <img src={src} alt="" width={size} height={size} loading="lazy" className={cn("shrink-0 rounded-full object-cover", className)} style={{ width: size, height: size }} />;
+  }
   const hue = hueFor(name);
   return (
     <span

@@ -1,6 +1,7 @@
 "use client";
 
-import { Building2, Plus, Search } from "lucide-react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Building2, ImageUp, Plus, Search } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import * as React from "react";
@@ -8,7 +9,9 @@ import { OrgLogo } from "@/components/common/org-logo";
 import { Button } from "@/components/ui/button";
 import { Checkbox, Input } from "@/components/ui/input";
 import { EmptyState, ErrorNote, Skeleton } from "@/components/ui/misc";
-import { useCan, useOrganizations } from "@/lib/client/queries";
+import { toast } from "sonner";
+import { apiFetch } from "@/lib/client/api";
+import { showError, useCan, useOrganizations } from "@/lib/client/queries";
 import { cn } from "@/lib/utils";
 import { OrganizationDialog } from "./customer-dialogs";
 
@@ -76,6 +79,7 @@ export function CustomerListScreen() {
                           {o.name}
                         </Link>
                         {!o.isActive ? <span className="text-[12px] text-ink-3">inaktiv</span> : null}
+                        {canWrite ? <ListLogoButton organizationId={o.id} organizationName={o.name} /> : null}
                       </span>
                     </td>
                     <td className="tnum text-ink-2">{o.customerNumber ?? "–"}</td>
@@ -97,5 +101,56 @@ export function CustomerListScreen() {
       </div>
       <OrganizationDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={(id) => router.push(`/customers/${id}`)} />
     </div>
+  );
+}
+
+/**
+ * Logo direkt aus der Kundenliste hochladen oder ersetzen – ohne das Kundenpanel zu öffnen. Dieselbe Prüfung wie auf der
+ * Kundenseite (Format und Größe) läuft auf dem Server.
+ */
+function ListLogoButton({ organizationId, organizationName }: { organizationId: string; organizationName: string }) {
+  const qc = useQueryClient();
+  const input = React.useRef<HTMLInputElement>(null);
+  const upload = useMutation({
+    mutationFn: (file: File) => {
+      const form = new FormData();
+      form.set("file", file);
+      return apiFetch(`/api/v1/organizations/${organizationId}/logo`, { method: "POST", body: form });
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["organizations"] });
+      void qc.invalidateQueries({ queryKey: ["organization", organizationId] });
+      toast.success(`Logo für ${organizationName} gespeichert.`);
+    },
+    onError: showError,
+  });
+  return (
+    <>
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          input.current?.click();
+        }}
+        disabled={upload.isPending}
+        aria-label={`Logo für ${organizationName} hochladen`}
+        title="Logo hochladen oder ersetzen"
+        className="ml-1 inline-flex size-6 items-center justify-center rounded text-ink-3 hover:bg-surface-2 hover:text-ink disabled:opacity-50"
+      >
+        <ImageUp className="size-3.5" />
+      </button>
+      <input
+        ref={input}
+        type="file"
+        accept="image/png,image/jpeg,image/gif,image/webp,image/x-icon,.ico"
+        className="hidden"
+        onClick={(e) => e.stopPropagation()}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) upload.mutate(file);
+        }}
+      />
+    </>
   );
 }
