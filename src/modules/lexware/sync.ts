@@ -5,6 +5,7 @@ import { env } from "@/lib/env";
 import { logger } from "@/lib/logger";
 import { decryptSecret } from "@/lib/secret-box";
 import { audit, diffFields } from "@/modules/audit/audit";
+import { storage } from "@/modules/attachments/storage";
 import { logoFieldsOnDomainChange } from "@/modules/logos/service";
 import { describeLexwareError, LexwareClient } from "./client";
 import { mapLexwareContact, nameKey, type MappedCustomer } from "./mapping";
@@ -47,6 +48,10 @@ export type LexwareSyncCounts = {
   domainsAdded: number;
   /** Domains und Ansprechpartner, die bereits einem anderen Kunden gehören. */
   conflicts: number;
+  /** In Lexware gelöschte Kunden ohne Tickets, Zeiten und Verträge: im ServiceDesk gelöscht. */
+  deleted?: number;
+  /** In Lexware gelöschte Kunden mit Verlauf: deaktiviert (Tickets und Zeiten bleiben erhalten). */
+  removedDeactivated?: number;
 };
 
 export type LexwareIssue = { lexwareId: string | null; name: string | null; message: string };
@@ -66,11 +71,13 @@ export type LexwareRunResult = {
 export type LexwareSyncOutcome = { state: "ok" | "failed"; result: LexwareRunResult } | { state: "busy" } | { state: "disabled"; reason: string };
 
 export function emptyCounts(): LexwareSyncCounts {
-  return { fetched: 0, created: 0, updated: 0, unchanged: 0, skipped: 0, archived: 0, errors: 0, contactsCreated: 0, contactsUpdated: 0, contactsSkipped: 0, domainsAdded: 0, conflicts: 0 };
+  return { fetched: 0, created: 0, updated: 0, unchanged: 0, skipped: 0, archived: 0, errors: 0, contactsCreated: 0, contactsUpdated: 0, contactsSkipped: 0, domainsAdded: 0, conflicts: 0, deleted: 0, removedDeactivated: 0 };
 }
 
 class RunState {
   readonly counts = emptyCounts();
+  /** Alle Lexware-IDs dieses Laufs (auch übersprungene) – Grundlage für „in Lexware gelöscht“. */
+  readonly seen = new Set<string>();
   readonly issues: LexwareIssue[] = [];
   moreIssues = 0;
 
@@ -251,6 +258,8 @@ async function updateFromLexware(tx: Prisma.TransactionClient, ctx: Ctx, org: Or
 
 async function processEntry(ctx: Ctx, raw: unknown, run: RunState, now: Date): Promise<void> {
   const mapped = mapLexwareContact(raw);
+  const seenId = mapped.kind === "customer" ? mapped.customer.lexwareId : mapped.lexwareId;
+  if (seenId) run.seen.add(seenId);
   if (mapped.kind === "invalid") {
     run.counts.errors++;
     run.issue(mapped.lexwareId, null, mapped.reason);
@@ -301,13 +310,15 @@ export async function syncCustomers(ctx: Ctx, apiKey: string, trigger: LexwareSy
   } catch (err) {
     error = describeLexwareError(err);
   }
+  // Nur nach einem vollständigen, fehlerfreien Lauf: Wer in Lexware fehlt, ist dort gelöscht.
+  if (error === null && pages > 0 && run.counts.errors === 0) await removeMissing(ctx, run, now);
   return { ok: error === null, trigger, counts: run.counts, issues: run.issues, moreIssues: run.moreIssues, pages, error };
 }
 
 /** Hat der Lauf etwas verändert oder ist etwas schiefgegangen? (Nur dann protokolliert der stündliche Lauf.) */
 function noteworthy(result: LexwareRunResult): boolean {
   const c = result.counts;
-  return !result.ok || c.created + c.updated + c.archived + c.errors + c.contactsCreated + c.contactsUpdated > 0;
+  return !result.ok || c.created + c.updated + c.archived + c.errors + c.contactsCreated + c.contactsUpdated + (c.deleted ?? 0) + (c.removedDeactivated ?? 0) > 0;
 }
 
 /**
@@ -351,4 +362,58 @@ export async function runLexwareSync(ctx: Ctx, trigger: LexwareSyncTrigger): Pro
     return { state: result.ok ? "ok" : "failed", result };
   });
   return locked.acquired ? locked.result : { state: "busy" };
+}
+
+/** Höchstens so viele Kunden werden je Lauf als „in Lexware gelöscht“ behandelt – mehr deutet auf einen Fehler hin. */
+const MAX_REMOVED_ABSOLUTE = 10;
+const MAX_REMOVED_SHARE = 0.1;
+
+/**
+ * Verknüpfte Kunden, die in Lexware nicht mehr vorkommen (dort gelöscht): ohne Tickets, Zeitbuchungen und Verträge
+ * werden sie samt Ansprechpartnern gelöscht; mit Verlauf nur deaktiviert, damit Tickets und Abrechnungsdaten erhalten
+ * bleiben. Taucht ein deaktivierter Kunde wieder auf, aktiviert ihn der Abgleich wie nach einer Archivierung.
+ * Schutz: Fehlen auffällig viele Kunden auf einmal (mehr als 10 bzw. 10 %), geschieht nichts – nur ein Hinweis.
+ */
+async function removeMissing(ctx: Ctx, run: RunState, now: Date): Promise<void> {
+  const linked = await prisma.organization.findMany({ where: { lexwareId: { not: null } }, select: { id: true, name: true, lexwareId: true, isActive: true, lexwareArchived: true, logoStorageKey: true } });
+  const missing = linked.filter((o) => !run.seen.has(o.lexwareId!) && !(o.lexwareArchived && !o.isActive));
+  if (missing.length === 0) return;
+  if (missing.length > Math.max(MAX_REMOVED_ABSOLUTE, Math.floor(linked.length * MAX_REMOVED_SHARE))) {
+    run.issue(null, null, `${missing.length} verknüpfte Kunden fehlen in Lexware. Zur Sicherheit wurde nichts gelöscht oder deaktiviert – bitte in Lexware prüfen.`);
+    return;
+  }
+  for (const org of missing) {
+    try {
+      const outcome = await inTransaction(prisma, async (tx) => {
+        const [tickets, timeEntries, contracts] = await Promise.all([
+          tx.ticket.count({ where: { organizationId: org.id } }),
+          tx.timeEntry.count({ where: { organizationId: org.id } }),
+          tx.supportContract.count({ where: { organizationId: org.id } }),
+        ]);
+        const meta = { source: "lexware", reason: "in Lexware gelöscht", lexwareId: org.lexwareId, name: org.name };
+        if (tickets + timeEntries + contracts === 0) {
+          await audit(tx, ctx, { action: "organization.delete", entityType: "organization", entityId: org.id, metadata: meta });
+          await tx.contact.deleteMany({ where: { organizationId: org.id } });
+          await tx.organization.delete({ where: { id: org.id } });
+          return "deleted" as const;
+        }
+        await tx.organization.update({ where: { id: org.id }, data: { isActive: false, lexwareArchived: true, lexwareSyncedAt: now } });
+        await audit(tx, ctx, { action: "organization.update", entityType: "organization", entityId: org.id, organizationId: org.id, changes: { isActive: { from: org.isActive, to: false } }, metadata: { ...meta, tickets, timeEntries, contracts } });
+        return "deactivated" as const;
+      });
+      if (outcome === "deleted") {
+        run.counts.deleted = (run.counts.deleted ?? 0) + 1;
+        if (org.logoStorageKey) await storage().delete(org.logoStorageKey).catch(() => undefined);
+      } else {
+        run.counts.removedDeactivated = (run.counts.removedDeactivated ?? 0) + 1;
+        run.issue(org.lexwareId, org.name, "In Lexware gelöscht – deaktiviert, weil Tickets, Zeiten oder Verträge vorhanden sind.");
+      }
+    } catch (err) {
+      // Z. B. weitere Verweise (Kommentare von Ansprechpartnern): dann nur deaktivieren.
+      logger.warn({ err, organizationId: org.id }, "In Lexware gelöschter Kunde konnte nicht gelöscht werden – wird deaktiviert");
+      await prisma.organization.update({ where: { id: org.id }, data: { isActive: false, lexwareArchived: true } }).catch(() => undefined);
+      run.counts.removedDeactivated = (run.counts.removedDeactivated ?? 0) + 1;
+      run.issue(org.lexwareId, org.name, "In Lexware gelöscht – deaktiviert (konnte wegen weiterer Verweise nicht gelöscht werden).");
+    }
+  }
 }

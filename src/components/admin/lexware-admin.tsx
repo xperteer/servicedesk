@@ -127,6 +127,8 @@ function LastRun({ settings }: { settings: LexwareSettingsDto }) {
           <p className="text-[12px] text-ink-2">
             {c.fetched} Kontakte mit Kundenrolle gelesen ({run.pages} {run.pages === 1 ? "Seite" : "Seiten"}) · Ansprechpartner: {c.contactsCreated} neu, {c.contactsUpdated} aktualisiert, {c.contactsSkipped} übersprungen · {c.domainsAdded} Domains hinzugefügt
             {c.archived > 0 ? ` · ${c.archived} archiviert (deaktiviert)` : ""}
+            {(c.deleted ?? 0) > 0 ? ` · ${c.deleted} gelöscht (in Lexware entfernt)` : ""}
+            {(c.removedDeactivated ?? 0) > 0 ? ` · ${c.removedDeactivated} deaktiviert (in Lexware entfernt, mit Verlauf)` : ""}
             {c.conflicts > 0 ? ` · ${c.conflicts} Konflikte` : ""}
           </p>
         </>
