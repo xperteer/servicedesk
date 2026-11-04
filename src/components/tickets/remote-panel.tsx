@@ -1,5 +1,6 @@
 "use client";
 
+import { PanelToggle, useSidebarOpen } from "./sidebar-state";
 import { Clock, Copy, ExternalLink, Globe, MailPlus, MonitorSmartphone, Power } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
@@ -159,6 +160,7 @@ export function RemotePanel({ ticket, onInsertInvitation, onBookTime }: Props) {
   const [starting, setStarting] = React.useState(false);
   const [showInPortal, setShowInPortal] = React.useState(true);
   const [insertInvitation, setInsertInvitation] = React.useState(true);
+  const [open, setOpen] = useSidebarOpen("fernwartung");
   const data = remote.data;
   if (!data || (!data.enabled && data.sessions.length === 0)) return null;
   const closed = ticket.status === "CLOSED" || ticket.deletedAt !== null;
@@ -176,7 +178,10 @@ export function RemotePanel({ ticket, onInsertInvitation, onBookTime }: Props) {
             Fernwartung starten
           </Button>
         ) : null}
+        <PanelToggle open={open} onToggle={() => setOpen(!open)} controls="remote-panel-body" label="Fernwartung" />
       </div>
+
+      <div id="remote-panel-body" hidden={!open}>
 
       {starting ? (
         <form
@@ -228,6 +233,7 @@ export function RemotePanel({ ticket, onInsertInvitation, onBookTime }: Props) {
       ) : !starting ? (
         <p className="text-[12px] text-ink-3">Der Kunde verbindet sich über einen Link – ohne ID und Kennwort.</p>
       ) : null}
+      </div>
     </section>
   );
 }

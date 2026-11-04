@@ -1,5 +1,6 @@
 "use client";
 
+import { PanelToggle, useSidebarOpen } from "./sidebar-state";
 import { Mail, Phone } from "lucide-react";
 import Link from "next/link";
 import * as React from "react";
@@ -68,13 +69,18 @@ export function CustomerPanel({ ticket }: { ticket: TicketDto }) {
   const others = useTickets({ filter: { organizationId: [ticket.organization.id], status: ACTIVE_STATUSES }, sort: "updatedAt", dir: "desc", page: 1, pageSize: 8 });
   const contract = org.data?.contracts.find((c) => c.id === ticket.contract?.id);
   const otherTickets = others.data?.items.filter((t) => t.id !== ticket.id).slice(0, 6) ?? [];
+  const [open, setOpen] = useSidebarOpen("kunde");
 
   return (
-    <div className="space-y-5 px-4 py-3.5">
-      <section aria-labelledby="customer-title">
-        <h2 id="customer-title" className="mb-2 font-semibold">
+    <div className="px-4 py-3.5">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h2 id="customer-title" className="font-semibold">
           Kunde
         </h2>
+        <PanelToggle open={open} onToggle={() => setOpen(!open)} controls="customer-body" label="Kunde" />
+      </div>
+      <div id="customer-body" hidden={!open} className="space-y-5">
+      <section>
         <div className="flex items-center gap-2.5">
           <OrgLogo name={ticket.organization.name} logoUrl={ticket.organization.logoUrl} size={32} />
           <div className="min-w-0">
@@ -165,6 +171,7 @@ export function CustomerPanel({ ticket }: { ticket: TicketDto }) {
           </ul>
         )}
       </section>
+      </div>
     </div>
   );
 }

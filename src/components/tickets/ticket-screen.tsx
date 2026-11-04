@@ -24,6 +24,7 @@ import { cn } from "@/lib/utils";
 import { AnalysisPanel, SimilarPanel } from "./ai-panel";
 import { Composer, Timeline, type ComposerHandle } from "./conversation";
 import { RemotePanel } from "./remote-panel";
+import { SidebarResizer, useSidebarWidth } from "./sidebar-state";
 import { PresenceBar, useTicketPresence, type TypingKind } from "./presence";
 import { CustomerPanel } from "./customer-panel";
 import { MacroPicker } from "./macro-picker";
@@ -222,6 +223,7 @@ export function TicketScreen({ number }: { number: number }) {
   const [linkOpen, setLinkOpen] = React.useState(false);
   const [mergeOpen, setMergeOpen] = React.useState(false);
   const [contextOpen, setContextOpen] = React.useState(false);
+  const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
   const confirm = useConfirm();
   const canDelete = useCan("ticket.delete");
   const remove = useDeleteTicket();
@@ -466,10 +468,14 @@ export function TicketScreen({ number }: { number: number }) {
             </section>
           </div>
 
-          {/* Rechts: KI-Analyse, Zeit, Kunde, ähnliche Tickets und Wissen */}
+          {/* Breite ziehen (ab xl); darunter liegt die Spalte als Überlagerung über dem Verlauf */}
+          <SidebarResizer width={sidebarWidth} onChange={setSidebarWidth} />
+
+          {/* Rechts: KI-Analyse, Zeit, Kunde, ähnliche Tickets und Wissen – jeder Abschnitt lässt sich einklappen */}
           <aside
+            style={{ "--sidebar-w": `${sidebarWidth}px` } as React.CSSProperties}
             className={cn(
-              "scroll-thin w-[21rem] shrink-0 overflow-y-auto border-l border-line bg-surface max-xl:absolute max-xl:inset-y-0 max-xl:right-0 max-xl:z-20 max-xl:shadow-pop",
+              "scroll-thin w-[21rem] shrink-0 overflow-y-auto border-l border-line bg-surface xl:w-[var(--sidebar-w)] max-xl:absolute max-xl:inset-y-0 max-xl:right-0 max-xl:z-20 max-xl:shadow-pop",
               contextOpen ? "max-xl:block" : "max-xl:hidden",
             )}
             aria-label="Zeiterfassung und Kunde"

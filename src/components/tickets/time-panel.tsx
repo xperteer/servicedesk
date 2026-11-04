@@ -1,5 +1,6 @@
 "use client";
 
+import { PanelToggle, useSidebarOpen } from "./sidebar-state";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, Pause, Pencil, Play, Plus, Square, Trash2, Undo2 } from "lucide-react";
 import * as React from "react";
@@ -156,12 +157,15 @@ export const TimePanel = React.forwardRef<TimePanelHandle, { ticket: TicketDto }
     onError: showError,
   });
 
+  const [open, setOpen] = useSidebarOpen("zeit");
+
   React.useImperativeHandle(ref, () => ({
     toggleTimer: () => {
       if (timer?.state === "RUNNING") pause.mutate(timer.id);
       else start.mutate();
     },
     bookPreset: (preset) => {
+      setOpen(true);
       setBooking({ type: "manual", preset });
       requestAnimationFrame(() => sectionRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
     },
@@ -181,7 +185,10 @@ export const TimePanel = React.forwardRef<TimePanelHandle, { ticket: TicketDto }
             {formatMinutes(totals.durationMinutes)} geleistet, {formatMinutes(totals.billableMinutes)} abrechenbar
           </span>
         ) : null}
+        <PanelToggle open={open} onToggle={() => setOpen(!open)} controls="time-panel-body" label="Zeiterfassung" />
       </div>
+
+      <div id="time-panel-body" hidden={!open}>
 
       {/* Timer */}
       <div className={cn("flex items-center gap-2 rounded-lg border px-2.5 py-2", running ? "border-accent/40 bg-accent-soft" : "border-line bg-surface")}>
@@ -299,6 +306,7 @@ export const TimePanel = React.forwardRef<TimePanelHandle, { ticket: TicketDto }
           ))}
         </ul>
       ) : null}
+      </div>
     </section>
   );
 });

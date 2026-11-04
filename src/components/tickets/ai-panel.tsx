@@ -1,5 +1,6 @@
 "use client";
 
+import { PanelToggle, useSidebarOpen } from "./sidebar-state";
 import { BookOpen, Check, MessageSquarePlus, RefreshCw, Sparkles, ThumbsDown, ThumbsUp } from "lucide-react";
 import Link from "next/link";
 import * as React from "react";
@@ -226,6 +227,7 @@ function SuggestionBody({ ticket, data, analysis, result, onInsertQuestions }: {
 /** Panel „KI-Analyse“. Ohne eingeschaltete KI und ohne frühere Analyse wird es nicht angezeigt. */
 export function AnalysisPanel({ ticket, onInsertQuestions, onCopilot }: { ticket: TicketDto; onInsertQuestions: (html: string) => void; onCopilot?: () => void }) {
   const query = useTicketAnalysis(ticket.number);
+  const [open, setOpen] = useSidebarOpen("analyse");
   const request = useRequestAnalysis(ticket.number);
   const copilot = useCopilot(ticket.number, Boolean(onCopilot) && ticket.status !== "CLOSED");
   const data = query.data;
@@ -253,8 +255,10 @@ export function AnalysisPanel({ ticket, onInsertQuestions, onCopilot }: { ticket
             <RefreshCw /> {analysis ? "Analyse erneut ausführen" : "Analyse ausführen"}
           </Button>
         ) : null}
+        <PanelToggle open={open} onToggle={() => setOpen(!open)} controls="ai-panel-body" label="KI-Analyse" />
       </div>
 
+      <div id="ai-panel-body" hidden={!open}>
       {blocked ? (
         <p role="note" className="mb-2 rounded-md bg-surface-2 px-2.5 py-1.5 text-[12px] text-ink-2" data-testid="ai-blocked">
           {blocked.message}
@@ -285,6 +289,7 @@ export function AnalysisPanel({ ticket, onInsertQuestions, onCopilot }: { ticket
           <span className="text-[11px] text-ink-3">Antwortentwurf mit Analyse und Quellen</span>
         </div>
       ) : null}
+      </div>
     </section>
   );
 }
@@ -292,12 +297,17 @@ export function AnalysisPanel({ ticket, onInsertQuestions, onCopilot }: { ticket
 /** Panel „Ähnliche Tickets & Wissen“: hybride Suche (Volltext + Embedding des Tickets) im eigenen Kundenumfang. */
 export function SimilarPanel({ ticket }: { ticket: TicketDto }) {
   const similar = useSimilar(ticket.number);
+  const [open, setOpen] = useSidebarOpen("aehnlich");
   const data = similar.data;
   return (
     <section aria-labelledby="similar-title" className="border-t border-line px-4 py-3.5">
-      <h2 id="similar-title" className="mb-2 font-semibold">
-        Ähnliche Tickets &amp; Wissen
-      </h2>
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h2 id="similar-title" className="font-semibold">
+          Ähnliche Tickets &amp; Wissen
+        </h2>
+        <PanelToggle open={open} onToggle={() => setOpen(!open)} controls="similar-body" label="Ähnliche Tickets" />
+      </div>
+      <div id="similar-body" hidden={!open}>
       {similar.isLoading ? <Spinner /> : null}
       {data && data.items.length === 0 ? <p className="text-[12px] text-ink-3">Nichts Ähnliches gefunden.</p> : null}
       {data?.items.length ? (
@@ -331,6 +341,7 @@ export function SimilarPanel({ ticket }: { ticket: TicketDto }) {
         </ul>
       ) : null}
       {data ? <p className="mt-2 text-[11px] text-ink-3">{data.semantic ? "Volltext und inhaltliche Ähnlichkeit (KI-Suchindex)." : "Nur Volltextsuche – für dieses Ticket gibt es (noch) keinen Eintrag im KI-Suchindex."}</p> : null}
+      </div>
     </section>
   );
 }
