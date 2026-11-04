@@ -26,6 +26,7 @@ import { formatBytes, formatDate, formatDateTime, formatMinutes, formatRelative 
 import { AUDIT_FIELD_LABEL, LINK_LABEL, PRIORITY_LABEL, SATISFACTION_EMOJI, SATISFACTION_LABEL, STATUS_LABEL, CHANNEL_LABEL } from "@/lib/labels";
 import { formatMegabytes, summarizeRecipients, validateRecipients } from "@/lib/mail-ui";
 import { formatSendAt, schedulePresets } from "@/lib/schedule-presets";
+import { splitSignature } from "@/lib/signature";
 import { cn } from "@/lib/utils";
 import type { CommentKind, CreateCommentInput } from "@/modules/tickets/schemas";
 import { AttachButton, AttachmentList, PendingFileChips, type PendingFile } from "./attachments";
@@ -180,10 +181,30 @@ function Message({ comment, ticketNumber, canWrite }: { comment: CommentDto; tic
         {!internal && mail?.direction === "INBOUND" ? <InboundMailLine mail={mail} /> : null}
         {!internal && mail?.direction === "OUTBOUND" ? <OutboundMailLine mail={mail} ticketNumber={ticketNumber} canRetry={canWrite} /> : null}
         {/* Das HTML wurde beim Speichern serverseitig bereinigt (sanitizeRichText bzw. sanitizeEmailHtml). */}
-        <RichHtml html={comment.bodyHtml} />
+        {byMail && fromCustomer ? <MailBody html={comment.bodyHtml} /> : <RichHtml html={comment.bodyHtml} />}
         <AttachmentList attachments={comment.attachments} className="mt-2.5" />
       </article>
     </li>
+  );
+}
+
+/**
+ * Text einer Kundennachricht. Die Signatur ist standardmäßig eingeklappt, damit der eigentliche Inhalt im Verlauf
+ * sichtbar bleibt; ein Klick zeigt sie. Zitierte Vorgänger-E-Mails bleiben immer offen.
+ */
+function MailBody({ html }: { html: string }) {
+  const [open, setOpen] = React.useState(false);
+  const parts = React.useMemo(() => splitSignature(html), [html]);
+  if (!parts) return <RichHtml html={html} />;
+  return (
+    <>
+      {parts.main ? <RichHtml html={parts.main} /> : null}
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} data-testid="signature-toggle" className="mt-1.5 inline-flex items-center gap-0.5 rounded text-[12px] text-ink-3 hover:text-ink">
+        {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />} {open ? "Signatur ausblenden" : "Signatur anzeigen"}
+      </button>
+      {open ? <RichHtml html={parts.signature} className="mt-1 text-ink-3" /> : null}
+      {parts.rest ? <RichHtml html={parts.rest} /> : null}
+    </>
   );
 }
 
