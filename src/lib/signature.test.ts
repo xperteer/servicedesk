@@ -28,9 +28,21 @@ describe("splitSignature", () => {
     expect(splitSignature("<p>Mein Drucker druckt nicht.</p>")).toBeNull();
   });
 
-  it("klappt einen langen Abschnitt nicht als Signatur ein", () => {
-    const long = "x".repeat(700);
+  it("klappt einen langen Firmen-Disclaimer trotzdem ein", () => {
+    const disclaimer = "Diese E-Mail ist vertraulich. ".repeat(30);
+    const split = splitSignature(`<p>Hallo</p><p>Mit freundlichen Grüßen</p><p>Erika</p><p>${disclaimer}</p>`)!;
+    expect(split.signature).toContain("vertraulich");
+  });
+
+  it("klappt einen unendlich langen Abschnitt nach einer Grußformel nicht ein", () => {
+    const long = "x ".repeat(1500);
     expect(splitSignature(`<p>Hallo</p><p>Mit freundlichen Grüßen</p><p>${long}</p>`)).toBeNull();
+  });
+
+  it("erkennt Gruß und Name im selben Absatz", () => {
+    const split = splitSignature("<p>Danke.</p><p>Mit freundlichen Grüßen Erika Beispiel</p><p>Beispiel GmbH</p>")!;
+    expect(split.main).toBe("<p>Danke.</p>");
+    expect(split.signature).toContain("Beispiel GmbH");
   });
 
   it("verliert keinen Text beim Zerlegen", () => {
