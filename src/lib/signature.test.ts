@@ -78,6 +78,8 @@ describe("gelerntes Signatur-Muster", () => {
     expect(confirmMarker("Mit freundlichen Grüßen", [a, b, c])).toBe("Mit freundlichen Grüßen");
     expect(confirmMarker("Mit freundlichen Grüßen", [a, c, c])).toBeNull();
     expect(confirmMarker("Ein\nZeile", [a, b, a])).toBeNull();
+    expect(confirmMarker("Mit freundlichen Grüßen", [a])).toBe("Mit freundlichen Grüßen");
+    expect(confirmMarker("Mit freundlichen Grüßen", [c])).toBeNull();
     expect(confirmMarker(null, [a, b, a])).toBeNull();
   });
 });

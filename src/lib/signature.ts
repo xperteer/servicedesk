@@ -135,11 +135,11 @@ export function splitSignature(html: string, marker?: string | null): SignatureS
 
 /**
  * Prüft ein von der KI vorgeschlagenes Muster gegen echte Nachrichten. Gilt nur, wenn es in mindestens zwei Dritteln
- * der Nachrichten (und mindestens zwei) als Zeilenanfang vorkommt; sonst `null`. Die KI selbst wird nie geglaubt.
+ * der Nachrichten als Zeilenanfang vorkommt (bei einer einzigen Nachricht genügt sie); sonst `null`. Die KI selbst wird nie geglaubt.
  */
 export function confirmMarker(candidate: string | null | undefined, samples: string[]): string | null {
   const marker = candidate?.trim() ?? "";
   if (!isUsableMarker(marker) || samples.length === 0) return null;
   const hits = samples.filter((html) => markerOccurs(html, marker)).length;
-  return hits >= 2 && hits * 3 >= samples.length * 2 ? marker : null;
+  return hits >= 1 && hits * 3 >= samples.length * 2 ? marker : null;
 }

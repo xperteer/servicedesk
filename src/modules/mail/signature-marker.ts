@@ -17,7 +17,7 @@ import { AiBlockedError, checkAvailability } from "@/modules/ai/policy";
  */
 
 const SAMPLE_LIMIT = 8;
-const MIN_SAMPLES = 3;
+const MIN_SAMPLES = 1;
 
 const TOOL: ToolSpec = {
   name: "signatur_zeile",
@@ -54,7 +54,7 @@ export async function learnSignatureMarker(ctx: Ctx, organizationId: string): Pr
     select: { bodyHtml: true },
   });
   const samples = comments.map((c) => c.bodyHtml).filter((html) => blockTexts(html).length > 0);
-  if (samples.length < MIN_SAMPLES) throw new ValidationError(`Dafür werden mindestens ${MIN_SAMPLES} Kundennachrichten mit Text benötigt.`);
+  if (samples.length < MIN_SAMPLES) throw new ValidationError("Dafür wird mindestens eine Kundennachricht mit Text benötigt.");
 
   const user = samples
     .map((html, index) => `=== Nachricht ${index + 1} ===\n${blockTexts(html).slice(-14).join("\n")}`)
