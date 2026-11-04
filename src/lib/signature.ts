@@ -104,11 +104,12 @@ function splitByAnchor(blocks: Block[], anchor: string): number {
   const wanted = normalizeMarker(anchor);
   const limit = blocks.findIndex((b, j) => j > 0 && (b.quote || HISTORY.test(b.text)));
   const searchEnd = limit < 0 ? blocks.length : limit;
-  for (let i = searchEnd - 1; i >= 0; i--) {
+  // Die erste Fundstelle zählt: Die Firmenzeile steht im Signaturblock und wiederholt sich oft in der Fußzeile darunter.
+  for (let i = 0; i < searchEnd; i++) {
     if (!normalizeMarker(blocks[i]!.text).includes(wanted)) continue;
     let start = i;
     while (start - 1 >= 0 && blocks[start - 1]!.text.length > 0) start--;
-    return i - start > MAX_ANCHOR_BLOCKS ? -1 : start;
+    if (i - start <= MAX_ANCHOR_BLOCKS) return start;
   }
   return -1;
 }
@@ -177,4 +178,14 @@ export function confirmAnchor(candidate: string | null | undefined, samples: str
   const wanted = normalizeMarker(anchor);
   const hits = samples.filter((html) => blockTexts(html).some((t) => normalizeMarker(t).includes(wanted))).length;
   return hits >= 1 && hits * 3 >= samples.length * 2 ? anchor : null;
+}
+
+/**
+ * Anker für die eigene Signatur (Postfach): die erste Zeile der Signatur ohne Platzhalter und ohne reine Nummern.
+ * Damit lassen sich die Signaturen des Teams in Antworten und Notizen ausblenden, auch wenn sie ohne Grußformel stehen.
+ */
+export function ownSignatureAnchor(signatureHtml: string | null | undefined): string | null {
+  if (!signatureHtml) return null;
+  const line = blockTexts(signatureHtml).find((t) => !t.includes("{{") && t.length >= 6 && /[a-zäöüß]/i.test(t));
+  return line ?? null;
 }

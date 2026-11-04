@@ -102,6 +102,12 @@ describe("Firmen-Anker ohne Grußformel", () => {
     expect(split.signature).toContain("Bitte denken Sie an die Umwelt.");
   });
 
+  it("klappt ab der ersten Fundstelle des Ankers ein, auch wenn die Fußzeile ihn wiederholt", () => {
+    const split = splitSignature(samples[0]!, { anchor: "Bodenjäger GmbH & Co. KG" })!;
+    expect(split.signature).toContain("Beate Küppers");
+    expect(split.signature).toContain("Bitte denken Sie an die Umwelt.");
+  });
+
   it("ohne Anker bleibt es bei der Heuristik", () => {
     expect(splitSignature(samples[0]!, { anchor: null })).toBeNull();
   });

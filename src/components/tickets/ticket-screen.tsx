@@ -447,7 +447,7 @@ export function TicketScreen({ number }: { number: number }) {
       {compact ? (
         // Smartphone und Tablet: nur Verlauf und Editor; alles Weitere im Blatt „Details“.
         <section className="flex min-h-0 flex-1 flex-col" aria-label="Unterhaltung">
-          <Timeline timeline={timeline.data} loading={timeline.isLoading} ticketNumber={data.number} readOnly={deleted} signatureRule={data.organization.signatureRule} onEditScheduled={(draft) => composerRef.current?.loadScheduled(draft)} />
+          <Timeline timeline={timeline.data} loading={timeline.isLoading} ticketNumber={data.number} readOnly={deleted} signatureRule={data.organization.signatureRule} staffSignatureAnchor={data.staffSignatureAnchor} onEditScheduled={(draft) => composerRef.current?.loadScheduled(draft)} />
           {deleted ? null : <PresenceBar presence={presence} />}
           {deleted ? null : <Composer ref={composerRef} ticket={data} onMacro={() => setMacroOpen(true)} onTypingChange={setTyping} onSent={queueNav.afterSent} />}
         </section>
@@ -462,7 +462,7 @@ export function TicketScreen({ number }: { number: number }) {
 
             {/* Mitte: Verlauf und Editor */}
             <section className="flex min-w-0 flex-1 flex-col" aria-label="Unterhaltung">
-              <Timeline timeline={timeline.data} loading={timeline.isLoading} ticketNumber={data.number} readOnly={deleted} signatureRule={data.organization.signatureRule} onEditScheduled={(draft) => composerRef.current?.loadScheduled(draft)} />
+              <Timeline timeline={timeline.data} loading={timeline.isLoading} ticketNumber={data.number} readOnly={deleted} signatureRule={data.organization.signatureRule} staffSignatureAnchor={data.staffSignatureAnchor} onEditScheduled={(draft) => composerRef.current?.loadScheduled(draft)} />
               {deleted ? null : <PresenceBar presence={presence} />}
               {deleted ? null : <Composer ref={composerRef} ticket={data} onMacro={() => setMacroOpen(true)} onTypingChange={setTyping} onSent={queueNav.afterSent} />}
             </section>
