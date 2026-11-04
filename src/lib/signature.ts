@@ -23,7 +23,8 @@ const DELIMITER = /^--$/;
 const CLOSING_PHRASE = /^(mit (freundlichen|besten|herzlichen|lieben) (grüßen|grüssen|gruß|gruss)|viele grüße|viele grüsse|beste grüße|beste grüsse|liebe grüße|liebe grüsse|herzliche grüße|best regards|kind regards|warm regards|with kind regards|sincerely|mfg|lg)(?=[\s,.!]|$)[ ,.!]*/i;
 const HISTORY = /^(am .{4,}schrieb|on .{4,}wrote|von:|from:|-{2,}\s*(original|urspr|forwarded|weitergeleitet))/i;
 
-type Block = { html: string; text: string; quote: boolean };
+/** `table`: Nummer der äußeren Tabelle, in der der Absatz steht (-1 außerhalb). */
+type Block = { html: string; text: string; quote: boolean; table: number };
 
 function textOf(html: string): string {
   return html
@@ -38,15 +39,21 @@ function textOf(html: string): string {
 function toBlocks(html: string): Block[] {
   const blocks: Block[] = [];
   let current = "";
+  let currentTable = -1;
+  let depth = 0;
+  let tableId = -1;
   const flush = () => {
-    if (current) blocks.push({ html: current, text: textOf(current), quote: false });
+    if (current) blocks.push({ html: current, text: textOf(current), quote: false, table: currentTable });
     current = "";
   };
   for (const token of html.split(/(<[^>]*>)/)) {
     if (!token) continue;
     // Öffnende Blocktags beginnen einen neuen Absatz; schließende gehören noch zum Absatz davor.
     if (token.startsWith("<") && !token.startsWith("</") && BLOCK_TAG.test(token)) flush();
+    if (/^<table\b/i.test(token) && ++depth === 1) tableId++;
+    if (!current) currentTable = depth > 0 ? tableId : -1;
     current += token;
+    if (/^<\/table\b/i.test(token)) depth = Math.max(0, depth - 1);
   }
   flush();
   for (const block of blocks) block.quote = /^<blockquote\b/i.test(block.html.trimStart());
@@ -107,6 +114,13 @@ function splitByAnchor(blocks: Block[], anchor: string, offset: number | null): 
   // Die erste Fundstelle zählt: Die Firmenzeile steht im Signaturblock und wiederholt sich oft in der Fußzeile darunter.
   for (let i = 0; i < searchEnd; i++) {
     if (!normalizeMarker(blocks[i]!.text).includes(wanted)) continue;
+    // Steht der Anker in einer Tabelle (typische Outlook-Signatur: Foto links, Angaben rechts), beginnt die Signatur
+    // mit der Tabelle – sofern darin kein Nachrichtentext steht.
+    const table = blocks[i]!.table;
+    if (table >= 0) {
+      const tableStart = blocks.findIndex((b) => b.table === table);
+      if (blocks.slice(tableStart, i).every((b) => !b.text || !looksLikeBody(b.text))) return tableStart;
+    }
     if (offset !== null) {
       // Gelernter Abstand: so viele Textzeilen über dem Anker beginnt die Signatur (Leerzeilen zählen nicht).
       // Eine Zeile, die nach Nachrichtentext aussieht, wird nie eingeklappt.
@@ -188,6 +202,7 @@ export function splitSignature(html: string, rule?: string | SignatureRule | nul
       break;
     }
   }
+  if (start < 0) start = signatureTable(blocks);
   if (start < 0) return null;
 
   let end = blocks.length;
@@ -237,4 +252,34 @@ export function ownSignatureAnchor(signatureHtml: string | null | undefined): st
   if (!signatureHtml) return null;
   const line = blockTexts(signatureHtml).find((t) => !t.includes("{{") && t.length >= 6 && /[a-zäöüß]/i.test(t));
   return line ?? null;
+}
+
+const PHONE = /(\+|\b0)\d[\d\s/().-]{6,}\d/;
+const WEB = /\bwww\.|https?:\/\/|\b[\w.-]+\.(de|com|net|eu|at|ch|org)\b/i;
+const EMAIL = /[\w.+-]+@[\w-]+\.[\w.-]+/;
+const COMPANY = /\b(gmbh|ag|kg|ohg|e\.\s?k\.|ug|ltd|inc|llc|se)\b/i;
+const IMAGE = /\[bild:/i;
+const ADDRESS = /\b\d{5}\s+\p{L}/u;
+
+/**
+ * Signatur als HTML-Tabelle erkennen (Outlook-Vorlagen: Foto links, Name, Firma, Telefon, Website rechts). Gilt für die
+ * erste Tabelle der eigenen Nachricht, vor der schon Text steht, die kurz ist und typische Signaturangaben enthält
+ * (mindestens zwei von Telefon, Website, E-Mail, Firmenform, Bild, Postleitzahl) – nie für Datentabellen mit Sätzen.
+ */
+function signatureTable(blocks: Block[]): number {
+  const limit = blocks.findIndex((b, j) => j > 0 && (b.quote || HISTORY.test(b.text)));
+  const searchEnd = limit < 0 ? blocks.length : limit;
+  const seen = new Set<number>();
+  for (let i = 0; i < searchEnd; i++) {
+    const table = blocks[i]!.table;
+    if (table < 0 || seen.has(table)) continue;
+    seen.add(table);
+    if (!blocks.slice(0, i).some((b) => b.text)) continue;
+    const texts = blocks.filter((b) => b.table === table).map((b) => b.text).filter(Boolean);
+    const all = texts.join("\n");
+    if (texts.length === 0 || texts.length > 15 || all.length > 700 || texts.some(looksLikeBody)) continue;
+    const score = [PHONE, WEB, EMAIL, COMPANY, IMAGE, ADDRESS].filter((re) => re.test(all)).length;
+    if (score >= 2) return i;
+  }
+  return -1;
 }

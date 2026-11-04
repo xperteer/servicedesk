@@ -165,3 +165,32 @@ describe("Bodenjäger: Geschäftsführer mit Grußformel, Firma in der Funktions
     });
   }
 });
+
+describe("Signatur als HTML-Tabelle (ohne gelerntes Muster)", () => {
+  const body = "<p>Hallo Herr Jackels,</p><p>Beide Kosten werden auf das sachkonto 4964 gebucht , im Reverse charge E13 Steuerschlüssel</p><p>&nbsp;</p>";
+  const signatureTable =
+    '<table><tr><td><p><img src="cid:a" alt="Foto"></p></td><td><p><b>Beate Küppers</b></p><p>Assistenz der Geschäftsführung</p><p>&nbsp;</p><p><b>Bodenjäger GmbH &amp; Co. KG</b></p><p>02433938884</p><p><a href="https://www.bodenjaeger.de">www.bodenjaeger.de</a></p><p>Neckarstraße 9, 41836 Hückelhoven</p></td></tr></table>';
+
+  it("erkennt die Tabelle mit Foto, Firma, Telefon und Website als Signatur", () => {
+    const split = splitSignature(sanitizeEmailHtml(`<div>${body}${signatureTable}<p>Bitte denken Sie an die Umwelt.</p></div>`))!;
+    expect(split.main).toContain("Steuerschlüssel");
+    expect(split.main).not.toContain("Beate Küppers");
+    expect(split.signature.startsWith("<table>")).toBe(true);
+    expect(split.signature).toContain("Bitte denken Sie an die Umwelt.");
+  });
+
+  it("lässt Datentabellen im Nachrichtentext stehen", () => {
+    const data = "<table><tr><td>70165</td><td>Kreditor Vercel</td></tr><tr><td>70164</td><td>Kreditor Trello</td></tr></table>";
+    expect(splitSignature(sanitizeEmailHtml(`<div>${body}${data}</div>`))).toBeNull();
+  });
+
+  it("ignoriert eine Tabelle ganz am Anfang (z. B. Newsletter-Layout)", () => {
+    expect(splitSignature(sanitizeEmailHtml(`<div>${signatureTable}</div>`))).toBeNull();
+  });
+
+  it("mit gelerntem Anker beginnt die Signatur am Tabellenanfang", () => {
+    const html = sanitizeEmailHtml(`<div>${body}${signatureTable}</div>`);
+    const split = splitSignature(html, { anchor: "Bodenjäger GmbH & Co. KG" })!;
+    expect(split.signature.startsWith("<table>")).toBe(true);
+  });
+});
