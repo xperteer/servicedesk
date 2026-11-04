@@ -69,3 +69,12 @@ describe("Hinweis „Neue Nachricht“", () => {
     expect(t({ lastCustomerMessageAt: "2026-10-14T10:00:00Z", deletedAt: "2026-10-14T12:00:00Z" })).toBe(false);
   });
 });
+
+describe("Dreizeilige Darstellung", () => {
+  it("wird gespeichert und wieder gelesen", () => {
+    const store = new Map<string, string>();
+    const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
+    expect(writeDensity(storage, "u1", "threeLine")).toBe(true);
+    expect(readDensity(storage, "u1")).toBe("threeLine");
+  });
+});
