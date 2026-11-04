@@ -44,3 +44,34 @@ func TestClean(t *testing.T) {
 		t.Errorf("clean kürzt falsch: %q", got)
 	}
 }
+
+func TestTeamViewerConf(t *testing.T) {
+	conf := "TeamViewer Global Settings\n[int32] ClientID = 123456789\n[strng] Version = \"15.47.3\"\n"
+	tv := parseTeamViewerConf(conf)
+	if tv == nil || tv.ID != "123456789" || tv.Version != "15.47.3" {
+		t.Fatalf("unerwartet: %+v", tv)
+	}
+	if parseTeamViewerConf("[int32] ClientID = 0\n") != nil {
+		t.Fatal("ID 0 darf nicht gelten")
+	}
+	if parseTeamViewerConf("kein Inhalt") != nil {
+		t.Fatal("ohne ClientID kein Ergebnis")
+	}
+}
+
+func TestTeamViewerID(t *testing.T) {
+	for raw, want := range map[string]string{"123456789": "123456789", " 1234567890 ": "1234567890", "12345": "", "12a456789": "", "0000000": "", "1234567890123": ""} {
+		if got := teamViewerID(raw); got != want {
+			t.Errorf("teamViewerID(%q) = %q, erwartet %q", raw, got, want)
+		}
+	}
+}
+
+func TestHanaVersion(t *testing.T) {
+	if got := hanaVersion("release: 2.00.059.08\nfullversion: 2.00.059.08.1680000000 Release 2.0\n"); got != "2.00.059.08.1680000000" {
+		t.Fatalf("fullversion: %q", got)
+	}
+	if got := hanaVersion("release: 2.00.067.00\n"); got != "2.00.067.00" {
+		t.Fatalf("release: %q", got)
+	}
+}

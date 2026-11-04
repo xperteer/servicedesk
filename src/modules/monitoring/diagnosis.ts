@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { NotFoundError } from "@/lib/errors";
 import { audit } from "@/modules/audit/audit";
 import { assertCan, assertOrgAccess, orgScopeWhere, requireUser } from "@/modules/auth/permissions";
+import { supportFacts } from "./installed-base";
 import { INVENTORY_INTERVAL_SECONDS, inventorySchema, type Inventory } from "./schemas";
 
 /**
@@ -58,6 +59,8 @@ export async function getOrganizationDiagnosis(ctx: Ctx, organizationId: string,
         pending,
         inventory,
         findings: inventory ? diagnosisFindings(inventory) : [],
+        /** Für den Support wichtig: SAP-B1-, SQL-, HANA-Version, Betriebssystem, TeamViewer. */
+        facts: inventory ? supportFacts(inventory) : null,
       };
     }),
   };

@@ -18,6 +18,7 @@ Kundennetz                                    ServiceDesk (Azure)
 - **Nur ausgehend:** Der Agent baut ausschließlich HTTPS-Verbindungen zum ServiceDesk auf. Kein eingehender Port, kein VPN.
 - **Keine Befehle:** Der Agent führt nur fest eingebaute Prüfarten mit Parametern aus. Es gibt keine Prüfart, die einen Befehl, ein Skript oder einen Programmpfad annimmt – auch nicht über die Prüfliste vom Server.
 - **Nur lesen:** Die Systemdiagnose liest Namen, Versionen und Zustände (Betriebssystem, Laufwerke, Dienste, installierte SAP-/SQL-/HANA-Komponenten). Keine Zugangsdaten, Benutzer, Dokumente oder Datenbankinhalte.
+- **TeamViewer (ab Agent 1.2.0):** Ist TeamViewer installiert, meldet die Systemdiagnose dessen ID und Version – unter Windows aus der Registry (`HKLM\SOFTWARE\TeamViewer`, `WOW6432Node`, ältere Versionen in `Version…`-Unterschlüsseln), unter Linux aus `/etc/teamviewer/global.conf`. Die ID steht im Steckbrief und in der Fernwartung im Ticket (Kopieren, Verbinden). Verbinden verlangt weiterhin die Freigabe bzw. das Kennwort des Kunden. Kein Kennwort wird gelesen.
 - **Eigener Schlüssel je Agent:** Einrichtung mit einem einmaligen Code (24 Stunden gültig). Der Schlüssel liegt unter Windows mit DPAPI geschützt, unter Linux mit Dateirechten 0600 (root). Gesperrte oder entfernte Agenten werden abgelehnt (401).
 - **Nicht vertrauenswürdig:** Alles, was ein Agent meldet, wird begrenzt und bereinigt (Zod). Ein Agent sieht und meldet nur Prüfungen seines Kunden.
 
@@ -72,3 +73,8 @@ Lokal bauen: `cd agent && GOOS=windows GOARCH=amd64 go build -ldflags "-X main.V
 - Server: Integrationstests (Einrichtung, Schlüssel, Kundentrennung, Zustandswechsel, Tickets, Wartungsfenster, Diagnose) und E2E-Test.
 - Agent: Go-Tests der Prüfarten, des Ablaufs und der Diagnose; der **echte Agent unter Linux** wurde gegen einen lokalen ServiceDesk eingerichtet und betrieben (Prüfungen, Diagnose, „Aktualisieren“ nach 12 Sekunden geliefert).
 - **Noch nicht auf einem Windows-Server getestet** (Dienst, DPAPI, Registrierung, Dienstliste werden für Windows gebaut und geprüft, aber nicht ausgeführt). Erster Test: Agent auf einem SAP-B1-Server in Ihrem eigenen Netz installieren.
+
+## Installed Base
+
+Unter **Auswertung → Installed Base** (`/reports/installed-base`, Recht „Auswertung“) steht, was bei den Kunden läuft – verdichtet aus der Systemdiagnose der Agenten: **SAP Business One** (Server vor Server Tools vor Client, höchste Version), **SQL Server** (Jahrgang und Version, ohne Werkzeuge wie Management Studio oder Native Client), **SAP HANA** (unter Linux mit Version aus `exe/manifest` der Instanz, ab Agent 1.2.0), **Crystal Reports**, Betriebssystem, TeamViewer-ID und Agent-Version. Oben die Verteilung je Version, darunter alle Rechner (filterbar) und ein CSV-Export für Excel. Dieselben Angaben stehen im Steckbrief des Kunden. Grundlage sind nur Namen und Versionen installierter Programme – unter Linux ist die Version von SAP Business One nicht ermittelbar.
+

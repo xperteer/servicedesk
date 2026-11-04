@@ -312,6 +312,8 @@ export const inventorySchema = z.object({
     )
     .max(80),
   software: z.array(z.object({ name: text(200), version: optText(60), publisher: optText(120) })).max(80),
+  /** TeamViewer auf dem Rechner (ab Agent 1.2.0): ID für die Fernwartung aus dem Ticket. */
+  teamViewer: z.object({ id: z.string().regex(/^\d{6,12}$/), version: optText(40) }).optional(),
   notes: z.array(text(300)).max(10).optional(),
 });
 export type Inventory = z.output<typeof inventorySchema>;

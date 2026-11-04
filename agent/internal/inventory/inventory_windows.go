@@ -5,6 +5,7 @@ package inventory
 import (
 	"context"
 	"strconv"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -49,6 +50,53 @@ func collectPlatform(_ context.Context, inv *Inventory) {
 	}
 	inv.Services = services
 	inv.Software = windowsSoftware()
+	inv.TeamViewer = windowsTeamViewer()
+}
+
+// windowsTeamViewer liest die TeamViewer-ID aus der Registry: neue Versionen unter SOFTWARE\TeamViewer (bzw.
+// WOW6432Node bei 32-Bit-Installationen), ältere in Unterschlüsseln wie „Version9“. Nur lesen.
+func windowsTeamViewer() *TeamViewer {
+	for _, base := range []string{`SOFTWARE\TeamViewer`, `SOFTWARE\WOW6432Node\TeamViewer`} {
+		k, err := registry.OpenKey(registry.LOCAL_MACHINE, base, registry.QUERY_VALUE|registry.ENUMERATE_SUB_KEYS)
+		if err != nil {
+			continue
+		}
+		tv := teamViewerFromKey(k)
+		if tv == nil {
+			if subs, err := k.ReadSubKeyNames(-1); err == nil {
+				for _, name := range subs {
+					if !strings.HasPrefix(name, "Version") {
+						continue
+					}
+					if sk, err := registry.OpenKey(k, name, registry.QUERY_VALUE); err == nil {
+						tv = teamViewerFromKey(sk)
+						sk.Close()
+					}
+					if tv != nil {
+						break
+					}
+				}
+			}
+		}
+		k.Close()
+		if tv != nil {
+			return tv
+		}
+	}
+	return nil
+}
+
+func teamViewerFromKey(k registry.Key) *TeamViewer {
+	id, _, err := k.GetIntegerValue("ClientID")
+	if err != nil {
+		return nil
+	}
+	tvID := teamViewerID(strconv.FormatUint(id, 10))
+	if tvID == "" {
+		return nil
+	}
+	version, _, _ := k.GetStringValue("Version")
+	return &TeamViewer{ID: tvID, Version: clean(version, 40)}
 }
 
 func windowsVersion(inv *Inventory) {

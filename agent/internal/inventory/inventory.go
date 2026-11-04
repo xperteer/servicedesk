@@ -55,16 +55,23 @@ type Software struct {
 	Publisher string `json:"publisher,omitempty"`
 }
 
+// TeamViewer auf diesem Rechner: ID (für die Fernwartung aus dem Ticket) und Version. Nur gesetzt, wenn installiert.
+type TeamViewer struct {
+	ID      string `json:"id"`
+	Version string `json:"version,omitempty"`
+}
+
 type Inventory struct {
-	CollectedAt   time.Time  `json:"collectedAt"`
-	Hostname      string     `json:"hostname"`
-	OS            OS         `json:"os"`
-	UptimeSeconds uint64     `json:"uptimeSeconds,omitempty"`
-	CPUCount      int        `json:"cpuCount"`
-	Memory        *Memory    `json:"memory,omitempty"`
-	Disks         []Disk     `json:"disks"`
-	Services      []Service  `json:"services"`
-	Software      []Software `json:"software"`
+	CollectedAt   time.Time   `json:"collectedAt"`
+	Hostname      string      `json:"hostname"`
+	OS            OS          `json:"os"`
+	UptimeSeconds uint64      `json:"uptimeSeconds,omitempty"`
+	CPUCount      int         `json:"cpuCount"`
+	Memory        *Memory     `json:"memory,omitempty"`
+	Disks         []Disk      `json:"disks"`
+	Services      []Service   `json:"services"`
+	Software      []Software  `json:"software"`
+	TeamViewer    *TeamViewer `json:"teamViewer,omitempty"`
 	// Hinweise, falls ein Teil nicht ermittelt werden konnte (z. B. fehlende Rechte).
 	Notes []string `json:"notes,omitempty"`
 }
@@ -151,3 +158,66 @@ func clean(s string, max int) string {
 }
 
 const mb = 1024 * 1024
+
+// teamViewerID prüft eine ausgelesene TeamViewer-ID: nur Ziffern, 6 bis 12 Stellen, nicht 0.
+func teamViewerID(raw string) string {
+	id := strings.TrimSpace(raw)
+	if len(id) < 6 || len(id) > 12 || strings.Trim(id, "0") == "" {
+		return ""
+	}
+	for _, c := range id {
+		if c < '0' || c > '9' {
+			return ""
+		}
+	}
+	return id
+}
+
+// parseTeamViewerConf liest ClientID und Version aus /etc/teamviewer/global.conf (Linux), z. B.
+// `[int32] ClientID = 123456789` und `[strng] Version = "15.47.3"`.
+func parseTeamViewerConf(content string) *TeamViewer {
+	var tv TeamViewer
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimSpace(line)
+		if i := strings.Index(line, "]"); strings.HasPrefix(line, "[") && i > 0 {
+			line = strings.TrimSpace(line[i+1:])
+		}
+		key, value, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		value = strings.Trim(strings.TrimSpace(value), `"`)
+		switch strings.TrimSpace(key) {
+		case "ClientID":
+			tv.ID = teamViewerID(value)
+		case "Version":
+			tv.Version = clean(value, 40)
+		}
+	}
+	if tv.ID == "" {
+		return nil
+	}
+	return &tv
+}
+
+// hanaVersion liest die Version aus der Manifest-Datei einer HANA-Instanz (`fullversion: 2.00.059.08.1680000000 …`,
+// sonst `release: 2.00.059.08`).
+func hanaVersion(manifest string) string {
+	var release string
+	for _, line := range strings.Split(manifest, "\n") {
+		key, value, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		switch strings.TrimSpace(key) {
+		case "fullversion":
+			if f := strings.Fields(value); len(f) > 0 {
+				return clean(f[0], 60)
+			}
+		case "release":
+			release = clean(value, 60)
+		}
+	}
+	return release
+}

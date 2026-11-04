@@ -1,5 +1,6 @@
 "use client";
 
+import { TeamViewerId } from "@/components/common/teamviewer-id";
 import { AlertTriangle, ChevronDown, HardDrive, KeyRound, Pencil, Plus, RefreshCw, Server, Trash2 } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
@@ -200,6 +201,15 @@ function AgentDiagnosis({ agent, organizationId, compact }: { agent: DiagnosisAg
             {[inv.os.name, inv.os.version, inv.os.build ? `Build ${inv.os.build}` : null].filter(Boolean).join(" ")}
             {uptime(inv.uptimeSeconds) ? ` · läuft seit ${uptime(inv.uptimeSeconds)}` : ""}
           </p>
+          {agent.facts && (agent.facts.sapB1 || agent.facts.sqlServer || agent.facts.hana) ? (
+            <p className="mt-1 flex flex-wrap gap-1.5 text-[12px]" data-testid="support-facts">
+              {agent.facts.sapB1 ? <span className="rounded bg-accent-soft px-1.5 py-px font-medium text-accent">SAP Business One {agent.facts.sapB1.version ?? ""}</span> : null}
+              {agent.facts.sqlServer ? <span className="rounded bg-surface-2 px-1.5 py-px font-medium text-ink-2">{agent.facts.sqlServer.name.replace(/^Microsoft /, "").replace(/\s*\(64-bit\)/i, "")} {agent.facts.sqlServer.version ?? ""}</span> : null}
+              {agent.facts.hana ? <span className="rounded bg-surface-2 px-1.5 py-px font-medium text-ink-2">SAP HANA {agent.facts.hana.version ?? ""}</span> : null}
+              {agent.facts.crystal ? <span className="rounded bg-surface-2 px-1.5 py-px text-ink-2">Crystal {agent.facts.crystal.version ?? ""}</span> : null}
+            </p>
+          ) : null}
+          {inv.teamViewer ? <TeamViewerId id={inv.teamViewer.id} version={inv.teamViewer.version} className="mt-0.5" /> : null}
           <p className={cn("text-[12px]", agent.stale ? "text-warn" : "text-ink-3")}>
             Stand {agent.inventoryAt ? `${formatDateTime(agent.inventoryAt)} (${formatRelative(agent.inventoryAt)})` : "–"}
             {agent.stale ? " – veraltet" : ""}
