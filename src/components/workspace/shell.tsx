@@ -284,7 +284,7 @@ export function Shell({ user, children }: { user: SessionUser; children: React.R
 
       {/* Schmale Hauptnavigation */}
       <nav aria-label="Hauptnavigation" className="flex w-[52px] shrink-0 flex-col items-center border-r border-line bg-surface py-2.5 max-md:hidden">
-        <Link href={lastListUrl} className="mb-3 flex size-8 items-center justify-center rounded-lg transition-colors hover:bg-surface-2" aria-label="xperteer ServiceDesk – Startseite">
+        <Link href="/" className="mb-3 flex size-8 items-center justify-center rounded-lg transition-colors hover:bg-surface-2" aria-label="xperteer ServiceDesk – Startseite">
           <BrandMark size={22} />
         </Link>
         <div className="flex flex-col gap-1">

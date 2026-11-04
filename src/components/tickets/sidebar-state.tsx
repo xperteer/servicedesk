@@ -66,6 +66,20 @@ export function useSidebarOpen(
   return [open, setOpen];
 }
 
+/** Ja/Nein im Browser, z. B. „KI-Analyse ausgeblendet“ je Benutzer (Schlüssel enthält die Benutzer-ID). */
+export function useStoredFlag(key: string, fallback: boolean): [boolean, (value: boolean) => void] {
+  const value = React.useSyncExternalStore(
+    subscribe,
+    () => {
+      const raw = readStorage(key);
+      return raw === null ? fallback : raw === "1";
+    },
+    () => fallback,
+  );
+  const set = React.useCallback((next: boolean) => store(key, next ? "1" : "0"), [key]);
+  return [value, set];
+}
+
 /** Breite der rechten Spalte in Pixeln (nur ab Bildschirmbreite xl sichtbar; darunter liegt sie über dem Inhalt). */
 export function useSidebarWidth(): [number, (w: number) => void] {
   const width = React.useSyncExternalStore(

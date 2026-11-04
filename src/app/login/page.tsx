@@ -26,7 +26,7 @@ const ERRORS: Record<string, string> = {
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ returnTo?: string | string[]; error?: string | string[] }> }) {
   const params = await searchParams;
   const returnTo = safeReturnTo(params.returnTo);
-  if (await getCurrentCtx()) redirect(returnTo === "/" ? "/tickets" : returnTo);
+  if (await getCurrentCtx()) redirect(returnTo);
   const e = env();
   const errorCode = typeof params.error === "string" ? params.error : null;
   const error = errorCode ? (ERRORS[errorCode] ?? ERRORS.provider_error) : null;
@@ -65,7 +65,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           </div>
         )}
 
-        {e.devLoginEnabled ? <DevLogin returnTo={returnTo === "/" ? "/tickets" : returnTo} /> : null}
+        {e.devLoginEnabled ? <DevLogin returnTo={returnTo} /> : null}
       </div>
     </main>
   );

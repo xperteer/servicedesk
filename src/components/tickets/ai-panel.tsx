@@ -1,7 +1,7 @@
 "use client";
 
-import { PanelToggle, useSidebarOpen } from "./sidebar-state";
-import { BookOpen, Check, MessageSquarePlus, RefreshCw, Sparkles, ThumbsDown, ThumbsUp } from "lucide-react";
+import { PanelToggle, useSidebarOpen, useStoredFlag } from "./sidebar-state";
+import { BookOpen, Check, Eye, EyeOff, MessageSquarePlus, RefreshCw, Sparkles, ThumbsDown, ThumbsUp } from "lucide-react";
 import Link from "next/link";
 import * as React from "react";
 import { toast } from "sonner";
@@ -10,6 +10,7 @@ import { Snippet } from "@/components/common/snippet";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/misc";
 import type { TicketPriority } from "@/generated/prisma/enums";
+import { useMeta } from "@/lib/client/queries";
 import { useAnalysisFeedback, useApplySuggestion, useRequestAnalysis, useSimilar, useTicketAnalysis, type TicketAnalysisDto } from "@/lib/client/ai";
 import { showError, type TicketDto } from "@/lib/client/queries";
 import { formatDateTime, formatRelative } from "@/lib/format";
@@ -228,12 +229,24 @@ function SuggestionBody({ ticket, data, analysis, result, onInsertQuestions }: {
 export function AnalysisPanel({ ticket, onInsertQuestions, onCopilot }: { ticket: TicketDto; onInsertQuestions: (html: string) => void; onCopilot?: () => void }) {
   const query = useTicketAnalysis(ticket.number);
   const [open, setOpen] = useSidebarOpen("analyse");
+  // Ausgeblendet nur für diesen Benutzer (auf diesem Gerät).
+  const userId = useMeta().data?.me.id ?? "";
+  const [hidden, setHidden] = useStoredFlag(`sd.ticket-sidebar.analyse-hidden.${userId}`, false);
   const request = useRequestAnalysis(ticket.number);
   const copilot = useCopilot(ticket.number, Boolean(onCopilot) && ticket.status !== "CLOSED");
   const data = query.data;
   if (!data) return null;
   const analysis = data.analysis;
   if (!analysis && !data.availability.ok && data.availability.code === "disabled") return null;
+  if (hidden) {
+    return (
+      <section className="border-b border-line px-4 py-2" data-testid="ai-panel-hidden">
+        <button type="button" onClick={() => setHidden(false)} className="flex items-center gap-1.5 text-[12px] text-ink-3 hover:text-ink">
+          <Eye className="size-3.5" aria-hidden /> KI-Analyse einblenden
+        </button>
+      </section>
+    );
+  }
   const pending = analysis?.status === "PENDING";
   const blocked = !data.availability.ok ? data.availability : null;
 
@@ -255,6 +268,9 @@ export function AnalysisPanel({ ticket, onInsertQuestions, onCopilot }: { ticket
             <RefreshCw /> {analysis ? "Analyse erneut ausführen" : "Analyse ausführen"}
           </Button>
         ) : null}
+        <button type="button" onClick={() => setHidden(true)} aria-label="KI-Analyse ausblenden" title="Für Sie ausblenden – wieder einblenden unten im Abschnitt" className="flex size-6 shrink-0 items-center justify-center rounded text-ink-3 hover:bg-surface-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent">
+          <EyeOff className="size-4" aria-hidden />
+        </button>
         <PanelToggle open={open} onToggle={() => setOpen(!open)} controls="ai-panel-body" label="KI-Analyse" />
       </div>
 
