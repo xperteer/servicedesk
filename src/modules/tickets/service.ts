@@ -13,6 +13,7 @@ import { currentContractWhere } from "@/modules/contracts/validity";
 import { emit } from "@/modules/events/outbox";
 import { logoUrlSelect, organizationLogoUrl } from "@/modules/logos/service";
 import { avatarUrlOf } from "@/modules/users/avatar";
+import { ownSignatureAnchor } from "@/lib/signature";
 import { parseStoredRecipients } from "@/modules/mail/addresses";
 import { queueOutboundMail } from "@/modules/mail/compose";
 import { forwardTargetNames, queueForwardMail, type ForwardQuote } from "@/modules/mail/forward";
@@ -296,6 +297,7 @@ export async function getTicket(ctx: Ctx, ref: string) {
     requestedPriority: t.requestedPriority,
     channel: t.channel,
     billingStatus: t.billingStatus,
+    staffSignatureAnchor: ownSignatureAnchor((await prisma.mailbox.findFirst({ orderBy: { createdAt: "asc" }, select: { signatureHtml: true } }))?.signatureHtml),
     organization: {
       id: t.organization.id,
       name: t.organization.name,

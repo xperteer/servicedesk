@@ -126,7 +126,7 @@ function RuleMessage({ comment, ticketNumber, canWrite }: { comment: CommentDto;
   );
 }
 
-function Message({ comment, ticketNumber, canWrite, signatureRule }: { comment: CommentDto; ticketNumber: number; canWrite: boolean; signatureRule: SignatureRule | null }) {
+function Message({ comment, ticketNumber, canWrite, signatureRule, staffSignatureAnchor }: { comment: CommentDto; ticketNumber: number; canWrite: boolean; signatureRule: SignatureRule | null; staffSignatureAnchor: string | null }) {
   const mail = comment.mail;
   if (comment.rule) return <RuleMessage comment={comment} ticketNumber={ticketNumber} canWrite={canWrite} />;
   if (comment.authorType === "SYSTEM" && comment.visibility === "PUBLIC") {
@@ -145,7 +145,7 @@ function Message({ comment, ticketNumber, canWrite, signatureRule }: { comment: 
       </li>
     );
   }
-  if (comment.forward) return <ForwardMessage comment={comment} ticketNumber={ticketNumber} canWrite={canWrite} />;
+  if (comment.forward) return <ForwardMessage comment={comment} ticketNumber={ticketNumber} canWrite={canWrite} staffSignatureAnchor={staffSignatureAnchor} />;
   const internal = comment.visibility === "INTERNAL";
   const fromCustomer = comment.authorType === "CONTACT";
   const byMail = mail?.direction === "INBOUND";
@@ -181,7 +181,8 @@ function Message({ comment, ticketNumber, canWrite, signatureRule }: { comment: 
         {!internal && mail?.direction === "INBOUND" ? <InboundMailLine mail={mail} /> : null}
         {!internal && mail?.direction === "OUTBOUND" ? <OutboundMailLine mail={mail} ticketNumber={ticketNumber} canRetry={canWrite} /> : null}
         {/* Das HTML wurde beim Speichern serverseitig bereinigt (sanitizeRichText bzw. sanitizeEmailHtml). */}
-        {byMail && fromCustomer ? <MailBody html={comment.bodyHtml} rule={signatureRule} /> : <RichHtml html={comment.bodyHtml} />}
+        {/* Kundennachrichten: gelerntes Muster des Kunden. Antworten und Notizen des Teams: die eigene Signatur (Postfach). */}
+        <MailBody html={comment.bodyHtml} rule={fromCustomer ? signatureRule : { anchor: staffSignatureAnchor }} />
         <AttachmentList attachments={comment.attachments} className="mt-2.5" />
       </article>
     </li>
@@ -212,7 +213,7 @@ function MailBody({ html, rule }: { html: string; rule: SignatureRule | null }) 
  * Weiterleitung an Dritte („Weitergeleitet an …“, mit Stand des Versands) bzw. Antwort eines Weiterleitungsempfängers
  * („Antwort von … (Weiterleitung)“). Beides ist intern – der Kunde sieht es nie; farblich wie interne Notizen abgesetzt.
  */
-function ForwardMessage({ comment, ticketNumber, canWrite }: { comment: CommentDto; ticketNumber: number; canWrite: boolean }) {
+function ForwardMessage({ comment, ticketNumber, canWrite, staffSignatureAnchor }: { comment: CommentDto; ticketNumber: number; canWrite: boolean; staffSignatureAnchor: string | null }) {
   const mail = comment.mail;
   const forward = comment.forward!;
   const outgoing = forward.kind === "FORWARD";
@@ -242,7 +243,7 @@ function ForwardMessage({ comment, ticketNumber, canWrite }: { comment: CommentD
         {mail?.direction === "OUTBOUND" ? <OutboundMailLine mail={mail} ticketNumber={ticketNumber} canRetry={canWrite} /> : null}
         {mail?.direction === "INBOUND" ? <InboundMailLine mail={mail} /> : null}
         {/* Das HTML wurde beim Speichern serverseitig bereinigt (sanitizeRichText bzw. sanitizeEmailHtml). */}
-        <RichHtml html={comment.bodyHtml} />
+        <MailBody html={comment.bodyHtml} rule={{ anchor: staffSignatureAnchor }} />
         <AttachmentList attachments={comment.attachments} className="mt-2.5" />
       </article>
     </li>
@@ -332,7 +333,7 @@ function EventLine({ event }: { event: EventDto }) {
   );
 }
 
-export function Timeline({ timeline, loading, ticketNumber, readOnly = false, onEditScheduled, signatureRule = null }: { timeline: TimelineDto | undefined; loading: boolean; ticketNumber: number; readOnly?: boolean; onEditScheduled?: (draft: ScheduledDraft) => void; signatureRule?: SignatureRule | null }) {
+export function Timeline({ timeline, loading, ticketNumber, readOnly = false, onEditScheduled, signatureRule = null, staffSignatureAnchor = null }: { timeline: TimelineDto | undefined; loading: boolean; ticketNumber: number; readOnly?: boolean; onEditScheduled?: (draft: ScheduledDraft) => void; signatureRule?: SignatureRule | null; staffSignatureAnchor?: string | null }) {
   const [showEvents, setShowEvents] = React.useState(false);
   // Schreibgeschützt (Ticket im Papierkorb): kein „Erneut senden“.
   const canWrite = useCan("ticket.write") && !readOnly;
@@ -382,7 +383,7 @@ export function Timeline({ timeline, loading, ticketNumber, readOnly = false, on
           </div>
           <ol className="space-y-3.5">
             {entries.map((entry) =>
-              entry.kind === "comment" ? <Message key={entry.comment.id} comment={entry.comment} ticketNumber={ticketNumber} canWrite={canWrite} signatureRule={signatureRule} /> : <EventLine key={entry.event.id} event={entry.event} />,
+              entry.kind === "comment" ? <Message key={entry.comment.id} comment={entry.comment} ticketNumber={ticketNumber} canWrite={canWrite} signatureRule={signatureRule} staffSignatureAnchor={staffSignatureAnchor} /> : <EventLine key={entry.event.id} event={entry.event} />,
             )}
             {/* Geplante Antworten („Später senden“) stehen am Ende – sie sind noch keine Nachrichten. */}
             {timeline?.scheduled.map((reply) => <ScheduledReplyCard key={reply.id} reply={reply} ticketNumber={ticketNumber} onEdit={onEditScheduled} readOnly={!canWrite} />)}
