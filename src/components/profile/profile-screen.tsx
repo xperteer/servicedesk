@@ -3,6 +3,7 @@
 import { Avatar } from "@/components/ui/misc";
 import type { SessionUser } from "@/lib/context";
 import { ROLE_LABEL } from "@/lib/labels";
+import { AvatarSettings } from "./avatar-settings";
 import { NotificationSettings } from "./notification-settings";
 
 /** Mein Profil: Angaben aus Entra ID (nur lesend) und die persönlichen Benachrichtigungen. */
@@ -19,6 +20,7 @@ export function ProfileScreen({ user }: { user: SessionUser }) {
             </p>
           </div>
         </header>
+        <AvatarSettings user={user} />
         <NotificationSettings />
       </div>
     </div>

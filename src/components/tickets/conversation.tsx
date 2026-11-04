@@ -126,7 +126,7 @@ function RuleMessage({ comment, ticketNumber, canWrite }: { comment: CommentDto;
   );
 }
 
-function Message({ comment, ticketNumber, canWrite }: { comment: CommentDto; ticketNumber: number; canWrite: boolean }) {
+function Message({ comment, ticketNumber, canWrite, signatureMarker }: { comment: CommentDto; ticketNumber: number; canWrite: boolean; signatureMarker: string | null }) {
   const mail = comment.mail;
   if (comment.rule) return <RuleMessage comment={comment} ticketNumber={ticketNumber} canWrite={canWrite} />;
   if (comment.authorType === "SYSTEM" && comment.visibility === "PUBLIC") {
@@ -154,7 +154,7 @@ function Message({ comment, ticketNumber, canWrite }: { comment: CommentDto; tic
   const kindLabel = internal ? "Interne Notiz" : fromCustomer ? "Nachricht vom Kunden" : "Öffentliche Antwort";
   return (
     <li className="flex gap-3" data-visibility={comment.visibility} data-delivery={internal ? undefined : fromCustomer ? (byMail ? "mail" : "manual") : mail ? "mail" : "documented"}>
-      <Avatar name={comment.authorName} size={30} className="mt-0.5" />
+      <Avatar name={comment.authorName} src={comment.authorAvatarUrl} size={30} className="mt-0.5" />
       <article className={cn("min-w-0 flex-1 rounded-lg border px-3.5 py-2.5", internal ? "border-note-line bg-note" : "border-line bg-surface")} aria-label={`${kindLabel} von ${comment.authorName}`}>
         <header className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <span className="font-semibold">{comment.authorName}</span>
@@ -181,7 +181,7 @@ function Message({ comment, ticketNumber, canWrite }: { comment: CommentDto; tic
         {!internal && mail?.direction === "INBOUND" ? <InboundMailLine mail={mail} /> : null}
         {!internal && mail?.direction === "OUTBOUND" ? <OutboundMailLine mail={mail} ticketNumber={ticketNumber} canRetry={canWrite} /> : null}
         {/* Das HTML wurde beim Speichern serverseitig bereinigt (sanitizeRichText bzw. sanitizeEmailHtml). */}
-        {byMail && fromCustomer ? <MailBody html={comment.bodyHtml} /> : <RichHtml html={comment.bodyHtml} />}
+        {byMail && fromCustomer ? <MailBody html={comment.bodyHtml} marker={signatureMarker} /> : <RichHtml html={comment.bodyHtml} />}
         <AttachmentList attachments={comment.attachments} className="mt-2.5" />
       </article>
     </li>
@@ -192,9 +192,9 @@ function Message({ comment, ticketNumber, canWrite }: { comment: CommentDto; tic
  * Text einer Kundennachricht. Die Signatur ist standardmäßig eingeklappt, damit der eigentliche Inhalt im Verlauf
  * sichtbar bleibt; ein Klick zeigt sie. Zitierte Vorgänger-E-Mails bleiben immer offen.
  */
-function MailBody({ html }: { html: string }) {
+function MailBody({ html, marker }: { html: string; marker: string | null }) {
   const [open, setOpen] = React.useState(false);
-  const parts = React.useMemo(() => splitSignature(html), [html]);
+  const parts = React.useMemo(() => splitSignature(html, marker), [html, marker]);
   if (!parts) return <RichHtml html={html} />;
   return (
     <>
@@ -220,7 +220,7 @@ function ForwardMessage({ comment, ticketNumber, canWrite }: { comment: CommentD
   return (
     <li className="flex gap-3" data-visibility="INTERNAL" data-forward={forward.kind}>
       {outgoing ? (
-        <Avatar name={comment.authorName} size={30} className="mt-0.5" />
+        <Avatar name={comment.authorName} src={comment.authorAvatarUrl} size={30} className="mt-0.5" />
       ) : (
         <span className="mt-0.5 flex size-[30px] shrink-0 items-center justify-center rounded-full bg-surface-2 text-ink-2" aria-hidden>
           <Reply className="size-4" />
@@ -332,7 +332,7 @@ function EventLine({ event }: { event: EventDto }) {
   );
 }
 
-export function Timeline({ timeline, loading, ticketNumber, readOnly = false, onEditScheduled }: { timeline: TimelineDto | undefined; loading: boolean; ticketNumber: number; readOnly?: boolean; onEditScheduled?: (draft: ScheduledDraft) => void }) {
+export function Timeline({ timeline, loading, ticketNumber, readOnly = false, onEditScheduled, signatureMarker = null }: { timeline: TimelineDto | undefined; loading: boolean; ticketNumber: number; readOnly?: boolean; onEditScheduled?: (draft: ScheduledDraft) => void; signatureMarker?: string | null }) {
   const [showEvents, setShowEvents] = React.useState(false);
   // Schreibgeschützt (Ticket im Papierkorb): kein „Erneut senden“.
   const canWrite = useCan("ticket.write") && !readOnly;
@@ -382,7 +382,7 @@ export function Timeline({ timeline, loading, ticketNumber, readOnly = false, on
           </div>
           <ol className="space-y-3.5">
             {entries.map((entry) =>
-              entry.kind === "comment" ? <Message key={entry.comment.id} comment={entry.comment} ticketNumber={ticketNumber} canWrite={canWrite} /> : <EventLine key={entry.event.id} event={entry.event} />,
+              entry.kind === "comment" ? <Message key={entry.comment.id} comment={entry.comment} ticketNumber={ticketNumber} canWrite={canWrite} signatureMarker={signatureMarker} /> : <EventLine key={entry.event.id} event={entry.event} />,
             )}
             {/* Geplante Antworten („Später senden“) stehen am Ende – sie sind noch keine Nachrichten. */}
             {timeline?.scheduled.map((reply) => <ScheduledReplyCard key={reply.id} reply={reply} ticketNumber={ticketNumber} onEdit={onEditScheduled} readOnly={!canWrite} />)}

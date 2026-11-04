@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import { avatarUrlOf } from "@/modules/users/avatar";
 import type { Ctx } from "@/lib/context";
 import { inTransaction, prisma } from "@/lib/db";
 import { env } from "@/lib/env";
@@ -18,7 +19,7 @@ export async function getMeta(ctx: Ctx) {
   const [categories, serviceTypes, users, tags, organizations, slaPolicies, ai] = await Promise.all([
     prisma.category.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: "asc" }, { name: "asc" }], select: { id: true, name: true, color: true } }),
     prisma.serviceType.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: "asc" }, { name: "asc" }], select: { id: true, name: true, billableByDefault: true } }),
-    prisma.user.findMany({ where: { isActive: true }, orderBy: { name: "asc" }, select: { id: true, name: true, email: true } }),
+    prisma.user.findMany({ where: { isActive: true }, orderBy: { name: "asc" }, select: { id: true, name: true, email: true, avatarSha256: true } }),
     // Tags sind global; Benutzer mit eingeschränktem Kundenumfang sehen nur Tags ihrer eigenen Tickets
     // (Tag-Namen können Kundennamen oder Projektbezeichnungen enthalten).
     prisma.tag.findMany({
@@ -38,7 +39,7 @@ export async function getMeta(ctx: Ctx) {
     categories,
     serviceTypes,
     // Kollegen werden für Zuweisungen benötigt; E-Mail-Adressen erhalten eingeschränkte Benutzer nicht.
-    users: restricted ? users.map((u) => ({ ...u, email: "" })) : users,
+    users: (restricted ? users.map((u) => ({ ...u, email: "" })) : users).map(({ avatarSha256, ...u }) => ({ ...u, avatarUrl: avatarUrlOf({ id: u.id, avatarSha256 }) })),
     tags: tags.map((t) => t.name),
     organizations,
     slaPolicies,

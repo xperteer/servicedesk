@@ -1,6 +1,7 @@
 import { Prisma } from "@/generated/prisma/client";
 import type { TicketPriority } from "@/generated/prisma/enums";
 import type { Ctx, PortalContact } from "@/lib/context";
+import { avatarUrlOf } from "@/modules/users/avatar";
 import { inTransaction, prisma, type Db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { ForbiddenError, NotFoundError, ValidationError } from "@/lib/errors";
@@ -142,6 +143,7 @@ export type PortalTicketDetail = {
     id: string;
     from: "customer" | "support";
     authorName: string;
+    authorAvatarUrl: string | null;
     /** Die eigene Nachricht des angemeldeten Ansprechpartners. */
     own: boolean;
     bodyHtml: string;
@@ -198,7 +200,7 @@ export async function getPortalTicket(ctx: Ctx, number: number, language: Lang =
       bodyHtml: true,
       createdAt: true,
       authorContactId: true,
-      authorUser: { select: { name: true } },
+      authorUser: { select: { id: true, name: true, avatarSha256: true } },
       authorContact: { select: { firstName: true, lastName: true } },
       mailMessages: { select: { direction: true, fromName: true, fromAddress: true }, take: 1 },
       attachments: { select: { id: true, fileName: true, mimeType: true, sizeBytes: true }, orderBy: { createdAt: "asc" } },
@@ -231,6 +233,8 @@ export async function getPortalTicket(ctx: Ctx, number: number, language: Lang =
           : c.authorType === "SYSTEM"
             ? "xperteer Support"
             : (c.authorUser?.name ?? "xperteer Support"),
+        /** Profilbild des Mitarbeiters (nur Support-Nachrichten); sonst null. */
+        authorAvatarUrl: !customer && c.authorUser ? avatarUrlOf(c.authorUser, "/api/portal/agents") : null,
         own: customer && c.authorContactId === contact.id,
         bodyHtml: portalMessageHtml(c.bodyHtml, visibleAttachmentIds),
         createdAt: c.createdAt,

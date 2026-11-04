@@ -93,6 +93,8 @@ export async function getOrganization(ctx: Ctx, id: string) {
     /** Datenschutz: Dürfen Inhalte dieses Kunden an KI-Anbieter gehen (docs/AI.md)? Ändern dürfen nur Administratoren. */
     aiProcessing: org.aiProcessing,
     aiProcessingChangedAt: org.aiProcessingChangedAt,
+    signatureMarker: org.signatureMarker,
+    signatureMarkerAt: org.signatureMarkerAt,
     canManageAi: can(ctx, "ai.manage"),
     contacts: org.contacts.map((c) => ({
       id: c.id,

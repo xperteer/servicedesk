@@ -12,6 +12,7 @@ import { assertCan, assertOrgAccess, hasOrgAccess, orgScopeWhere, requireUser } 
 import { currentContractWhere } from "@/modules/contracts/validity";
 import { emit } from "@/modules/events/outbox";
 import { logoUrlSelect, organizationLogoUrl } from "@/modules/logos/service";
+import { avatarUrlOf } from "@/modules/users/avatar";
 import { parseStoredRecipients } from "@/modules/mail/addresses";
 import { queueOutboundMail } from "@/modules/mail/compose";
 import { forwardTargetNames, queueForwardMail, type ForwardQuote } from "@/modules/mail/forward";
@@ -243,7 +244,7 @@ export async function getTicket(ctx: Ctx, ref: string) {
   const t = await prisma.ticket.findFirst({
     where: { AND: [ticketRefWhere(ref), orgScopeWhere(ctx)] },
     include: {
-      organization: { select: { id: true, name: true, customerNumber: true, phone: true, technicalNotes: true, notes: true, isVip: true, ...logoUrlSelect } },
+      organization: { select: { id: true, name: true, customerNumber: true, phone: true, technicalNotes: true, notes: true, isVip: true, signatureMarker: true, ...logoUrlSelect } },
       contact: { select: { id: true, firstName: true, lastName: true, email: true, phone: true, mobile: true, position: true } },
       assignee: { select: { id: true, name: true, email: true } },
       createdBy: { select: { id: true, name: true } },
@@ -305,6 +306,8 @@ export async function getTicket(ctx: Ctx, ref: string) {
       /** VIP-Kunde (Kennzeichen; Bedingung in Regeln). */
       isVip: t.organization.isVip,
       logoUrl: organizationLogoUrl(t.organization),
+      /** Gelerntes Signatur-Muster des Kunden (Ticketverlauf klappt Signaturen danach ein). */
+      signatureMarker: t.organization.signatureMarker,
     },
     contact: t.contact ? { ...t.contact, name: contactName(t.contact)! } : null,
     assignee: t.assignee,
@@ -360,7 +363,7 @@ export async function getTimeline(ctx: Ctx, ref: string) {
       where: { ticketId: ticket.id },
       orderBy: { createdAt: "asc" },
       include: {
-        authorUser: { select: { id: true, name: true } },
+        authorUser: { select: { id: true, name: true, avatarSha256: true } },
         authorContact: { select: { id: true, firstName: true, lastName: true } },
         attachments: { select: { id: true, fileName: true, mimeType: true, sizeBytes: true }, orderBy: { createdAt: "asc" } },
         mailMessages: { select: timelineMailSelect, take: 1 },
@@ -404,6 +407,8 @@ export async function getTimeline(ctx: Ctx, ref: string) {
                 ? (forward?.label ?? mailSender ?? "Dritter")
                 : (c.authorUser?.name ?? "Unbekannt"),
         authorUserId: c.authorUserId,
+        /** Profilbild des Mitarbeiters, der geantwortet hat (sonst null). */
+        authorAvatarUrl: c.authorUser ? avatarUrlOf(c.authorUser) : null,
         /** Von einer Regel geschrieben (interne Notiz oder automatische Erinnerung an den Kunden); sonst null. */
         rule: c.ruleName ? { id: c.ruleId, name: c.ruleName } : null,
         /**
