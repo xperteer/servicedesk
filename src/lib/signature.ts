@@ -12,12 +12,13 @@
 export type SignatureSplit = { main: string; signature: string; rest: string };
 
 /** Obergrenzen für den eingeklappten Teil: eine echte Signatur ist kurz. */
-const MAX_SIGNATURE_CHARS = 600;
-const MAX_SIGNATURE_LINES = 12;
+// Großzügig, damit auch lange Firmen-Disclaimer eingeklappt werden; die Grenze verhindert nur, dass echter Text verschwindet.
+const MAX_SIGNATURE_CHARS = 2500;
+const MAX_SIGNATURE_LINES = 40;
 
 const BLOCK_TAG = /^<\/?(p|div|br|li|tr|blockquote|h[1-6]|table|thead|tbody|ul|ol|hr|pre)\b/i;
 const DELIMITER = /^--$/;
-const CLOSING = /^(mit (freundlichen|besten|herzlichen|lieben) (grüßen|grüssen|gruß|gruss)|viele grüße|viele grüsse|beste grüße|beste grüsse|liebe grüße|liebe grüsse|herzliche grüße|best regards|kind regards|warm regards|with kind regards|sincerely|mfg|lg)[ ,.!]*$/i;
+const CLOSING_PHRASE = /^(mit (freundlichen|besten|herzlichen|lieben) (grüßen|grüssen|gruß|gruss)|viele grüße|viele grüsse|beste grüße|beste grüsse|liebe grüße|liebe grüsse|herzliche grüße|best regards|kind regards|warm regards|with kind regards|sincerely|mfg|lg)(?=[\s,.!]|$)[ ,.!]*/i;
 const HISTORY = /^(am .{4,}schrieb|on .{4,}wrote|von:|from:|-{2,}\s*(original|urspr|forwarded|weitergeleitet))/i;
 
 type Block = { html: string; text: string; quote: boolean };
@@ -58,10 +59,15 @@ export function splitSignature(html: string): SignatureSplit | null {
       start = i;
       break;
     }
-    if (block.text && CLOSING.test(block.text)) {
-      // Der Gruß bleibt sichtbar, eingeklappt wird alles danach.
-      const next = blocks.findIndex((b, j) => j > i && b.text.length > 0);
-      if (next >= 0) start = next;
+    const closing = CLOSING_PHRASE.exec(block.text);
+    if (closing) {
+      // Steht der Name im selben Absatz wie der Gruß, wird dieser Absatz eingeklappt; sonst bleibt der Gruß sichtbar.
+      if (block.text.slice(closing[0].length).trim()) {
+        start = i;
+      } else {
+        const next = blocks.findIndex((b, j) => j > i && b.text.length > 0);
+        if (next >= 0) start = next;
+      }
       break;
     }
   }
