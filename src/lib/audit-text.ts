@@ -101,6 +101,7 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   "teamviewer.test": "Verbindungstest TeamViewer",
   "teams.settings_update": "Teams-Einstellungen geändert",
   "teams.test": "Testnachricht an Teams gesendet",
+  "portal.preview": "Kundenportal-Vorschau geöffnet",
   "apitoken.create": "MCP-Token angelegt",
   "apitoken.revoke": "MCP-Token widerrufen",
   "mcp.read": "Abfrage über den MCP-Zugang",
