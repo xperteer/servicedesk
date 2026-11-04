@@ -15,6 +15,7 @@ import { setLexwareTiming } from "@/modules/lexware/client";
 import { lexwareSettingsSchema } from "@/modules/lexware/schemas";
 import { LEXWARE_KEY_PURPOSE, runLexwareSync } from "@/modules/lexware/sync";
 import { workerCtx } from "@/lib/context";
+import { createTicket } from "@/modules/tickets/service";
 import { JOBS, scheduledLexwareSync } from "@/worker/jobs";
 import { companyContact, FakeLexware, lexwareId, personContact, vendorContact } from "../support/fake-lexware";
 import { seedFixtures, type Fixtures } from "./helpers";
@@ -407,6 +408,43 @@ describe("Lexware Office: Kundenabgleich", () => {
     expect(await orgByLexware(manual.id)).toMatchObject({ isActive: false });
     // Nichts wird gelöscht.
     expect(await prisma.organization.count({ where: { lexwareId: { not: null } } })).toBe(2);
+  });
+
+  it("löscht in Lexware gelöschte Kunden ohne Verlauf und deaktiviert die mit Tickets", async () => {
+    await configure();
+    const empty = companyContact({ name: "Leer GmbH", persons: [{ lastName: "Weg", emailAddress: "weg@leer.example" }] });
+    const busy = companyContact({ name: "Mit Ticket GmbH" });
+    const stays = companyContact({ name: "Bleibt GmbH" });
+    fake.contacts = [empty, busy, stays];
+    await sync();
+    const busyOrg = (await orgByLexware(busy.id))!;
+    await createTicket(f.adminCtx, { subject: "Offener Fall", descriptionHtml: "<p>x</p>", organizationId: busyOrg.id, priority: "NORMAL", channel: "MANUAL", tags: [] });
+
+    fake.contacts = [stays];
+    const result = await sync();
+    expect(result.counts).toMatchObject({ deleted: 1, removedDeactivated: 1 });
+    expect(await orgByLexware(empty.id)).toBeNull();
+    expect(await prisma.contact.count({ where: { email: "weg@leer.example" } })).toBe(0);
+    expect(await orgByLexware(busy.id)).toMatchObject({ isActive: false, lexwareArchived: true });
+    expect(await prisma.ticket.count({ where: { organizationId: busyOrg.id } })).toBe(1);
+    expect(await orgByLexware(stays.id)).toMatchObject({ isActive: true });
+
+    // Taucht der Kunde wieder auf, wird er wie nach einer Archivierung reaktiviert.
+    fake.contacts = [stays, busy];
+    await sync();
+    expect(await orgByLexware(busy.id)).toMatchObject({ isActive: true, lexwareArchived: false });
+  });
+
+  it("löscht nichts, wenn auffällig viele Kunden auf einmal fehlen", async () => {
+    await configure();
+    const many = Array.from({ length: 12 }, (_, i) => companyContact({ name: `Firma ${i} GmbH` }));
+    fake.contacts = many;
+    await sync();
+    fake.contacts = [many[0]!];
+    const result = await sync();
+    expect(result.counts).toMatchObject({ deleted: 0, removedDeactivated: 0 });
+    expect(result.issues.some((i) => i.message.includes("Zur Sicherheit wurde nichts gelöscht"))).toBe(true);
+    expect(await prisma.organization.count({ where: { lexwareId: { not: null } } })).toBe(12);
   });
 
   it("überspringt fehlerhafte Einträge, ohne den Lauf abzubrechen", async () => {
