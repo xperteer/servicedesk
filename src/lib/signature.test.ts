@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { confirmMarker, splitSignature } from "./signature";
+import { confirmAnchor, confirmMarker, splitSignature } from "./signature";
 
 describe("splitSignature", () => {
   it("klappt Signatur nach dem Signaturtrenner „-- “ ein", () => {
@@ -81,5 +81,28 @@ describe("gelerntes Signatur-Muster", () => {
     expect(confirmMarker("Mit freundlichen Grüßen", [a])).toBe("Mit freundlichen Grüßen");
     expect(confirmMarker("Mit freundlichen Grüßen", [c])).toBeNull();
     expect(confirmMarker(null, [a, b, a])).toBeNull();
+  });
+});
+
+describe("Firmen-Anker ohne Grußformel", () => {
+  const mail = (body: string, name: string) =>
+    `<p>${body}</p><p></p><p>Foto</p><p><b>${name}</b></p><p>Assistenz der Geschäftsführung, Buchhaltung</p><p>Bodenjäger GmbH &amp; Co. KG</p><p>Neckarstraße 9, 41836 Hückelhoven</p><p>Bitte denken Sie an die Umwelt.</p>`;
+  const samples = [mail("Beide Kosten werden auf 4964 gebucht.", "Beate Küppers"), mail("Bitte prüfen.", "Max Muster")];
+
+  it("erkennt die Firmen-Zeile als Anker in mehreren Nachrichten", () => {
+    expect(confirmAnchor("Bodenjäger GmbH & Co. KG", samples)).toBe("Bodenjäger GmbH & Co. KG");
+    expect(confirmAnchor("Ganz anderer Text", samples)).toBeNull();
+    expect(confirmAnchor("GmbH", samples)).toBeNull();
+  });
+
+  it("klappt Signatur (Foto, Name, Firma …) ab der Leerzeile vor dem Anker ein", () => {
+    const split = splitSignature(samples[0]!, { anchor: "Bodenjäger GmbH & Co. KG" })!;
+    expect(split.main).toBe("<p>Beide Kosten werden auf 4964 gebucht.</p><p></p>");
+    expect(split.signature.startsWith("<p>Foto</p>")).toBe(true);
+    expect(split.signature).toContain("Bitte denken Sie an die Umwelt.");
+  });
+
+  it("ohne Anker bleibt es bei der Heuristik", () => {
+    expect(splitSignature(samples[0]!, { anchor: null })).toBeNull();
   });
 });

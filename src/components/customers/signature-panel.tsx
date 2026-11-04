@@ -9,7 +9,7 @@ import { apiFetch } from "@/lib/client/api";
 import { showError, type OrganizationDto } from "@/lib/client/queries";
 import { formatDateTime } from "@/lib/format";
 
-type LearnResult = { marker: string | null };
+type LearnResult = { marker: string | null; anchor: string | null };
 
 /**
  * Signatur eines Kunden: Die KI lernt aus den letzten Kundennachrichten die Zeile, mit der die Signatur beginnt.
@@ -20,6 +20,7 @@ export function SignaturePanel({ organization, canWrite }: { organization: Organ
   const confirm = useConfirm();
   const base = `/api/v1/organizations/${organization.id}/signature`;
   const marker = organization.signatureMarker ?? null;
+  const anchor = organization.signatureAnchor ?? null;
 
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ["organization", organization.id] });
@@ -30,6 +31,7 @@ export function SignaturePanel({ organization, canWrite }: { organization: Organ
     onSuccess: (result) => {
       refresh();
       if (result.marker) toast.success(`Signatur erkannt ab „${result.marker}“.`);
+      else if (result.anchor) toast.success(`Signatur erkannt an der Firmen-Zeile „${result.anchor}“.`);
       else toast.error("Keine verlässliche Signatur-Zeile gefunden. Es bleibt bei der eingebauten Erkennung.");
     },
     onError: showError,
@@ -46,9 +48,17 @@ export function SignaturePanel({ organization, canWrite }: { organization: Organ
   return (
     <div className="space-y-2.5 px-4 py-3">
       <p className="text-[13px]">
-        {marker ? (
+        {marker || anchor ? (
           <>
-            Signatur beginnt mit <span className="font-medium">„{marker}“</span>
+            {marker ? (
+              <>
+                Signatur beginnt mit <span className="font-medium">„{marker}“</span>
+              </>
+            ) : (
+              <>
+                Signatur endet bei der Firmen-Zeile <span className="font-medium">„{anchor}“</span>
+              </>
+            )}
             {organization.signatureMarkerAt ? <span className="text-ink-3"> · gelernt am {formatDateTime(organization.signatureMarkerAt)}</span> : null}
           </>
         ) : (
@@ -58,9 +68,9 @@ export function SignaturePanel({ organization, canWrite }: { organization: Organ
       {canWrite ? (
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="secondary" disabled={learn.isPending} onClick={() => learn.mutate()}>
-            <Sparkles className="size-3.5" /> {marker ? "Neu lernen" : "Signatur lernen"}
+            <Sparkles className="size-3.5" /> {marker || anchor ? "Neu lernen" : "Signatur lernen"}
           </Button>
-          {marker ? (
+          {marker || anchor ? (
             <Button
               size="sm"
               variant="ghost"

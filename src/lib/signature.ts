@@ -15,6 +15,8 @@ export type SignatureSplit = { main: string; signature: string; rest: string };
 // Großzügig, damit auch lange Firmen-Disclaimer eingeklappt werden; die Grenze verhindert nur, dass echter Text verschwindet.
 const MAX_SIGNATURE_CHARS = 2500;
 const MAX_SIGNATURE_LINES = 40;
+/** Wie viele Absätze unmittelbar vor dem Anker höchstens zur Signatur gehören. */
+const MAX_ANCHOR_BLOCKS = 14;
 
 const BLOCK_TAG = /^<\/?(p|div|br|li|tr|blockquote|h[1-6]|table|thead|tbody|ul|ol|hr|pre)\b/i;
 const DELIMITER = /^--$/;
@@ -42,7 +44,8 @@ function toBlocks(html: string): Block[] {
   };
   for (const token of html.split(/(<[^>]*>)/)) {
     if (!token) continue;
-    if (token.startsWith("<") && BLOCK_TAG.test(token)) flush();
+    // Öffnende Blocktags beginnen einen neuen Absatz; schließende gehören noch zum Absatz davor.
+    if (token.startsWith("<") && !token.startsWith("</") && BLOCK_TAG.test(token)) flush();
     current += token;
   }
   flush();
@@ -90,9 +93,32 @@ function splitByMarker(blocks: Block[], marker: string): number {
   return -1;
 }
 
-export function splitSignature(html: string, marker?: string | null): SignatureSplit | null {
+/** Gelerntes Muster eines Kunden: Grußzeile bzw. Trenner (`marker`) oder eine Firmen-Zeile aus der Signatur (`anchor`). */
+export type SignatureRule = { marker?: string | null; anchor?: string | null };
+
+/**
+ * Sucht die letzte Zeile der eigenen Nachricht, die den Anker enthält (Firmenname, Adresszeile …), und klappt ab dem
+ * ersten Absatz nach der Leerzeile davor ein. Ohne Leerzeile davor: Nur wenn der Block davor nicht zu lang ist.
+ */
+function splitByAnchor(blocks: Block[], anchor: string): number {
+  const wanted = normalizeMarker(anchor);
+  const limit = blocks.findIndex((b, j) => j > 0 && (b.quote || HISTORY.test(b.text)));
+  const searchEnd = limit < 0 ? blocks.length : limit;
+  for (let i = searchEnd - 1; i >= 0; i--) {
+    if (!normalizeMarker(blocks[i]!.text).includes(wanted)) continue;
+    let start = i;
+    while (start - 1 >= 0 && blocks[start - 1]!.text.length > 0) start--;
+    return i - start > MAX_ANCHOR_BLOCKS ? -1 : start;
+  }
+  return -1;
+}
+
+export function splitSignature(html: string, rule?: string | SignatureRule | null): SignatureSplit | null {
   const blocks = toBlocks(html);
+  const marker = typeof rule === "string" ? rule : (rule?.marker ?? null);
+  const anchor = typeof rule === "object" && rule ? (rule.anchor ?? null) : null;
   let start = marker ? splitByMarker(blocks, marker) : -1;
+  if (start < 0 && anchor) start = splitByAnchor(blocks, anchor);
   const learned = start >= 0;
   for (let i = 0; i < blocks.length && start < 0; i++) {
     const block = blocks[i]!;
@@ -142,4 +168,13 @@ export function confirmMarker(candidate: string | null | undefined, samples: str
   if (!isUsableMarker(marker) || samples.length === 0) return null;
   const hits = samples.filter((html) => markerOccurs(html, marker)).length;
   return hits >= 1 && hits * 3 >= samples.length * 2 ? marker : null;
+}
+
+/** Prüft eine von der KI vorgeschlagene Firmen-Zeile: Sie muss (wie ein Muster) in den Nachrichten nachweisbar vorkommen. */
+export function confirmAnchor(candidate: string | null | undefined, samples: string[]): string | null {
+  const anchor = candidate?.trim() ?? "";
+  if (!isUsableMarker(anchor) || normalizeMarker(anchor).length < 6 || samples.length === 0) return null;
+  const wanted = normalizeMarker(anchor);
+  const hits = samples.filter((html) => blockTexts(html).some((t) => normalizeMarker(t).includes(wanted))).length;
+  return hits >= 1 && hits * 3 >= samples.length * 2 ? anchor : null;
 }

@@ -95,6 +95,7 @@ export async function getOrganization(ctx: Ctx, id: string) {
     aiProcessingChangedAt: org.aiProcessingChangedAt,
     signatureMarker: org.signatureMarker,
     signatureMarkerAt: org.signatureMarkerAt,
+    signatureAnchor: org.signatureAnchor,
     canManageAi: can(ctx, "ai.manage"),
     contacts: org.contacts.map((c) => ({
       id: c.id,
