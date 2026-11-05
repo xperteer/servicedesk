@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { ACTION_LABEL, describeAction, describeCondition, describeTimeTrigger, EXECUTION_STATUS_LABEL, TRIGGER_LABEL } from "@/modules/automation/labels";
 import type { Condition, RuleAction, TimeTrigger } from "@/modules/automation/schemas";
 import { nameLookup, RuleEditor } from "./rule-editor";
+import { ReminderPresetButton } from "./rules-presets";
 import { Panel } from "./shared";
 
 /**
@@ -126,9 +127,12 @@ export function RulesTab() {
       title="Regeln"
       description="Automatische Abläufe: Wann (Auslöser), wenn (Bedingungen), dann (Aktionen). Ausgeführt in dieser Reihenfolge; Änderungen durch Regeln lösen keine weiteren Regeln aus."
       action={
-        <Button variant="primary" size="sm" onClick={() => setEditor({ open: true })}>
-          <Plus /> Regel anlegen
-        </Button>
+        <span className="flex flex-wrap items-center gap-2">
+          <ReminderPresetButton />
+          <Button variant="primary" size="sm" onClick={() => setEditor({ open: true })}>
+            <Plus /> Regel anlegen
+          </Button>
+        </span>
       }
     >
       <ErrorNote error={rules.error} className="m-3" />

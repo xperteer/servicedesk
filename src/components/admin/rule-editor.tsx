@@ -344,9 +344,16 @@ function ActionEditor({ action, onChange, form, setForm, options }: { action: Ru
           </NativeSelect>
           {action.status === "SOLVED" ? (
             <Warning title="Ticket automatisch lösen">
-              <p>Nur möglich bei „Zeit seit … überschritten“ mit Status „Wartet auf Kunde“. „Geschlossen“ setzt eine Regel nie.</p>
+              <p>Nur möglich bei „Zeit seit … überschritten“ mit Status „Wartet auf Kunde“.</p>
               <label className="mt-1.5 flex items-center gap-2 font-medium">
                 <Checkbox checked={form.allowAutoSolve} onChange={(e) => setForm({ allowAutoSolve: e.target.checked })} /> Ich erlaube dieser Regel, Tickets auf „Gelöst“ zu setzen
+              </label>
+            </Warning>
+          ) : action.status === "CLOSED" ? (
+            <Warning title="Ticket automatisch schließen">
+              <p>Nur möglich bei „Zeit seit … überschritten“ mit Status „Wartet auf Kunde“ oder „Gelöst“. Geschlossene Tickets nehmen keine Antworten mehr an; eine neue Nachricht des Kunden eröffnet ein neues Ticket.</p>
+              <label className="mt-1.5 flex items-center gap-2 font-medium">
+                <Checkbox checked={form.allowAutoSolve} onChange={(e) => setForm({ allowAutoSolve: e.target.checked })} /> Ich erlaube dieser Regel, Tickets endgültig zu schließen
               </label>
             </Warning>
           ) : null}

@@ -25,7 +25,9 @@ import { EMBEDDING_DIMENSIONS, type EmbeddingConfig, type LlmConfig } from "./se
 const MAX_RETRIES = 2;
 
 export type ToolSpec = { name: string; description: string; inputSchema: Record<string, unknown> };
-export type LlmRequest = { system: string; user: string; maxTokens: number; tool?: ToolSpec };
+/** `images`: Bilder zur Anfrage (z. B. Screenshot für die Texterkennung), Base64 ohne Präfix. */
+export type LlmImage = { mediaType: "image/png" | "image/jpeg" | "image/gif" | "image/webp"; data: string };
+export type LlmRequest = { system: string; user: string; maxTokens: number; tool?: ToolSpec; images?: LlmImage[] };
 /**
  * Antwort des Sprachmodells, unabhängig vom Anbieter. `stopReason` „max_tokens“ heißt abgeschnitten, „content_filter“
  * zurückgehalten (nur Azure OpenAI; Meldung in `filterMessage`).
@@ -78,7 +80,14 @@ export async function sendLlmRequest(config: LlmConfig, request: LlmRequest): Pr
     model: config.model,
     max_tokens: request.maxTokens,
     system: request.system,
-    messages: [{ role: "user", content: request.user }],
+    messages: [
+      {
+        role: "user",
+        content: request.images?.length
+          ? [...request.images.map((img) => ({ type: "image" as const, source: { type: "base64" as const, media_type: img.mediaType, data: img.data } })), { type: "text" as const, text: request.user }]
+          : request.user,
+      },
+    ],
     ...(request.tool
       ? {
           tools: [{ name: request.tool.name, description: request.tool.description, input_schema: request.tool.inputSchema as Anthropic.Messages.Tool.InputSchema }],

@@ -288,6 +288,8 @@ export const AI_PURPOSE_LABEL: Record<string, string> = {
   CONNECTION_TEST: "Verbindungstest",
   COPILOT_DRAFT: "Copilot: Antwortentwurf",
   COPILOT_REWRITE: "Copilot: Umschreiben",
+  SIGNATURE_LEARN: "Signatur lernen",
+  ATTACHMENT_OCR: "Texterkennung (Bild)",
 };
 
 export const AI_PROVIDER_LABEL: Record<string, string> = { BEDROCK: "Amazon Bedrock", ANTHROPIC: "Anthropic API", AZURE_OPENAI: "Azure OpenAI" };

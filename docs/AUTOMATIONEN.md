@@ -135,3 +135,10 @@ Die Migration `20261023090000_automationen` legt – nur wenn es noch keine Rege
 | Erweiterungen | `Organization.isVip`; `Ticket.statusChangedAt` (für bestehende Tickets aus dem Audit-Log nachgetragen); `Comment.ruleId`/`ruleName` (CHECK `Comment_rule_is_system`: nur Nachrichten des Systems); Benachrichtigungsart `RULE_NOTIFICATION` |
 
 Code: `src/modules/automation` – `schemas.ts` (Eingaben), `evaluate.ts` (Bedingungen und Zeit, rein), `plan.ts` (Planung der Feldänderungen, Reihum, Platzhalter, rein), `engine.ts` (Ausführung, Ereignisse, Zeitjob, Testen), `service.ts` (Verwaltung), `macros.ts`, `labels.ts` (Texte für Oberfläche und Protokoll); `src/modules/mail/rule-mail.ts` (Erinnerung). Tests: `src/modules/automation/automation.test.ts`, `tests/integration/automation.test.ts`, `tests/e2e/automation.spec.ts`.
+
+## Erinnern und automatisch schließen
+
+Unter **Verwaltung → Regeln → „Vorlage: Erinnern und schließen“** entstehen zwei zeitbasierte Regeln mit einstellbaren Fristen: nach X Tagen „Wartet auf Kunde“ eine Erinnerung per E-Mail (Antwortvorlage) und der Tag `erinnert`; nach weiteren Y Tagen ohne Rückmeldung **„Geschlossen“** (oder „Gelöst“) mit interner Notiz. Antwortet der Kunde, wechselt das Ticket auf „Offen“ und die Wartezeit beginnt beim nächsten „Wartet auf Kunde“ von vorn. Die Regeln entstehen ausgeschaltet, außer „sofort einschalten“ ist gewählt.
+
+„Geschlossen“ setzt eine Regel nur mit Freigabe an der Regel und nur bei „Zeit seit … überschritten“ mit Status „Wartet auf Kunde“ oder „Gelöst“. Gelöste Tickets schließt der ServiceDesk zusätzlich nach der Frist unter **Verwaltung → Regeln → Gelöste Tickets schließen** (0 = nie; ohne Einstellung gilt `AUTO_CLOSE_SOLVED_AFTER_DAYS`).
+

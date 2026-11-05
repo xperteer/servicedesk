@@ -19,7 +19,7 @@ import type { ChatCompletion, ChatCompletionCreateParamsNonStreaming } from "ope
 /** Zuschlag auf die Längengrenze: Reasoning-Modelle zählen ihre internen Denk-Token zu `max_completion_tokens`. */
 export const AZURE_REASONING_HEADROOM = 4096;
 
-export type AzureChatInput = { model: string; system: string; user: string; maxTokens: number; tool?: { name: string; description: string; inputSchema: Record<string, unknown> } };
+export type AzureChatInput = { model: string; system: string; user: string; maxTokens: number; tool?: { name: string; description: string; inputSchema: Record<string, unknown> }; images?: { mediaType: string; data: string }[] };
 
 export function toAzureChatRequest(input: AzureChatInput): ChatCompletionCreateParamsNonStreaming {
   return {
@@ -27,7 +27,9 @@ export function toAzureChatRequest(input: AzureChatInput): ChatCompletionCreateP
     // „system“ statt „developer“: Azure nimmt „system“ bei allen Chat-Modellen an (bei Reasoning-Modellen als developer).
     messages: [
       { role: "system", content: input.system },
-      { role: "user", content: input.user },
+      input.images?.length
+        ? { role: "user", content: [...input.images.map((img) => ({ type: "image_url" as const, image_url: { url: `data:${img.mediaType};base64,${img.data}` } })), { type: "text" as const, text: input.user }] }
+        : { role: "user", content: input.user },
     ],
     max_completion_tokens: input.maxTokens + AZURE_REASONING_HEADROOM,
     ...(input.tool
