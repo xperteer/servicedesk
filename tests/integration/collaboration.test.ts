@@ -38,7 +38,7 @@ describe("Anwesenheit im Ticket", () => {
     const t0 = Date.now();
     await heartbeat(f.adminCtx, String(ticket.number), { typing: null }, t0);
     const view = await heartbeat(f.agentCtx, ticket.id, { typing: "reply" }, t0 + 1000);
-    expect(view).toEqual({ available: true, others: [expect.objectContaining({ userId: f.admin.id, name: "Ada Admin", typing: null })] });
+    expect(view).toEqual({ available: true, stamp: expect.any(String), others: [expect.objectContaining({ userId: f.admin.id, name: "Ada Admin", typing: null })] });
     const forAdmin = await getPresence(f.adminCtx, ticket.id, t0 + 2000);
     expect(forAdmin.others).toEqual([expect.objectContaining({ userId: f.agent.id, name: "Ben Agent", typing: "reply" })]);
     // Ohne Herzschlag gilt der Kollege nach 40 s als gegangen.
@@ -57,7 +57,7 @@ describe("Anwesenheit im Ticket", () => {
     expect((await callRoute(presencePost, f.restricted, { method: "POST", body: { typing: null }, params: { id: ticket.id } })).status).toBe(404);
     expect((await callRoute(presencePost, f.agent, { method: "POST", body: { typing: "schreibt" }, params: { id: ticket.id } })).status).toBe(400);
     const ok = await callRoute(presenceGet, f.agent, { params: { id: String(ticket.number) } });
-    expect(ok.json).toEqual({ available: true, others: [] });
+    expect(ok.json).toEqual({ available: true, stamp: expect.any(String), others: [] });
 
     const previous = process.env.REDIS_URL;
     try {
@@ -66,7 +66,7 @@ describe("Anwesenheit im Ticket", () => {
       resetEnvCache();
       const down = await callRoute(presencePost, f.agent, { method: "POST", body: { typing: "reply" }, params: { id: ticket.id } });
       expect(down.status).toBe(200);
-      expect(down.json).toEqual({ available: false, others: [] });
+      expect(down.json).toEqual({ available: false, stamp: expect.any(String), others: [] });
     } finally {
       await disconnectRedis();
       process.env.REDIS_URL = previous;
