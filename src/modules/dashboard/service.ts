@@ -1,3 +1,4 @@
+import type { Prisma } from "@/generated/prisma/client";
 import type { TicketPriority } from "@/generated/prisma/enums";
 import type { Ctx } from "@/lib/context";
 import { addDays, businessDay, startOfBusinessDay } from "@/lib/dates";
@@ -101,8 +102,9 @@ export async function getDashboard(ctx: Ctx, now: Date = new Date()) {
 export type ResolutionBreakdown = { total: number; withoutCode: number; items: { id: string; name: string; count: number }[] };
 
 /** Gelöste Tickets nach Lösungsart (docs/LOESUNG.md) – absteigend, ohne Lösungsart gesondert gezählt. */
-async function resolutionBreakdown(where: object): Promise<ResolutionBreakdown> {
-  const rows: { resolutionCodeId: string | null; _count: { _all: number } }[] = await prisma.ticket.groupBy({ by: ["resolutionCodeId"], where, _count: { _all: true } });
+async function resolutionBreakdown(where: Prisma.TicketWhereInput): Promise<ResolutionBreakdown> {
+  const grouped = await prisma.ticket.groupBy({ by: ["resolutionCodeId"], where, _count: { _all: true } });
+  const rows = grouped.map((r) => ({ resolutionCodeId: r.resolutionCodeId as string | null, _count: { _all: r._count._all } }));
   const ids = rows.map((r) => r.resolutionCodeId).filter((id): id is string => Boolean(id));
   const codes: { id: string; name: string }[] = ids.length ? await prisma.resolutionCode.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : [];
   const items = rows
