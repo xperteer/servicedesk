@@ -5,7 +5,7 @@ import * as React from "react";
 import { StatusBadge } from "@/components/common/badges";
 import { ErrorNote, Skeleton } from "@/components/ui/misc";
 import { useDashboard } from "@/lib/client/dashboard";
-import { DashboardError, DashboardSkeleton, PriorityPanel, SatisfactionPanel, TicketListPanel, TrendPanel } from "./dashboard-panels";
+import { DashboardError, DashboardSkeleton, PriorityPanel, ResolutionPanel, SatisfactionPanel, TicketListPanel, TrendPanel } from "./dashboard-panels";
 import { useMeta, useTickets, useViews, type TicketListItemDto, type ViewDto } from "@/lib/client/queries";
 import { formatRelative } from "@/lib/format";
 import { ACTIVE_STATUSES } from "@/lib/labels";
@@ -92,7 +92,7 @@ export function HomeScreen() {
             <PriorityPanel data={dashboard.data} />
             <SatisfactionPanel data={dashboard.data} />
           </div>
-          <div className="grid gap-4 lg:grid-cols-3">
+          <div className={cn("grid gap-4", dashboard.data.resolutions ? "md:grid-cols-2 xl:grid-cols-4" : "lg:grid-cols-3")}>
             <TicketListPanel
               title="Neue Kundenantworten"
               description={dashboard.data.customerReplies.count > 0 ? `${dashboard.data.customerReplies.count} eigene Tickets warten auf Ihre Antwort` : "auf Ihre Tickets"}
@@ -110,6 +110,7 @@ export function HomeScreen() {
               empty="Nichts überfällig oder heute fällig."
               now={now}
             />
+            <ResolutionPanel data={dashboard.data} />
           </div>
         </>
       ) : null}

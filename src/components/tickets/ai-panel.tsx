@@ -335,7 +335,14 @@ export function SimilarPanel({ ticket }: { ticket: TicketDto }) {
                     <StatusBadge status={item.status} />
                   </span>
                   {!item.sameCustomer ? <span className="block text-[11px] text-ink-3">anderer Kunde: {item.organizationName}</span> : null}
-                  {item.snippet ? <Snippet text={item.snippet} /> : null}
+                  {item.resolution ? (
+                    <span className="mt-1 block rounded border-l-2 border-ok bg-ok-soft/60 px-2 py-1 text-[12px] text-ink-2" data-testid="similar-resolution">
+                      <span className="font-medium text-ok">Lösung{item.resolution.code ? ` · ${item.resolution.code}` : ""}</span>
+                      {item.resolution.text ? <span className="line-clamp-3 block whitespace-pre-line">{item.resolution.text}</span> : null}
+                    </span>
+                  ) : item.snippet ? (
+                    <Snippet text={item.snippet} />
+                  ) : null}
                 </Link>
               </li>
             ) : (

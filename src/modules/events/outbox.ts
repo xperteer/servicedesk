@@ -11,7 +11,8 @@ export type DomainEvent = (
   | { type: "ticket.created"; ticketId: string; organizationId: string }
   | { type: "ticket.updated"; ticketId: string; organizationId: string; fields: string[] }
   | { type: "ticket.assigned"; ticketId: string; organizationId: string; assigneeId: string | null; actorUserId: string | null }
-  | { type: "ticket.status_changed"; ticketId: string; organizationId: string; from: string; to: string }
+  /** `by`: wer den Status geändert hat (ActorType) – z. B. keine Lösungsmeldung, wenn der Kunde selbst gelöst hat. */
+  | { type: "ticket.status_changed"; ticketId: string; organizationId: string; from: string; to: string; by?: string }
   | { type: "ticket.merged"; ticketId: string; organizationId: string; intoTicketId: string }
   | { type: "comment.created"; ticketId: string; organizationId: string; commentId: string; visibility: "PUBLIC" | "INTERNAL"; authorType: "AGENT" | "CONTACT" | "SYSTEM" | "THIRD_PARTY" }
   | { type: "time_entry.created"; ticketId: string; organizationId: string; timeEntryId: string }

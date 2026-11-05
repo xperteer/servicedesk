@@ -96,14 +96,15 @@ export const SURVEY_SKIP_LABEL: Record<SurveySkipReason, string> = {
  * Ansprechpartner; PORTAL (der Kunde hat selbst „Problem gelöst“ gewählt) nicht.
  */
 export function surveySkipReason(
-  input: { enabled: boolean; ticket: SurveyTicketFacts; hasSurvey: boolean; recentEmailSurvey: boolean },
+  input: { enabled: boolean; ticket: SurveyTicketFacts; hasSurvey: boolean; recentEmailSurvey: boolean; acceptClosed?: boolean },
   channel: "EMAIL" | "PORTAL",
 ): SurveySkipReason | null {
   const t = input.ticket;
   if (!input.enabled) return "disabled";
   if (t.deletedAt) return "trash";
   if (t.mergedIntoId) return "merged";
-  if (t.status !== "SOLVED") return "not_solved";
+  // Verzögerte Umfrage: Ein inzwischen automatisch geschlossenes Ticket war gelöst – die Umfrage gilt weiter.
+  if (t.status !== "SOLVED" && !(input.acceptClosed && t.status === "CLOSED")) return "not_solved";
   if (EXCLUDED_CHANNELS.has(String(t.channel))) return "channel";
   if (input.hasSurvey) return "already_surveyed";
   if (!t.organization.isActive || t.organization.surveyOptOut) return "organization_excluded";

@@ -18,6 +18,7 @@ import { formatDateTime, fromLocalInputValue, toLocalInputValue } from "@/lib/fo
 import { CHANNEL_LABEL, LINK_LABEL, LINK_LABEL_INVERSE, PORTAL_PRIORITY_LABEL, PRIORITY_LABEL, PRIORITY_ORDER, STATUS_LABEL, STATUS_ORDER } from "@/lib/labels";
 import { parseRecipientInput } from "@/lib/mail-ui";
 import { toast } from "sonner";
+import { ResolutionSection, useResolutionGuard } from "./resolution";
 
 const USER_CHANNELS: readonly TicketChannel[] = ["MANUAL", "PHONE", "EMAIL"];
 type UserChannel = "MANUAL" | "PHONE" | "EMAIL";
@@ -79,6 +80,7 @@ export function TicketProperties({ ticket, onLink }: { ticket: TicketDto; onLink
   const closed = ticket.status === "CLOSED" || deleted;
   const confirm = useConfirm();
   const patch = (changes: Parameters<typeof update.mutate>[0]) => update.mutate(changes);
+  const resolutionGuard = useResolutionGuard(ticket);
   /** Ergänzt den aktuell gesetzten Wert, falls er (z. B. weil inzwischen deaktiviert) nicht mehr zur Auswahl steht. */
   const withCurrent = <T extends { value: string }>(options: T[], current: T | null): T[] => (current && !options.some((o) => o.value === current.value) ? [...options, current] : options);
 
@@ -131,7 +133,10 @@ export function TicketProperties({ ticket, onLink }: { ticket: TicketDto; onLink
               if (!v || v === ticket.status) return;
               // „Geschlossen“ ist endgültig – einzige Statusänderung mit Rückfrage.
               if (v === "CLOSED" && !(await confirm(CLOSE_TICKET_CONFIRM()))) return;
-              patch({ status: v as TicketStatus });
+              // Pflicht beim Lösen: erst die Lösung erfassen, dann beides zusammen speichern.
+              const resolution = await resolutionGuard.guard(v as TicketStatus);
+              if (!resolution) return;
+              patch({ ...resolution, status: v as TicketStatus });
             }}
             renderValue={() => <StatusBadge status={ticket.status} />}
           />
@@ -295,6 +300,9 @@ export function TicketProperties({ ticket, onLink }: { ticket: TicketDto; onLink
           <DateTimeField label="Fällig am" value={ticket.dueAt} disabled={closed} onCommit={(iso) => patch({ dueAt: iso })} />
         </Row>
       </section>
+      {resolutionGuard.dialog}
+
+      <ResolutionSection ticket={ticket} disabled={closed} onPatch={patch} />
 
       {ticket.survey ? (
         <section aria-labelledby="survey-title" data-ticket-survey>

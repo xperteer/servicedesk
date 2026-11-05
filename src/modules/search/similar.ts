@@ -15,7 +15,19 @@ import { hybridSearch, type HybridHit } from "./hybrid";
  */
 
 export type SimilarItem =
-  | { kind: "ticket"; id: string; number: number; subject: string; status: TicketStatus; organizationName: string; sameCustomer: boolean; snippet: string | null; semantic: boolean }
+  | {
+      kind: "ticket";
+      id: string;
+      number: number;
+      subject: string;
+      status: TicketStatus;
+      organizationName: string;
+      sameCustomer: boolean;
+      snippet: string | null;
+      semantic: boolean;
+      /** Erfasste Lösung des Tickets (docs/LOESUNG.md), falls vorhanden. */
+      resolution: { code: string | null; text: string | null } | null;
+    }
   | { kind: "article"; id: string; number: number; title: string; organizationName: string | null; snippet: string | null; semantic: boolean };
 
 export async function similarForTicket(ctx: Ctx, ref: string, limit = 5): Promise<{ items: SimilarItem[]; semantic: boolean }> {
@@ -41,7 +53,7 @@ export async function describeHits(hits: HybridHit[], currentOrganizationId: str
   const articleIds = hits.filter((h) => h.kind === "article").map((h) => h.id);
   const [tickets, articles] = await Promise.all([
     ticketIds.length
-      ? prisma.ticket.findMany({ where: { id: { in: ticketIds } }, select: { id: true, number: true, subject: true, status: true, description: true, organizationId: true, organization: { select: { name: true } } } })
+      ? prisma.ticket.findMany({ where: { id: { in: ticketIds } }, select: { id: true, number: true, subject: true, status: true, description: true, organizationId: true, resolution: true, resolutionCode: { select: { name: true } }, organization: { select: { name: true } } } })
       : Promise.resolve([]),
     articleIds.length ? prisma.knowledgeArticle.findMany({ where: { id: { in: articleIds } }, select: { id: true, number: true, title: true, bodyText: true, organization: { select: { name: true } } } }) : Promise.resolve([]),
   ]);
@@ -49,7 +61,20 @@ export async function describeHits(hits: HybridHit[], currentOrganizationId: str
     if (hit.kind === "ticket") {
       const t = tickets.find((x) => x.id === hit.id);
       return t
-        ? [{ kind: "ticket", id: t.id, number: t.number, subject: t.subject, status: t.status, organizationName: t.organization.name, sameCustomer: t.organizationId === currentOrganizationId, snippet: hit.snippet ?? t.description.slice(0, 160), semantic: hit.viaVector }]
+        ? [
+            {
+              kind: "ticket",
+              id: t.id,
+              number: t.number,
+              subject: t.subject,
+              status: t.status,
+              organizationName: t.organization.name,
+              sameCustomer: t.organizationId === currentOrganizationId,
+              snippet: hit.snippet ?? t.description.slice(0, 160),
+              semantic: hit.viaVector,
+              resolution: t.resolution || t.resolutionCode ? { code: t.resolutionCode?.name ?? null, text: t.resolution ? t.resolution.slice(0, 400) : null } : null,
+            },
+          ]
         : [];
     }
     const a = articles.find((x) => x.id === hit.id);

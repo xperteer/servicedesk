@@ -32,6 +32,7 @@ import type { CommentKind, CreateCommentInput } from "@/modules/tickets/schemas"
 import { AttachButton, AttachmentList, PendingFileChips, type PendingFile } from "./attachments";
 import { CopilotDraftButton, DraftInfo, RewriteMenu } from "./copilot";
 import { ForwardComposer } from "./forward-composer";
+import { useResolutionGuard } from "./resolution";
 import type { TypingKind } from "./presence";
 import { ScheduleDialog, ScheduledReplyCard, type ScheduledDraft } from "./scheduled-reply";
 
@@ -527,6 +528,7 @@ export const Composer = React.forwardRef<
   const [signatureOpen, setSignatureOpen] = React.useState(false);
   const editorRef = React.useRef<RichTextEditorHandle>(null);
   const [editorKey, setEditorKey] = React.useState(0);
+  const resolutionGuard = useResolutionGuard(ticket);
   const toRef = React.useRef<RecipientFieldHandle>(null);
   const ccRef = React.useRef<RecipientFieldHandle>(null);
   const addComment = useAddComment(ticket.number);
@@ -775,9 +777,23 @@ export const Composer = React.forwardRef<
     });
   }
 
-  function send(setStatus?: TicketStatus) {
+  async function send(setStatus?: TicketStatus) {
     const payload = buildPayload(setStatus);
     if (!payload) return;
+    // „Senden als Gelöst“ mit Pflicht zur Lösung: erst die Lösung erfassen und speichern, dann senden.
+    if (setStatus) {
+      const resolution = await resolutionGuard.guard(setStatus);
+      if (!resolution) return;
+      if (Object.keys(resolution).length > 0) {
+        try {
+          await apiFetch(`/api/v1/tickets/${ticket.number}`, { method: "PATCH", body: resolution });
+          invalidateTicket(qc, ticket.number);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Die Lösung konnte nicht gespeichert werden.");
+          return;
+        }
+      }
+    }
     submit(kind === "PUBLIC_REPLY" && draft?.startedAt ? { ...payload, composeStartedAt: draft.startedAt } : payload);
   }
 
@@ -858,6 +874,7 @@ export const Composer = React.forwardRef<
   return (
     // Smartphone: höchstens drei Viertel der Höhe – der Rest gehört dem Verlauf; bei wenig Platz scrollt der Editorbereich.
     <div className="shrink-0 border-t border-line bg-surface px-4 pt-2.5 pb-3 max-md:max-h-[75%] max-md:overflow-y-auto max-md:overscroll-contain max-sm:px-3 max-sm:pt-2 max-sm:pb-2">
+      {resolutionGuard.dialog}
       {phone && !forwarding ? (
         // Griff: antippen oder nach unten wischen klappt den Editor ein (der Entwurf bleibt erhalten).
         <button
@@ -946,7 +963,7 @@ export const Composer = React.forwardRef<
                 <span className="pt-1.5 text-[12px] text-ink-3">An</span>
                 {/* Auf schmalen Bildschirmen rückt „CC hinzufügen“ unter das Feld, damit die Adresse lesbar bleibt. */}
                 <div className="flex min-w-0 flex-wrap items-start gap-x-2">
-                  <RecipientField ref={toRef} label="An" value={to} onChange={setTo} suggestions={suggestions} exclude={cc} mailbox={info.mailbox} max={info.limits.to} placeholder="E-Mail-Adresse des Empfängers" onSubmit={() => send()} className="flex-[1_1_16rem]" />
+                  <RecipientField ref={toRef} label="An" value={to} onChange={setTo} suggestions={suggestions} exclude={cc} mailbox={info.mailbox} max={info.limits.to} placeholder="E-Mail-Adresse des Empfängers" onSubmit={() => void send()} className="flex-[1_1_16rem]" />
                   {!showCc ? (
                     <button
                       type="button"
@@ -963,7 +980,7 @@ export const Composer = React.forwardRef<
                 {showCc ? (
                   <>
                     <span className="pt-1.5 text-[12px] text-ink-3">CC</span>
-                    <RecipientField ref={ccRef} label="CC" value={cc} onChange={setCc} suggestions={suggestions} exclude={to} mailbox={info.mailbox} max={info.limits.cc} placeholder="Weitere Empfänger in Kopie" onSubmit={() => send()} />
+                    <RecipientField ref={ccRef} label="CC" value={cc} onChange={setCc} suggestions={suggestions} exclude={to} mailbox={info.mailbox} max={info.limits.cc} placeholder="Weitere Empfänger in Kopie" onSubmit={() => void send()} />
                   </>
                 ) : null}
                 <span className="pt-0.5 text-[12px] text-ink-3">Betreff</span>
@@ -1026,7 +1043,7 @@ export const Composer = React.forwardRef<
           initialHtml={draft?.html ?? ""}
           placeholder={mode.placeholder}
           onChange={onChange}
-          onSubmit={() => send()}
+          onSubmit={() => void send()}
           minHeight={84}
           mentionCandidates={internal ? (mentionable.data ?? []) : null}
           toolbarExtra={
@@ -1050,7 +1067,7 @@ export const Composer = React.forwardRef<
             <>
               <AttachButton onFiles={upload} />
               <div className="flex">
-                <Button variant={internal ? "note" : "primary"} size="sm" disabled={!canSend} onClick={() => send()} className={cn(!closed && "rounded-r-none")} title={submitTitle}>
+                <Button variant={internal ? "note" : "primary"} size="sm" disabled={!canSend} onClick={() => void send()} className={cn(!closed && "rounded-r-none")} title={submitTitle}>
                   {addComment.isPending ? "Wird gespeichert …" : submitLabel}
                 </Button>
                 {!closed ? (
@@ -1063,7 +1080,7 @@ export const Composer = React.forwardRef<
                     <DropdownMenuContent align="end">
                       <DropdownMenuLabel>Speichern und Status setzen</DropdownMenuLabel>
                       {SUBMIT_AS.map((s) => (
-                        <DropdownMenuItem key={s} onSelect={() => send(s)}>
+                        <DropdownMenuItem key={s} onSelect={() => void send(s)}>
                           {submitLabel} als „{STATUS_LABEL[s]}“
                         </DropdownMenuItem>
                       ))}

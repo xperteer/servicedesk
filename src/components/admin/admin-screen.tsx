@@ -32,6 +32,7 @@ import { AutoClosePanel } from "./rules-presets";
 import { MacroManager } from "@/components/tickets/macro-picker";
 import { MonitoringTab } from "./monitoring-admin";
 import { McpTab } from "./mcp-admin";
+import { ResolutionCodesTab } from "./resolution-admin";
 import { bodyRow, headRow, Panel, th, useAdminList, useSave } from "./shared";
 
 const euro = (cents: number | null | undefined) => (cents == null ? "" : (cents / 100).toFixed(2).replace(".", ","));
@@ -611,6 +612,7 @@ function RulesWithSettings() {
 const TABS = [
   { key: "users", label: "Benutzer", component: UsersTab },
   { key: "categories", label: "Kategorien", component: CategoriesTab },
+  { key: "resolution-codes", label: "Lösungsarten", component: ResolutionCodesTab },
   { key: "service-types", label: "Leistungsarten", component: ServiceTypesTab },
   { key: "sla", label: "SLA", component: SlaTab },
   { key: "rules", label: "Regeln", component: RulesWithSettings },

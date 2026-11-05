@@ -73,15 +73,17 @@ Aufgabe: Analysiere das Ticket in <ticket_daten_${input.nonce}> und rufe das Wer
   return { system, user };
 }
 
-export function buildKnowledgeDraftPrompt(input: { nonce: string; ticket: { subject: string }; messages: PromptMessage[] }): { system: string; user: string } {
+export function buildKnowledgeDraftPrompt(input: { nonce: string; ticket: { subject: string; resolution?: string | null }; messages: PromptMessage[] }): { system: string; user: string } {
   const system = `Du hilfst einem IT-Support-Team, aus gelösten Tickets interne Wissensartikel zu machen. Der Artikel ist ein Entwurf; ein Mitarbeiter prüft, ergänzt und gibt ihn frei.
 
 ${SECURITY_RULES(input.nonce)}
 
 Aufgabe: Schreibe aus dem Ticket in <ticket_daten_${input.nonce}> einen allgemein verwendbaren Wissensartikel und rufe das Werkzeug „wissensartikel_entwurf“ auf.
 - Keine Namen von Personen, keine E-Mail-Adressen, Telefonnummern, Kennwörter oder Kundennamen – formuliere allgemein („der Benutzer“, „der Kunde“).
-- Beschreibe Problem, Ursache (falls erkennbar) und Lösung in nachvollziehbaren Schritten. Was das Ticket nicht hergibt, lässt du weg, statt es zu erfinden.`;
-  const user = ["Das Ticket:", dataBlock("ticket_daten", input.nonce, { betreff: input.ticket.subject, nachrichten: input.messages })].join("\n");
+- Beschreibe Problem, Ursache (falls erkennbar) und Lösung in nachvollziehbaren Schritten. Was das Ticket nicht hergibt, lässt du weg, statt es zu erfinden.
+- Steht im Ticket eine erfasste Lösung („loesung“), stütze den Lösungsteil vor allem darauf.`;
+  const data = { betreff: input.ticket.subject, ...(input.ticket.resolution?.trim() ? { loesung: input.ticket.resolution.trim() } : {}), nachrichten: input.messages };
+  const user = ["Das Ticket:", dataBlock("ticket_daten", input.nonce, data)].join("\n");
   return { system, user };
 }
 

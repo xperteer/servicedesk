@@ -529,6 +529,12 @@ model Ticket {
   subject        String
   /// Klartext der ursprünglichen Anfrage (die Anfrage ist zusätzlich die erste Nachricht).
   description    String
+  /// Lösung (docs/LOESUNG.md): Lösungsart aus der Verwaltung und Beschreibung als Klartext – intern; je nach Einstellung
+  /// Teil der Lösungsmeldung an den Kunden.
+  resolutionCodeId String?
+  resolution       String?
+  /// Verzögerte Zufriedenheitsumfrage: ab diesem Zeitpunkt merkt der Worker die Umfrage vor (null: keine ausstehend).
+  surveyDueAt      DateTime?
   organizationId String
   contactId      String?
   assigneeId     String?
@@ -592,6 +598,7 @@ model Ticket {
   assignee     User?            @relation("TicketAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
   createdBy    User?            @relation("TicketCreator", fields: [createdById], references: [id], onDelete: SetNull)
   category     Category?        @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  resolutionCode ResolutionCode? @relation(fields: [resolutionCodeId], references: [id], onDelete: SetNull)
   slaPolicy    SlaPolicy?       @relation(fields: [slaPolicyId], references: [id], onDelete: SetNull)
   mergedInto   Ticket?          @relation("TicketMerge", fields: [mergedIntoId], references: [id], onDelete: SetNull)
   mergedFrom   Ticket[]         @relation("TicketMerge")
@@ -624,6 +631,8 @@ model Ticket {
   @@index([deletedAt])
   @@index([organizationId, createdAt])
   @@index([solvedAt])
+  @@index([surveyDueAt])
+  @@index([resolutionCodeId])
   @@index([firstRespondedAt])
 }
 
@@ -1452,6 +1461,8 @@ enum AiPurpose {
   SIGNATURE_LEARN
   /// Text in einem Bild (Screenshot) erkennen – auf Knopfdruck am Anhang.
   ATTACHMENT_OCR
+  /// Lösung eines Tickets aus dem Verlauf vorschlagen („Vorschlag mit KI“ beim Lösen).
+  RESOLUTION_SUGGEST
 }
 
 enum AiCallStatus {
@@ -1899,6 +1910,8 @@ model SurveySettings {
   enabled      Boolean  @default(false)
   /// Höchstens eine Umfrage per E-Mail je Ansprechpartner in so vielen Tagen.
   intervalDays Int      @default(14)
+  /// So viele Stunden nach dem Lösen geht die Umfrage hinaus (0 = sofort).
+  delayHours   Int      @default(0)
   /// Bereinigtes HTML des Einleitungstextes; Platzhalter {{ticket.number}}, {{ticket.subject}}, {{contact.name}}.
   bodyHtml     String?
   /// Englische Fassung des Einleitungstextes (optional; ohne sie erhalten englischsprachige Ansprechpartner die deutsche).
@@ -2172,5 +2185,34 @@ model ApiToken {
 model TicketSettings {
   id                       String   @id @default("default")
   autoCloseSolvedAfterDays Int?
+  /// Was beim Lösen durch einen Mitarbeiter ausgefüllt sein muss (Regeln und Kundenportal sind ausgenommen).
+  resolutionRequirement    ResolutionRequirement @default(OFF)
+  /// Lösungsmeldung: E-Mail an den Ansprechpartner, sobald ein Ticket gelöst ist (docs/LOESUNG.md).
+  solvedNoticeEnabled           Boolean @default(false)
+  /// Die Lösung (Beschreibung) steht in der Lösungsmeldung (Platzhalter {{ticket.resolution}}).
+  solvedNoticeIncludeResolution Boolean @default(true)
+  solvedNoticeHtml              String?
+  solvedNoticeHtmlEn            String?
   updatedAt                DateTime @updatedAt
+}
+
+enum ResolutionRequirement {
+  /// Keine Pflicht.
+  OFF
+  /// Lösungsart muss gewählt sein.
+  CODE
+  /// Lösungsart und Beschreibung müssen ausgefüllt sein.
+  BOTH
+}
+
+/// Lösungsart (Verwaltung → Lösungsarten), z. B. „Bedienung/Schulung“, „Fehler behoben“ – für Auswertung und Lösungsmeldung.
+model ResolutionCode {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tickets Ticket[]
 }
