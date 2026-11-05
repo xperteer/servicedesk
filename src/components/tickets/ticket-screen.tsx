@@ -1,5 +1,6 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { Activity, BookPlus, CopyPlus, Eye, EyeOff, GitMerge, Link2, MoreHorizontal, PanelRight, RotateCcw, SlidersHorizontal, Trash2, Zap } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -15,7 +16,7 @@ import { useHotkeys } from "@/lib/client/hotkeys";
 import { useKnowledgeDraft } from "@/lib/client/ai";
 import { MACRO_EVENT, useApplyMacro, type MacroApplyDto, type MacroEventDetail } from "@/lib/client/automation";
 import { useTicketMail } from "@/lib/client/mail";
-import { useCan, useMeta, useTicket, useTimeline, useUpdateTicket, type TicketDto } from "@/lib/client/queries";
+import { invalidateTicket, useCan, useMeta, useTicket, useTimeline, useUpdateTicket, type TicketDto } from "@/lib/client/queries";
 import { useWorkspace } from "@/lib/client/store";
 import { useDeleteTicket, usePurgeTicket, useRestoreTicket } from "@/lib/client/trash";
 import { BELOW_LG_MEDIA_QUERY, PHONE_MEDIA_QUERY, useMediaQuery } from "@/lib/client/viewport";
@@ -220,6 +221,16 @@ export function TicketScreen({ number }: { number: number }) {
   // Anwesenheit (Kollisionserkennung): wer das Ticket außerdem geöffnet hat bzw. gerade schreibt – nur Information.
   const [typing, setTyping] = React.useState<TypingKind>(null);
   const presence = useTicketPresence(number, typing, Boolean(ticket.data && !ticket.data.deletedAt));
+  // Live: Ändert sich der Stand des Tickets (neue Nachricht, geänderte Felder), Ticket und Verlauf neu laden –
+  // dieselbe Abfrage wie die Anwesenheit (alle 10 s), ohne Neuladen der Seite.
+  const liveQc = useQueryClient();
+  const lastStamp = React.useRef<string | null>(null);
+  const stamp = presence?.stamp ?? null;
+  React.useEffect(() => {
+    if (!stamp) return;
+    if (lastStamp.current !== null && lastStamp.current !== stamp) invalidateTicket(liveQc, number);
+    lastStamp.current = stamp;
+  }, [stamp, number, liveQc]);
   const timeRef = React.useRef<TimePanelHandle>(null);
   const [linkOpen, setLinkOpen] = React.useState(false);
   const [mergeOpen, setMergeOpen] = React.useState(false);

@@ -24,15 +24,27 @@ export const presenceSchema = z.object({
 
 type Entry = { name: string; typing: "reply" | "note" | null; since: string };
 
-export type PresenceView = { available: boolean; others: { userId: string; name: string; typing: "reply" | "note" | null; since: string }[] };
+/**
+ * `stamp`: Stand des Tickets (letzte Änderung bzw. jüngste Nachricht). Ändert er sich, lädt das offene Ticket neu –
+ * so erscheinen Antworten anderer ohne Neuladen der Seite, mit derselben Abfrage wie die Anwesenheit (alle 10 s).
+ */
+export type PresenceView = { available: boolean; others: { userId: string; name: string; typing: "reply" | "note" | null; since: string }[]; stamp?: string | null };
 
 const keyOf = (ticketId: string) => `sd:presence:${ticketId}`;
 
-async function accessibleTicketId(ctx: Ctx, ref: string): Promise<string> {
+async function accessibleTicket(ctx: Ctx, ref: string): Promise<{ id: string; stamp: string }> {
   assertCan(ctx, "ticket.read");
-  const ticket = await prisma.ticket.findFirst({ where: { AND: [/^\d{1,9}$/.test(ref) ? { number: Number(ref) } : { id: ref }, orgScopeWhere(ctx)] }, select: { id: true } });
+  const ticket = await prisma.ticket.findFirst({
+    where: { AND: [/^\d{1,9}$/.test(ref) ? { number: Number(ref) } : { id: ref }, orgScopeWhere(ctx)] },
+    select: { id: true, updatedAt: true, comments: { orderBy: { createdAt: "desc" }, take: 1, select: { id: true, editedAt: true } } },
+  });
   if (!ticket) throw new NotFoundError("Ticket");
-  return ticket.id;
+  const last = ticket.comments[0];
+  return { id: ticket.id, stamp: [ticket.updatedAt.toISOString(), last?.id ?? "", last?.editedAt?.toISOString() ?? ""].join("|") };
+}
+
+async function accessibleTicketId(ctx: Ctx, ref: string): Promise<string> {
+  return (await accessibleTicket(ctx, ref)).id;
 }
 
 /** Andere Mitarbeiter, die das Ticket gerade geöffnet haben (ohne den Aufrufer). */
@@ -62,18 +74,18 @@ function unavailable(err: unknown): PresenceView {
 
 export async function getPresence(ctx: Ctx, ref: string, now = Date.now()): Promise<PresenceView> {
   const user = requireUser(ctx);
-  const ticketId = await accessibleTicketId(ctx, ref);
+  const { id: ticketId, stamp } = await accessibleTicket(ctx, ref);
   try {
-    return await readOthers(ticketId, user.id, now);
+    return { ...(await readOthers(ticketId, user.id, now)), stamp };
   } catch (err) {
-    return unavailable(err);
+    return { ...unavailable(err), stamp };
   }
 }
 
 /** Herzschlag: „ich bin hier“ (und ggf. „ich schreibe“) – liefert gleich die anderen Anwesenden. */
 export async function heartbeat(ctx: Ctx, ref: string, input: z.output<typeof presenceSchema>, now = Date.now()): Promise<PresenceView> {
   const user = requireUser(ctx);
-  const ticketId = await accessibleTicketId(ctx, ref);
+  const { id: ticketId, stamp } = await accessibleTicket(ctx, ref);
   try {
     const client = await redisReady();
     const key = keyOf(ticketId);
@@ -88,9 +100,9 @@ export async function heartbeat(ctx: Ctx, ref: string, input: z.output<typeof pr
       .pexpire(key, PRESENCE_TTL_MS * 2)
       .pexpire(`${key}:info`, PRESENCE_TTL_MS * 2)
       .exec();
-    return await readOthers(ticketId, user.id, now);
+    return { ...(await readOthers(ticketId, user.id, now)), stamp };
   } catch (err) {
-    return unavailable(err);
+    return { ...unavailable(err), stamp };
   }
 }
 

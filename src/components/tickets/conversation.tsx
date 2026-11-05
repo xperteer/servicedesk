@@ -126,7 +126,7 @@ function RuleMessage({ comment, ticketNumber, canWrite }: { comment: CommentDto;
   );
 }
 
-function Message({ comment, ticketNumber, canWrite, signatureRule, staffSignatureAnchor }: { comment: CommentDto; ticketNumber: number; canWrite: boolean; signatureRule: SignatureRule | null; staffSignatureAnchor: string | null }) {
+function Message({ comment, ticketNumber, canWrite, signatureRule, staffSignatureAnchor, fresh = false }: { comment: CommentDto; ticketNumber: number; canWrite: boolean; signatureRule: SignatureRule | null; staffSignatureAnchor: string | null; fresh?: boolean }) {
   const mail = comment.mail;
   if (comment.rule) return <RuleMessage comment={comment} ticketNumber={ticketNumber} canWrite={canWrite} />;
   if (comment.authorType === "SYSTEM" && comment.visibility === "PUBLIC") {
@@ -145,7 +145,7 @@ function Message({ comment, ticketNumber, canWrite, signatureRule, staffSignatur
       </li>
     );
   }
-  if (comment.forward) return <ForwardMessage comment={comment} ticketNumber={ticketNumber} canWrite={canWrite} staffSignatureAnchor={staffSignatureAnchor} />;
+  if (comment.forward) return <ForwardMessage comment={comment} ticketNumber={ticketNumber} canWrite={canWrite} staffSignatureAnchor={staffSignatureAnchor} fresh={fresh} />;
   const internal = comment.visibility === "INTERNAL";
   const fromCustomer = comment.authorType === "CONTACT";
   const byMail = mail?.direction === "INBOUND";
@@ -153,11 +153,12 @@ function Message({ comment, ticketNumber, canWrite, signatureRule, staffSignatur
   const documentedOnly = !internal && !fromCustomer && !mail;
   const kindLabel = internal ? "Interne Notiz" : fromCustomer ? "Nachricht vom Kunden" : "Öffentliche Antwort";
   return (
-    <li className="flex gap-3" data-visibility={comment.visibility} data-delivery={internal ? undefined : fromCustomer ? (byMail ? "mail" : "manual") : mail ? "mail" : "documented"}>
+    <li className={cn("flex gap-3", fresh && "sd-arrive")} data-comment-id={comment.id} data-fresh={fresh || undefined} data-visibility={comment.visibility} data-delivery={internal ? undefined : fromCustomer ? (byMail ? "mail" : "manual") : mail ? "mail" : "documented"}>
       <Avatar name={comment.authorName} src={comment.authorAvatarUrl} size={30} className="mt-0.5" />
       <article className={cn("min-w-0 flex-1 rounded-lg border px-3.5 py-2.5", internal ? "border-note-line bg-note" : "border-line bg-surface")} aria-label={`${kindLabel} von ${comment.authorName}`}>
         <header className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <span className="font-semibold">{comment.authorName}</span>
+          {fresh ? <NewBadge /> : null}
           {internal ? (
             <span className="inline-flex items-center gap-1 text-[12px] font-medium text-note-ink">
               <Lock className="size-3" /> Interne Notiz
@@ -213,13 +214,13 @@ function MailBody({ html, rule }: { html: string; rule: SignatureRule | null }) 
  * Weiterleitung an Dritte („Weitergeleitet an …“, mit Stand des Versands) bzw. Antwort eines Weiterleitungsempfängers
  * („Antwort von … (Weiterleitung)“). Beides ist intern – der Kunde sieht es nie; farblich wie interne Notizen abgesetzt.
  */
-function ForwardMessage({ comment, ticketNumber, canWrite, staffSignatureAnchor }: { comment: CommentDto; ticketNumber: number; canWrite: boolean; staffSignatureAnchor: string | null }) {
+function ForwardMessage({ comment, ticketNumber, canWrite, staffSignatureAnchor, fresh = false }: { comment: CommentDto; ticketNumber: number; canWrite: boolean; staffSignatureAnchor: string | null; fresh?: boolean }) {
   const mail = comment.mail;
   const forward = comment.forward!;
   const outgoing = forward.kind === "FORWARD";
   const heading = outgoing ? `Weitergeleitet an ${forward.label}` : `Antwort von ${forward.label} (Weiterleitung)`;
   return (
-    <li className="flex gap-3" data-visibility="INTERNAL" data-forward={forward.kind}>
+    <li className={cn("flex gap-3", fresh && "sd-arrive")} data-comment-id={comment.id} data-fresh={fresh || undefined} data-visibility="INTERNAL" data-forward={forward.kind}>
       {outgoing ? (
         <Avatar name={comment.authorName} src={comment.authorAvatarUrl} size={30} className="mt-0.5" />
       ) : (
@@ -353,7 +354,7 @@ export function Timeline({ timeline, loading, ticketNumber, readOnly = false, on
 
   const entries = React.useMemo(() => {
     if (!timeline) return [];
-    const all: ({ kind: "comment"; at: string; comment: CommentDto } | { kind: "event"; at: string; event: EventDto })[] = timeline.comments.map((comment) => ({ kind: "comment", at: comment.createdAt, comment }));
+    const all: TimelineEntry[] = timeline.comments.map((comment) => ({ kind: "comment", at: comment.createdAt, comment }));
     // Was eine Regel getan hat, steht immer im Verlauf – übrige Änderungen nur mit „Änderungen anzeigen“.
     const events = showEvents ? timeline.events : timeline.events.filter((event) => event.metadata?.source === "rule");
     all.push(...events.map((event) => ({ kind: "event" as const, at: event.at, event })));
@@ -381,17 +382,56 @@ export function Timeline({ timeline, loading, ticketNumber, readOnly = false, on
               <Checkbox checked={showEvents} onChange={(e) => setShowEvents(e.target.checked)} /> Änderungen anzeigen
             </label>
           </div>
-          <ol className="space-y-3.5">
-            {entries.map((entry) =>
-              entry.kind === "comment" ? <Message key={entry.comment.id} comment={entry.comment} ticketNumber={ticketNumber} canWrite={canWrite} signatureRule={signatureRule} staffSignatureAnchor={staffSignatureAnchor} /> : <EventLine key={entry.event.id} event={entry.event} />,
-            )}
-            {/* Geplante Antworten („Später senden“) stehen am Ende – sie sind noch keine Nachrichten. */}
-            {timeline?.scheduled.map((reply) => <ScheduledReplyCard key={reply.id} reply={reply} ticketNumber={ticketNumber} onEdit={onEditScheduled} readOnly={!canWrite} />)}
-          </ol>
+          {timeline ? (
+            <TimelineList timeline={timeline} entries={entries} ticketNumber={ticketNumber} canWrite={canWrite} signatureRule={signatureRule} staffSignatureAnchor={staffSignatureAnchor} onEditScheduled={onEditScheduled} />
+          ) : null}
         </>
       )}
       <div ref={endRef} />
     </div>
+  );
+}
+
+type TimelineEntry = { kind: "comment"; at: string; comment: CommentDto } | { kind: "event"; at: string; event: EventDto };
+
+/** „Neu“ an einer gerade eingetroffenen Nachricht. */
+function NewBadge() {
+  return <span className="sd-new-badge rounded-full bg-accent px-2 py-px text-[11px] font-semibold text-accent-ink">Neu</span>;
+}
+
+/**
+ * Liste des Verlaufs. Nachrichten anderer, die eintreffen, während das Ticket offen ist, erscheinen animiert und mit
+ * „Neu“; dazu ein Hinweis unten rechts. Grundlage: die beim Öffnen geladenen Nachrichten (alles danach ist neu).
+ */
+function TimelineList({ timeline, entries, ticketNumber, canWrite, signatureRule, staffSignatureAnchor, onEditScheduled }: { timeline: TimelineDto; entries: TimelineEntry[]; ticketNumber: number; canWrite: boolean; signatureRule: SignatureRule | null; staffSignatureAnchor: string | null; onEditScheduled?: (draft: ScheduledDraft) => void }) {
+  const meId = useMeta().data?.me.id;
+  const [initial] = React.useState(() => new Set(timeline.comments.map((c) => c.id)));
+  const announced = React.useRef(new Set<string>());
+  const isFresh = (c: CommentDto) => !initial.has(c.id) && c.authorUserId !== meId && c.authorType !== "SYSTEM";
+  React.useEffect(() => {
+    for (const c of timeline.comments) {
+      if (initial.has(c.id) || announced.current.has(c.id) || c.authorUserId === meId || c.authorType === "SYSTEM") continue;
+      announced.current.add(c.id);
+      const who = c.authorName;
+      toast(c.authorType === "CONTACT" ? `Neue Nachricht von ${who}` : c.visibility === "INTERNAL" ? `Neue Notiz von ${who}` : `Neue Antwort von ${who}`, {
+        description: `Ticket #${ticketNumber}`,
+        duration: 6000,
+        action: { label: "Anzeigen", onClick: () => document.querySelector(`[data-comment-id="${c.id}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" }) },
+      });
+    }
+  }, [timeline, initial, meId, ticketNumber]);
+  return (
+    <ol className="space-y-3.5">
+      {entries.map((entry) =>
+        entry.kind === "comment" ? (
+          <Message key={entry.comment.id} comment={entry.comment} ticketNumber={ticketNumber} canWrite={canWrite} signatureRule={signatureRule} staffSignatureAnchor={staffSignatureAnchor} fresh={isFresh(entry.comment)} />
+        ) : (
+          <EventLine key={entry.event.id} event={entry.event} />
+        ),
+      )}
+      {/* Geplante Antworten („Später senden“) stehen am Ende – sie sind noch keine Nachrichten. */}
+      {timeline.scheduled.map((reply) => <ScheduledReplyCard key={reply.id} reply={reply} ticketNumber={ticketNumber} onEdit={onEditScheduled} readOnly={!canWrite} />)}
+    </ol>
   );
 }
 

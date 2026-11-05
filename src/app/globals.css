@@ -413,3 +413,56 @@
     opacity: 0.6;
   }
 }
+
+/* Neue Nachricht im offenen Ticket (Live-Aktualisierung): fährt von unten ein, der Rahmen leuchtet kurz in der
+   Akzentfarbe auf und klingt ab; „Neu“ pulsiert zweimal. Läuft einmal, wenn die Nachricht erscheint. */
+@keyframes sd-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes sd-arrive-glow {
+  0%,
+  55% {
+    box-shadow:
+      0 0 0 2px var(--accent),
+      0 6px 24px -6px color-mix(in oklab, var(--accent) 55%, transparent);
+    background-color: color-mix(in oklab, var(--accent) 8%, var(--surface));
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+@keyframes sd-new-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.18);
+  }
+}
+.sd-arrive {
+  animation: sd-arrive 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.sd-arrive > article {
+  animation: sd-arrive-glow 4s ease-out both;
+}
+.sd-arrive .sd-new-badge {
+  display: inline-block;
+  animation: sd-new-pulse 0.6s ease-in-out 0.5s 2;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sd-arrive,
+  .sd-arrive .sd-new-badge {
+    animation: none;
+  }
+  .sd-arrive > article {
+    animation: sd-arrive-glow 4s linear both;
+  }
+}
