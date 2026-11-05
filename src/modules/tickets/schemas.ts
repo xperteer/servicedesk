@@ -5,6 +5,8 @@ import { normalizeAddress } from "@/modules/mail/addresses";
 /** Eingabe- und Filterschemata des Ticketmoduls – gemeinsam für API, Services und Oberfläche. */
 
 const id = z.string().min(1).max(64);
+/** Höchstlänge der Lösung (Beschreibung) eines Tickets. */
+export const RESOLUTION_MAX = 5000;
 const isoDate = z.iso.datetime({ offset: true });
 const tagName = z
   .string()
@@ -72,6 +74,9 @@ export const updateTicketSchema = z
     tags: z.array(tagName).max(20),
     /** Standard-CC-Empfänger für E-Mail-Antworten. */
     ccEmails: emailList(20),
+    /** Lösung: Lösungsart (Verwaltung → Lösungsarten) und Beschreibung als Klartext. */
+    resolutionCodeId: id.nullable(),
+    resolution: z.string().trim().max(RESOLUTION_MAX, `Die Lösung darf höchstens ${RESOLUTION_MAX} Zeichen haben.`).nullable(),
   })
   .partial();
 export type UpdateTicketInput = z.input<typeof updateTicketSchema>;

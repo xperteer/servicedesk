@@ -27,7 +27,7 @@ import { systemUpdateTicket } from "@/modules/tickets/service";
 import { processSlaRecompute } from "@/modules/tickets/holiday-service";
 import { processScheduledReplies } from "@/modules/tickets/scheduled";
 import { processTicketMetrics } from "@/modules/reports/metrics";
-import { logSurveySkip, queueSurveyForSolvedTicket } from "@/modules/survey/service";
+import { afterTicketSolved, processDueSurveys } from "@/modules/survey/solved-notice";
 import { processQuotaAlerts } from "@/modules/time/quota-alerts";
 import { purgeExpiredTickets } from "@/modules/tickets/trash";
 import { slaState } from "@/modules/tickets/sla";
@@ -84,11 +84,11 @@ const handlers: { [T in DomainEventType]?: Handler<T> } = {
   "mail.queued": async (event) => {
     await sendQueuedMail({ onlyMessageId: event.mailMessageId });
   },
-  // Zufriedenheitsumfrage (docs/AUSWERTUNG.md): Gelöst – gleich durch wen (Mitarbeiter, Regel, Kundenportal) – merkt die
-  // Umfrage-E-Mail vor, sofern eingeschaltet und zulässig. Der Versand folgt über `mail.queued`.
+  // Gelöst – gleich durch wen (Mitarbeiter, Regel, Kundenportal): Lösungsmeldung (docs/LOESUNG.md) und
+  // Zufriedenheitsumfrage (docs/AUSWERTUNG.md), sofort oder verzögert. Der Versand folgt über `mail.queued`.
   "ticket.status_changed": async (event) => {
     if (event.to !== "SOLVED") return;
-    logSurveySkip(event.ticketId, await queueSurveyForSolvedTicket(event.ticketId));
+    await afterTicketSolved(event.ticketId, event.by);
   },
 };
 
@@ -268,6 +268,7 @@ export const JOBS = {
   // „Später senden“: fällige geplante Antworten im Namen des Verfassers senden (pausiert, wenn der Kunde inzwischen schrieb).
   "replies.scheduled": { everyMs: 30_000, run: () => processScheduledReplies() },
   "followups.process": { everyMs: 60_000, run: () => processFollowUps() },
+  "survey.due": { everyMs: 5 * 60_000, run: () => processDueSurveys() },
   "due-dates.process": { everyMs: 60_000, run: () => processDueDates() },
   "sla.scan": { everyMs: 5 * 60_000, run: () => scanSla() },
   // Feiertage geändert (Verwaltung → SLA → Feiertage): Fristen offener Tickets einmal neu berechnen.

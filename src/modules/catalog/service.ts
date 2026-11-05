@@ -11,12 +11,13 @@ import { ROLE_PERMISSIONS } from "@/modules/auth/permissions";
 import { requestSlaRecompute } from "@/modules/tickets/holiday-service";
 import type { categorySchema, serviceTypeSchema, slaPolicySchema, updateCategorySchema, updateServiceTypeSchema } from "./schemas";
 import { invitationsAvailable } from "@/modules/invitations/service";
+import { activeResolutionCodes, resolutionRequirement } from "@/modules/tickets/resolution";
 
 /** Stammdaten für Formulare und Filter – einmal geladen, clientseitig gecacht. */
 export async function getMeta(ctx: Ctx) {
   const user = requireUser(ctx);
   const restricted = ctx.scope.kind === "restricted";
-  const [categories, serviceTypes, users, tags, organizations, slaPolicies, ai] = await Promise.all([
+  const [categories, serviceTypes, users, tags, organizations, slaPolicies, ai, resolutionCodes, requirement] = await Promise.all([
     prisma.category.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: "asc" }, { name: "asc" }], select: { id: true, name: true, color: true } }),
     prisma.serviceType.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: "asc" }, { name: "asc" }], select: { id: true, name: true, billableByDefault: true } }),
     prisma.user.findMany({ where: { isActive: true }, orderBy: { name: "asc" }, select: { id: true, name: true, email: true, avatarSha256: true } }),
@@ -33,6 +34,8 @@ export async function getMeta(ctx: Ctx) {
       : Promise.resolve([]),
     prisma.slaPolicy.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, isDefault: true } }),
     aiStatus(),
+    activeResolutionCodes(),
+    resolutionRequirement(),
   ]);
   return {
     me: { ...user, permissions: [...ROLE_PERMISSIONS[user.role]] },
@@ -43,6 +46,9 @@ export async function getMeta(ctx: Ctx) {
     tags: tags.map((t) => t.name),
     organizations,
     slaPolicies,
+    /** Lösungsarten (aktiv) und was beim Lösen ausgefüllt sein muss. */
+    resolutionCodes,
+    resolutionRequirement: requirement,
     /** Gelöschte Tickets bleiben so viele Tage im Papierkorb (TICKET_TRASH_RETENTION_DAYS). */
     trashRetentionDays: env().TICKET_TRASH_RETENTION_DAYS,
     /** KI (Phase 3): eingeschaltet, Sprachmodell bzw. semantische Suche nutzbar (ohne Kundenbezug geprüft). */

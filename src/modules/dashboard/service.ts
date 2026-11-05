@@ -8,7 +8,7 @@ import { assertCan, can, orgScopeWhere, requireUser } from "@/modules/auth/permi
 /**
  * Kennzahlen der Startseite, wie sie Helpdesk-Systeme (Freshdesk, Zendesk) zeigen: Eingang und Lösungen heute und in
  * den letzten sieben Tagen, offene Tickets nach Priorität, Fälligkeiten, eigene Wiedervorlagen, neue Kundenantworten
- * auf eigene Tickets und – mit dem Recht für Auswertungen – die Kundenzufriedenheit der letzten 30 Tage.
+ * auf eigene Tickets und – mit dem Recht für Auswertungen – die Kundenzufriedenheit und die Lösungsarten der letzten 30 Tage.
  * Alles im Kundenumfang des Benutzers; Papierkorb zählt nicht.
  */
 
@@ -84,6 +84,8 @@ export async function getDashboard(ctx: Ctx, now: Date = new Date()) {
       })()
     : null;
 
+  const resolutions = can(ctx, "report.read") ? await resolutionBreakdown({ ...scope, solvedAt: { gte: since30 } }) : null;
+
   return {
     today: { created: trend.at(-1)!.created, solved: trend.at(-1)!.solved, start: starts[days.length - 1]!.toISOString() },
     trend,
@@ -92,7 +94,23 @@ export async function getDashboard(ctx: Ctx, now: Date = new Date()) {
     followUps,
     customerReplies: { count: replyCount, items: replies },
     satisfaction,
+    resolutions,
   };
+}
+
+export type ResolutionBreakdown = { total: number; withoutCode: number; items: { id: string; name: string; count: number }[] };
+
+/** Gelöste Tickets nach Lösungsart (docs/LOESUNG.md) – absteigend, ohne Lösungsart gesondert gezählt. */
+async function resolutionBreakdown(where: object): Promise<ResolutionBreakdown> {
+  const rows: { resolutionCodeId: string | null; _count: { _all: number } }[] = await prisma.ticket.groupBy({ by: ["resolutionCodeId"], where, _count: { _all: true } });
+  const ids = rows.map((r) => r.resolutionCodeId).filter((id): id is string => Boolean(id));
+  const codes: { id: string; name: string }[] = ids.length ? await prisma.resolutionCode.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : [];
+  const items = rows
+    .filter((r) => r.resolutionCodeId)
+    .map((r) => ({ id: r.resolutionCodeId!, name: codes.find((c) => c.id === r.resolutionCodeId)?.name ?? "–", count: r._count._all }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "de"));
+  const withoutCode = rows.find((r) => !r.resolutionCodeId)?._count._all ?? 0;
+  return { total: items.reduce((a, i) => a + i.count, 0) + withoutCode, withoutCode, items };
 }
 
 /** Eigene Tickets, auf die der Kunde nach der letzten Antwort geschrieben hat (wie „Neue Nachricht“ in der Liste). */

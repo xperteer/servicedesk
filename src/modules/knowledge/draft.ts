@@ -28,13 +28,13 @@ export async function createKnowledgeDraftFromTicket(ctx: Ctx, ticketRef: string
   assertCan(ctx, "knowledge.write");
   assertCan(ctx, "ticket.read");
   const where = /^\d{1,9}$/.test(ticketRef) ? { number: Number(ticketRef) } : { id: ticketRef };
-  const ticket = await prisma.ticket.findFirst({ where: { AND: [where, orgScopeWhere(ctx)] }, select: { id: true, number: true, subject: true, organizationId: true, deletedAt: true } });
+  const ticket = await prisma.ticket.findFirst({ where: { AND: [where, orgScopeWhere(ctx)] }, select: { id: true, number: true, subject: true, resolution: true, organizationId: true, deletedAt: true } });
   if (!ticket) throw new NotFoundError("Ticket");
   assertNotInTrash(ticket);
   const messages = await publicTicketMessages(ticket.id, 100);
   if (messages.length === 0) throw new ValidationError("Das Ticket enthält keine öffentlichen Nachrichten.");
 
-  const prompt = buildKnowledgeDraftPrompt({ nonce: newNonce(), ticket: { subject: ticket.subject }, messages: promptMessages(messages) });
+  const prompt = buildKnowledgeDraftPrompt({ nonce: newNonce(), ticket: { subject: ticket.subject, resolution: ticket.resolution }, messages: promptMessages(messages) });
   const result = await callLlmTool(
     { purpose: "KNOWLEDGE_DRAFT", organizationId: ticket.organizationId, ticketId: ticket.id, userId: ctx.user?.id ?? null },
     { system: prompt.system, user: prompt.user, maxTokens: 2500, tool: DRAFT_TOOL },

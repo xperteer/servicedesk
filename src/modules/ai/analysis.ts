@@ -205,6 +205,8 @@ export async function analysisContext(ticket: Pick<TicketForAi, "id" | "subject"
         id: true,
         number: true,
         subject: true,
+        resolution: true,
+        resolutionCode: { select: { name: true } },
         comments: { where: { visibility: "PUBLIC", authorType: { in: ["AGENT", "CONTACT"] } }, orderBy: { createdAt: "asc" }, select: { authorType: true, bodyText: true } },
       },
     }),
@@ -219,9 +221,11 @@ export async function analysisContext(ticket: Pick<TicketForAi, "id" | "subject"
     const t = tickets.find((x) => x.id === id);
     if (!t) continue;
     const request = t.comments[0]?.bodyText ?? "";
-    const resolution = [...t.comments].reverse().find((c) => c.authorType === "AGENT")?.bodyText ?? "";
+    const lastReply = [...t.comments].reverse().find((c) => c.authorType === "AGENT")?.bodyText ?? "";
     const ref = `T${t.number}`;
-    prompt.push({ ref, kind: "ticket", title: t.subject, text: `Anfrage: ${minimizeText(request, 600)}\nLetzte Antwort des Supports: ${minimizeText(resolution, 1200) || "–"}` });
+    // Erfasste Lösung (docs/LOESUNG.md) geht vor der letzten Antwort – sie ist kürzer und gezielter.
+    const solved = t.resolution?.trim() ? `Lösung${t.resolutionCode ? ` (${t.resolutionCode.name})` : ""}: ${minimizeText(t.resolution, 1200)}` : `Letzte Antwort des Supports: ${minimizeText(lastReply, 1200) || "–"}`;
+    prompt.push({ ref, kind: "ticket", title: t.subject, text: `Anfrage: ${minimizeText(request, 600)}\n${solved}` });
     stored.push({ ref, kind: "ticket", id: t.id, number: t.number, title: t.subject });
   }
   for (const id of articleIds) {

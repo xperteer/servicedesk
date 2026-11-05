@@ -36,7 +36,7 @@ type Tx = Prisma.TransactionClient;
 
 // ───────────────────────────── Einstellungen ─────────────────────────────
 
-export type SurveySettingsRow = { enabled: boolean; intervalDays: number; bodyHtml: string | null; bodyHtmlEn: string | null; tokenSecret: string };
+export type SurveySettingsRow = { enabled: boolean; intervalDays: number; delayHours: number; bodyHtml: string | null; bodyHtmlEn: string | null; tokenSecret: string };
 
 /** Einstellungen lesen; die Zeile (mit zufälligem Schlüssel) entsteht beim ersten Zugriff. */
 export async function loadSurveySettings(db: Db = prisma): Promise<SurveySettingsRow> {
@@ -67,6 +67,8 @@ export async function getSurveySettings(ctx: Ctx) {
   return {
     enabled: settings.enabled,
     intervalDays: settings.intervalDays,
+    /** Verzögerung nach dem Lösen (Stunden; einstellbar bei der Lösungsmeldung). */
+    delayHours: settings.delayHours,
     bodyHtml: settings.bodyHtml,
     /** Englische Fassung (optional; ohne sie erhalten englischsprachige Ansprechpartner die deutsche). */
     bodyHtmlEn: settings.bodyHtmlEn,
@@ -157,7 +159,7 @@ export type QueueSurveyResult = { queued: true; surveyId: string; mailMessageId:
  * Alle Bedingungen werden in der Transaktion mit dem aktuellen Stand geprüft – ein inzwischen wieder geöffnetes Ticket
  * erhält keine Umfrage. Höchstens eine Umfrage je Ticket (eindeutiger Index), auch bei wiederholter Verarbeitung.
  */
-export async function queueSurveyForSolvedTicket(ticketId: string, now = new Date()): Promise<QueueSurveyResult> {
+export async function queueSurveyForSolvedTicket(ticketId: string, now = new Date(), options: { acceptClosed?: boolean } = {}): Promise<QueueSurveyResult> {
   const settings = await loadSurveySettings();
   if (!settings.enabled) return { queued: false, reason: "disabled" };
   if (!mailConfig()) return { queued: false, reason: "mail_unavailable" };
@@ -170,7 +172,7 @@ export async function queueSurveyForSolvedTicket(ticketId: string, now = new Dat
       const recent = ticket.contactId
         ? await tx.satisfactionSurvey.count({ where: { contactId: ticket.contactId, channel: "EMAIL", sentAt: { gte: throttleSince(now, settings.intervalDays) } } })
         : 0;
-      const reason = surveySkipReason({ enabled: settings.enabled, ticket, hasSurvey: Boolean(ticket.survey), recentEmailSurvey: recent > 0 }, "EMAIL");
+      const reason = surveySkipReason({ enabled: settings.enabled, ticket, hasSurvey: Boolean(ticket.survey), recentEmailSurvey: recent > 0, acceptClosed: options.acceptClosed }, "EMAIL");
       if (reason) return { queued: false, reason } as const;
       const mailbox = await ensureMailbox(tx, now);
       if (!mailbox.isActive) return { queued: false, reason: "mail_unavailable" } as const;

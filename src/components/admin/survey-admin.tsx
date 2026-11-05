@@ -102,7 +102,10 @@ function SurveyEditor({ settings }: { settings: SurveySettingsDto }) {
         </Button>
       </div>
       <ul className="list-disc space-y-0.5 px-4 pt-3 pl-8 text-[12px] text-ink-2">
-        <li>Beim Status „Gelöst“ – egal ob durch einen Mitarbeiter, eine Regel oder den Kunden im Portal; höchstens eine Umfrage je Ticket.</li>
+        <li>
+          Beim Status „Gelöst“ – egal ob durch einen Mitarbeiter, eine Regel oder den Kunden im Portal; höchstens eine Umfrage je Ticket.{" "}
+          {settings.delayHours > 0 ? `Per E-Mail ${settings.delayHours} Stunden nach dem Lösen (einstellbar bei der Lösungsmeldung), sofern das Ticket dann noch gelöst ist.` : "Per E-Mail sofort (Verzögerung einstellbar bei der Lösungsmeldung)."}
+        </li>
         <li>Nur an den aktiven Ansprechpartner des Tickets mit E-Mail-Adresse; nicht für rein interne Tickets, nicht im Papierkorb und nicht für Kunden mit „Keine Zufriedenheitsumfragen“.</li>
         <li>
           Der Link gilt {settings.validDays} Tage. Ein Klick speichert noch nichts (E-Mail-Programme rufen Links vorab auf) – erst „Bewertung senden“. Die Bewertung lässt sich {settings.changeDays} Tage lang ändern.

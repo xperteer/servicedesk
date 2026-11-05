@@ -205,6 +205,9 @@ export const AUDIT_FIELD_LABEL: Record<string, string> = {
   category: "Kategorie",
   channel: "Kanal",
   ccEmails: "CC-Empfänger",
+  resolutionCodeId: "Lösungsart",
+  resolution: "Lösung",
+  resolutionRequirement: "Pflicht beim Lösen",
   // Kunden und Ansprechpartner
   name: "Name",
   customerNumber: "Kundennummer",
@@ -290,6 +293,7 @@ export const AI_PURPOSE_LABEL: Record<string, string> = {
   COPILOT_REWRITE: "Copilot: Umschreiben",
   SIGNATURE_LEARN: "Signatur lernen",
   ATTACHMENT_OCR: "Texterkennung (Bild)",
+  RESOLUTION_SUGGEST: "Lösungsvorschlag",
 };
 
 export const AI_PROVIDER_LABEL: Record<string, string> = { BEDROCK: "Amazon Bedrock", ANTHROPIC: "Anthropic API", AZURE_OPENAI: "Azure OpenAI" };

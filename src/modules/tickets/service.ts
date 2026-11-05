@@ -25,6 +25,7 @@ import { loadHolidayCalendar, withHolidays } from "./holiday-service";
 import { notifyMentions } from "./mentions";
 import { pauseScheduledRepliesForCustomerMessage } from "./scheduled-pause";
 import { listScheduledReplies } from "./scheduled-list";
+import { missingResolution, ResolutionRequiredError, resolutionRequiredFor, resolutionRequirement } from "./resolution";
 import { assertNotInTrash, purgeDate } from "./trash";
 import { ticketSurveyView } from "@/modules/survey/view";
 import type { bulkUpdateSchema, CommentKind, createCommentSchema, createTicketSchema, forwardTicketSchema, TicketFilter, TicketSortField, updateTicketSchema } from "./schemas";
@@ -95,6 +96,7 @@ const coreInclude = {
   contact: { select: { id: true, firstName: true, lastName: true } },
   category: { select: { id: true, name: true } },
   contract: { select: { id: true, name: true } },
+  resolutionCode: { select: { id: true, name: true } },
   tags: { select: { tag: { select: { id: true, name: true } } } },
 } satisfies Prisma.TicketInclude;
 type CoreTicket = Prisma.TicketGetPayload<{ include: typeof coreInclude }>;
@@ -250,6 +252,7 @@ export async function getTicket(ctx: Ctx, ref: string) {
       assignee: { select: { id: true, name: true, email: true } },
       createdBy: { select: { id: true, name: true } },
       category: { select: { id: true, name: true, color: true } },
+      resolutionCode: { select: { id: true, name: true, isActive: true } },
       contract: {
         select: { id: true, name: true, contractNumber: true, hourlyRateCents: true, includedMinutes: true, quotaPeriod: true, roundingMode: true, roundingIncrementMinutes: true, minimumMinutes: true, status: true },
       },
@@ -328,6 +331,9 @@ export async function getTicket(ctx: Ctx, ref: string) {
     dueAt: t.dueAt,
     followUpAt: t.followUpAt,
     followUpNote: t.followUpNote,
+    /** Lösung (intern; je nach Einstellung Teil der Lösungsmeldung). */
+    resolutionCode: t.resolutionCode,
+    resolution: t.resolution,
     /** Standard-CC-Empfänger für E-Mail-Antworten. */
     ccEmails: t.ccEmails,
     /** Ausfall aus dem Monitoring, aus dem das Ticket entstand (sonst null). */
@@ -713,6 +719,27 @@ async function applyTicketPatch(tx: Tx, ctx: Ctx, ticket: CoreTicket, patch: Tic
     recomputeSla = true;
   }
 
+  // ── Lösung ──
+  let resolutionCodeId = ticket.resolutionCodeId;
+  let resolution = ticket.resolution;
+  if (patch.resolutionCodeId !== undefined && patch.resolutionCodeId !== ticket.resolutionCodeId) {
+    let name: string | null = null;
+    if (patch.resolutionCodeId) {
+      const code = await tx.resolutionCode.findUnique({ where: { id: patch.resolutionCodeId } });
+      // Eine inzwischen abgeschaltete Lösungsart bleibt am Ticket stehen, ist aber nicht neu wählbar.
+      if (!code || !code.isActive) throw new ValidationError("Die gewählte Lösungsart existiert nicht oder ist abgeschaltet.");
+      name = code.name;
+    }
+    resolutionCodeId = patch.resolutionCodeId;
+    data.resolutionCodeId = resolutionCodeId;
+    changes.resolutionCodeId = { from: ticket.resolutionCode?.name ?? null, to: name };
+  }
+  if (patch.resolution !== undefined && (patch.resolution || null) !== ticket.resolution) {
+    resolution = patch.resolution || null;
+    data.resolution = resolution;
+    changes.resolution = { from: ticket.resolution, to: resolution };
+  }
+
   if (patch.channel !== undefined && patch.channel !== ticket.channel) {
     data.channel = patch.channel;
     changes.channel = { from: ticket.channel, to: patch.channel };
@@ -767,6 +794,11 @@ async function applyTicketPatch(tx: Tx, ctx: Ctx, ticket: CoreTicket, patch: Tic
     }
   }
   if (status !== ticket.status) {
+    // Pflicht beim Lösen (Verwaltung → Lösungsarten) – nur für Mitarbeiter, nicht für Regeln, Worker und Kundenportal.
+    if ((status === "SOLVED" || (status === "CLOSED" && ticket.status !== "SOLVED")) && resolutionRequiredFor(ctx)) {
+      const missing = missingResolution(await resolutionRequirement(), { codeId: resolutionCodeId, text: resolution });
+      if (missing) throw new ResolutionRequiredError(missing, ticket.number);
+    }
     data.status = status;
     data.statusChangedAt = now;
     changes.status = { from: ticket.status, to: status };
@@ -846,7 +878,7 @@ async function applyTicketPatch(tx: Tx, ctx: Ctx, ticket: CoreTicket, patch: Tic
     await emit(tx, { type: "ticket.assigned", ticketId: ticket.id, organizationId: ticket.organizationId, assigneeId, actorUserId: ctx.user?.id ?? null, ...causedBy(ctx) });
   }
   if (changes.status) {
-    await emit(tx, { type: "ticket.status_changed", ticketId: ticket.id, organizationId: ticket.organizationId, from: ticket.status, to: status, ...causedBy(ctx) });
+    await emit(tx, { type: "ticket.status_changed", ticketId: ticket.id, organizationId: ticket.organizationId, from: ticket.status, to: status, by: ctx.actorType, ...causedBy(ctx) });
   }
   return changed;
 }

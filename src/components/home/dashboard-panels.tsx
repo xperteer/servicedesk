@@ -102,6 +102,19 @@ export function SatisfactionPanel({ data }: { data: DashboardDto }) {
   );
 }
 
+/** Gelöste Tickets der letzten 30 Tage nach Lösungsart (nur mit dem Recht für Auswertungen). */
+export function ResolutionPanel({ data }: { data: DashboardDto }) {
+  const r = data.resolutions;
+  if (!r) return null;
+  const rows = r.items.slice(0, 6).map((i) => ({ key: i.id, label: i.name, value: i.count }));
+  const share = r.total > 0 ? Math.round(((r.total - r.withoutCode) / r.total) * 100) : null;
+  return (
+    <Panel title="Lösungsarten" description={r.total ? `${r.total} gelöst in 30 Tagen · ${share}% mit Lösungsart` : "letzte 30 Tage"}>
+      {r.total === 0 ? <p className="py-4 text-[13px] text-ink-3">In den letzten 30 Tagen wurde nichts gelöst.</p> : rows.length === 0 ? <p className="py-4 text-[13px] text-ink-3">Noch keine Lösungsart erfasst.</p> : <BarList rows={rows} valueLabel="Tickets" />}
+    </Panel>
+  );
+}
+
 type ListKind = "due" | "followUp" | "reply";
 
 function TicketMiniRow({ t, kind, now }: { t: DashboardTicketDto; kind: ListKind; now: number }) {

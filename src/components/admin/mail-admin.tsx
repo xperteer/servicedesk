@@ -30,6 +30,7 @@ import type { Lang } from "@/lib/language";
 import { cn } from "@/lib/utils";
 import { ForwardTargetsPanel } from "./forward-targets-admin";
 import { EnglishFallbackNote, LanguageTabs } from "./language-tabs";
+import { SolvedNoticePanel } from "./resolution-admin";
 import { SurveyPanel } from "./survey-admin";
 import { bodyRow, headRow, Panel, th } from "./shared";
 
@@ -707,6 +708,7 @@ export function MailTab() {
           <NotConfigured />
         )
       ) : null}
+      {canManageSurvey ? <SolvedNoticePanel /> : null}
       {canManageSurvey ? <SurveyPanel /> : null}
       <ForwardTargetsPanel />
       <TemplatesPanel />
