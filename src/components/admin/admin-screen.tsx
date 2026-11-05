@@ -29,6 +29,7 @@ import { TeamsTab } from "./teams-admin";
 import { ReleaseNotesTab } from "./release-notes-admin";
 import { MailTab } from "./mail-admin";
 import { RulesTab } from "./rules-admin";
+import { AutoClosePanel } from "./rules-presets";
 import { MacroManager } from "@/components/tickets/macro-picker";
 import { MonitoringTab } from "./monitoring-admin";
 import { McpTab } from "./mcp-admin";
@@ -598,12 +599,23 @@ function MacrosTab() {
 
 // ───────────────────────────── Bildschirm ─────────────────────────────
 
+
+/** Regeln samt Frist für das Schließen gelöster Tickets. */
+function RulesWithSettings() {
+  return (
+    <div className="space-y-4">
+      <RulesTab />
+      <AutoClosePanel />
+    </div>
+  );
+}
+
 const TABS = [
   { key: "users", label: "Benutzer", component: UsersTab },
   { key: "categories", label: "Kategorien", component: CategoriesTab },
   { key: "service-types", label: "Leistungsarten", component: ServiceTypesTab },
   { key: "sla", label: "SLA", component: SlaTab },
-  { key: "rules", label: "Regeln", component: RulesTab },
+  { key: "rules", label: "Regeln", component: RulesWithSettings },
   { key: "macros", label: "Makros", component: MacrosTab },
   { key: "mail", label: "E-Mail", component: MailTab },
   { key: "lexware", label: "Lexware Office", component: LexwareTab },

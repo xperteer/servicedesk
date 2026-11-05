@@ -86,10 +86,11 @@ export function planFieldChanges(
         break;
       }
       case "SET_STATUS": {
-        // Zweite Sicherung neben dem Schema: „Geschlossen“ und „Neu“ setzt eine Regel nie.
+        // Zweite Sicherung neben dem Schema: „Neu“ setzt eine Regel nie; „Gelöst“ und „Geschlossen“ nur mit Freigabe.
         const status = action.status as TicketStatus;
-        if (status === "CLOSED" || status === "NEW") steps.push({ type: action.type, outcome: "skip", detail: "Diesen Status setzt eine Regel nie" });
+        if (status === "NEW") steps.push({ type: action.type, outcome: "skip", detail: "Diesen Status setzt eine Regel nie" });
         else if (status === "SOLVED" && !options.allowAutoSolve) steps.push({ type: action.type, outcome: "skip", detail: "„Gelöst“ ist für diese Regel nicht freigegeben" });
+        else if (status === "CLOSED" && !options.allowAutoSolve) steps.push({ type: action.type, outcome: "skip", detail: "„Geschlossen“ ist für diese Regel nicht freigegeben" });
         else if (status === ticket.status) steps.push({ type: action.type, outcome: "noop", detail: `Status ist bereits „${STATUS_LABEL[status]}“` });
         else {
           patch.status = status;

@@ -98,7 +98,8 @@ export type Conditions = z.infer<typeof conditionsSchema>;
 // ───────────────────────────── Aktionen ─────────────────────────────
 
 /** Status, die eine Regel setzen darf: nie „Neu“, nie „Geschlossen“; „Gelöst“ nur unter engen Voraussetzungen. */
-export const RULE_STATUSES = ["OPEN", "PENDING", "WAITING_THIRD_PARTY", "ON_HOLD", "SOLVED"] as const satisfies readonly TicketStatus[];
+/** „Gelöst“ und „Geschlossen“ nur mit Freigabe (`allowAutoSolve`) und nur bei „Wartet auf Kunde seit …“ bzw. „Gelöst seit …“. */
+export const RULE_STATUSES = ["OPEN", "PENDING", "WAITING_THIRD_PARTY", "ON_HOLD", "SOLVED", "CLOSED"] as const satisfies readonly TicketStatus[];
 
 export const ruleActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("SET_PRIORITY"), priority: z.enum(TicketPriority) }),
@@ -153,6 +154,9 @@ export function ruleIssues(rule: { trigger: AutomationTrigger; triggerConfig: Tr
     if (action.type === "NOTIFY" && action.recipients === "USERS" && action.userIds.length === 0) issues.push({ path, message: "Bitte mindestens einen Mitarbeiter wählen, der benachrichtigt wird." });
     if (action.type === "EMAIL_CUSTOMER" && rule.trigger !== "TIME_ELAPSED") {
       issues.push({ path, message: "E-Mails an den Kunden sind nur bei zeitbasierten Regeln möglich (z. B. Erinnerung nach „Wartet auf Kunde“)." });
+    }
+    if (action.type === "SET_STATUS" && action.status === "CLOSED" && !(rule.trigger === "TIME_ELAPSED" && time?.kind === "STATUS_SINCE" && (time.status === "PENDING" || time.status === "SOLVED"))) {
+      issues.push({ path, message: "„Geschlossen“ ist nur bei „Zeit seit … überschritten“ mit Status „Wartet auf Kunde“ oder „Gelöst“ möglich." });
     }
     if (action.type === "SET_STATUS" && action.status === "SOLVED" && !(rule.trigger === "TIME_ELAPSED" && time?.kind === "STATUS_SINCE" && time.status === "PENDING")) {
       issues.push({ path, message: "„Gelöst“ darf eine Regel nur setzen, wenn das Ticket seit einer bestimmten Zeit auf „Wartet auf Kunde“ steht." });

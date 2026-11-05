@@ -700,6 +700,9 @@ model Attachment {
   sizeBytes      Int
   sha256         String
   storageKey     String    @unique
+  /// Erkannter Text (Screenshot), einmal ermittelt und wiederverwendet; null = noch nicht erkannt.
+  ocrText        String?
+  ocrAt          DateTime?
   createdAt      DateTime  @default(now())
 
   ticket       Ticket       @relation(fields: [ticketId, organizationId], references: [id, organizationId], onDelete: Cascade)
@@ -1491,6 +1494,8 @@ enum AiPurpose {
   COPILOT_REWRITE
   /// Signatur-Muster eines Kunden lernen (Verwaltung je Kunde).
   SIGNATURE_LEARN
+  /// Text in einem Bild (Screenshot) erkennen – auf Knopfdruck am Anhang.
+  ATTACHMENT_OCR
 }
 
 enum AiCallStatus {
@@ -2204,4 +2209,12 @@ model ApiToken {
   createdAt       DateTime      @default(now())
 
   @@index([userId])
+}
+
+/// Einstellungen für Tickets (eine Zeile). `autoCloseSolvedAfterDays`: gelöste Tickets nach so vielen Tagen endgültig
+/// schließen; 0 = nie; null = Vorgabe aus der Server-Konfiguration (AUTO_CLOSE_SOLVED_AFTER_DAYS).
+model TicketSettings {
+  id                       String   @id @default("default")
+  autoCloseSolvedAfterDays Int?
+  updatedAt                DateTime @updatedAt
 }

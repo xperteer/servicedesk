@@ -1,4 +1,5 @@
 import type { Prisma } from "@/generated/prisma/client";
+import { autoCloseSolvedDays } from "@/modules/tickets/settings";
 import { workerCtx } from "@/lib/context";
 import { prisma } from "@/lib/db";
 import { env } from "@/lib/env";
@@ -202,7 +203,9 @@ export async function scanSla(now = new Date()): Promise<{ atRisk: number; breac
 }
 
 /** Schließt gelöste Tickets nach der konfigurierten Frist endgültig. */
-export async function autoCloseSolved(now = new Date(), days = env().AUTO_CLOSE_SOLVED_AFTER_DAYS): Promise<number> {
+export async function autoCloseSolved(now = new Date(), daysOverride?: number): Promise<number> {
+  // Frist aus der Verwaltung (Regeln → Gelöste Tickets schließen), sonst die Vorgabe der Server-Konfiguration.
+  const days = daysOverride ?? (await autoCloseSolvedDays());
   if (days <= 0) return 0;
   const cutoff = new Date(now.getTime() - days * 86_400_000);
   const tickets = await prisma.ticket.findMany({ where: { status: "SOLVED", solvedAt: { lte: cutoff }, deletedAt: null }, select: { id: true, organizationId: true }, take: 500 });

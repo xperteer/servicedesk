@@ -130,8 +130,14 @@ describe("Regeln: Planung der Aktionen", () => {
     expect(plan([{ type: "SET_CATEGORY", categoryId: "gone" }]).steps[0]).toMatchObject({ outcome: "skip" });
   });
 
-  it("setzt nie „Geschlossen“ und „Gelöst“ nur mit Freigabe", () => {
+  it("setzt „Gelöst“ und „Geschlossen“ nur mit Freigabe und nur zeitbasiert", () => {
     expect(ruleSchema.safeParse({ name: "x", trigger: "TICKET_CREATED", actions: [{ type: "SET_STATUS", status: "CLOSED" }] }).success).toBe(false);
+    const close = { type: "SET_STATUS", status: "CLOSED" } as const;
+    expect(plan([close], ticket({ status: "PENDING" })).steps[0]).toMatchObject({ outcome: "skip", detail: "„Geschlossen“ ist für diese Regel nicht freigegeben" });
+    expect(plan([close], ticket({ status: "PENDING" }), { allowAutoSolve: true }).patch).toEqual({ status: "CLOSED" });
+    expect(ruleIssues({ trigger: "TIME_ELAPSED", triggerConfig: { time: { kind: "STATUS_SINCE", status: "PENDING", amount: 14, unit: "DAYS" } }, actions: [close] })).toEqual([]);
+    expect(ruleIssues({ trigger: "TIME_ELAPSED", triggerConfig: { time: { kind: "STATUS_SINCE", status: "SOLVED", amount: 7, unit: "DAYS" } }, actions: [close] })).toEqual([]);
+    expect(ruleIssues({ trigger: "TIME_ELAPSED", triggerConfig: { time: { kind: "STATUS_SINCE", status: "OPEN", amount: 7, unit: "DAYS" } }, actions: [close] }).length).toBe(1);
     const solve = { type: "SET_STATUS", status: "SOLVED" } as const;
     expect(plan([solve], ticket({ status: "PENDING" })).steps[0]).toMatchObject({ outcome: "skip", detail: "„Gelöst“ ist für diese Regel nicht freigegeben" });
     expect(plan([solve], ticket({ status: "PENDING" }), { allowAutoSolve: true }).patch).toEqual({ status: "SOLVED" });

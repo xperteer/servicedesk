@@ -168,3 +168,19 @@ export function useBulkMacro() {
 /** Ereignisse für Makros aus der Befehlspalette an die geöffnete Ticketansicht. */
 export const MACRO_EVENT = "sd:macro";
 export type MacroEventDetail = { ticketNumber: number; macroId: string | null };
+
+export type TicketSettingsDto = { autoCloseSolvedAfterDays: number; fromServerDefault: boolean };
+
+/** Frist für das endgültige Schließen gelöster Tickets (Verwaltung → Regeln). */
+export function useTicketSettings() {
+  return useQuery({ queryKey: ["admin", "ticket-settings"], queryFn: () => apiFetch<TicketSettingsDto>("/api/v1/admin/ticket-settings") });
+}
+
+export function useSaveTicketSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { autoCloseSolvedAfterDays: number }) => apiFetch<TicketSettingsDto>("/api/v1/admin/ticket-settings", { method: "PATCH", body: input }),
+    onSuccess: (data) => qc.setQueryData(["admin", "ticket-settings"], data),
+    onError: showError,
+  });
+}

@@ -4,7 +4,7 @@ import { AppError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
 import { callCostMicros } from "./cost";
 import { AiBlockedError, AI_BLOCK_MESSAGES, assertAvailable } from "./policy";
-import { describeProviderError, sendEmbeddingRequest, sendLlmRequest, type LlmResponse, type ToolSpec } from "./providers";
+import { describeProviderError, sendEmbeddingRequest, sendLlmRequest, type LlmImage, type LlmResponse, type ToolSpec } from "./providers";
 import { embeddingConfigOf, llmConfigOf, loadAiSettings, type LlmProvider } from "./settings";
 
 /**
@@ -78,7 +78,7 @@ export type LlmResult = { provider: LlmProvider; model: string; callId: string; 
  * Ruft das eingestellte Sprachmodell auf. `skipAvailability` nur für den Verbindungstest der Verwaltung (feste
  * Testzeichenkette ohne Kundendaten).
  */
-export async function callLlm(meta: CallMeta, request: { system: string; user: string; maxTokens: number; tool?: ToolSpec }, options: { skipAvailability?: boolean } = {}): Promise<LlmResult> {
+export async function callLlm(meta: CallMeta, request: { system: string; user: string; maxTokens: number; tool?: ToolSpec; images?: LlmImage[] }, options: { skipAvailability?: boolean } = {}): Promise<LlmResult> {
   if (!options.skipAvailability) await assertAvailable("llm", meta.organizationId);
   const config = llmConfigOf(await loadAiSettings());
   if (!config) throw new AiBlockedError({ code: "llm_not_configured", message: AI_BLOCK_MESSAGES.llm_not_configured });
