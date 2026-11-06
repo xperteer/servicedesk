@@ -162,6 +162,8 @@ export function invalidateTime(qc: QueryClient, ticketRef?: string | number): vo
   void qc.invalidateQueries({ queryKey: qk.timers });
   void qc.invalidateQueries({ queryKey: ["exports"] });
   void qc.invalidateQueries({ queryKey: ["organization"] });
+  // Direktverbindungen von TeamViewer: gebucht bzw. nach dem Löschen der Buchung wieder offen.
+  void qc.invalidateQueries({ queryKey: ["remote-connections"] });
   invalidateTicket(qc, ticketRef);
 }
 

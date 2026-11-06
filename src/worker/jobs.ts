@@ -13,6 +13,7 @@ import { processTimeRules, runEventRules } from "@/modules/automation/engine";
 import { deleteExpiredSessions } from "@/modules/auth/session";
 import { deleteExpiredPortalSessions } from "@/modules/portal/session";
 import { runLexwareSync } from "@/modules/lexware/sync";
+import { syncDirectConnections } from "@/modules/teamviewer/direct-service";
 import { syncRemoteSessions } from "@/modules/teamviewer/service";
 import { processPreparedDrafts } from "@/modules/ai/copilot";
 import { deleteOldLoginCodes } from "@/modules/portal/email-login";
@@ -284,6 +285,7 @@ export const JOBS = {
   "lexware.sync": { everyMs: 60 * 60_000, run: () => scheduledLexwareSync() },
   // Fernwartung: Zustand und Verbindungsberichte offener Servicefälle aus TeamViewer (je Servicefall höchstens alle 2 Minuten).
   "teamviewer.sync": { everyMs: 60_000, run: () => syncRemoteSessions(workerCtx()) },
+  "teamviewer.direct": { everyMs: 10 * 60_000, run: () => syncDirectConnections() },
   // KI-Suchindex: vorgemerkte Tickets und Wissensartikel einbetten (Azure OpenAI); aus, nicht eingerichtet oder Budget erreicht: ohne Wirkung.
   "ai.embeddings": { everyMs: 60_000, run: () => scheduledEmbeddings() },
   // Antwortentwürfe vorab zu neuen Kundennachrichten (nur mit „Antwortentwürfe vorab“; höchstens 3 je Lauf).

@@ -5,7 +5,7 @@ import * as React from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm";
-import { Input, Label } from "@/components/ui/input";
+import { Checkbox, Input, Label } from "@/components/ui/input";
 import { ErrorNote, Skeleton } from "@/components/ui/misc";
 import { showError } from "@/lib/client/queries";
 import { useTeamViewerSettings, useTestTeamViewer, useUpdateTeamViewerSettings, type TeamViewerSettingsDto, type TeamViewerTestResultDto } from "@/lib/client/teamviewer";
@@ -130,6 +130,47 @@ function GroupForm({ settings }: { settings: TeamViewerSettingsDto }) {
   );
 }
 
+/** Direktverbindungen ohne Servicefall (docs/TEAMVIEWER.md): ein/aus, Mindestdauer, Stand des Abrufs. */
+function DirectSettings({ settings }: { settings: TeamViewerSettingsDto }) {
+  const update = useUpdateTeamViewerSettings();
+  const d = settings.direct;
+  const [min, setMin] = React.useState(String(d.minMinutes));
+  const save = (patch: { directConnections?: boolean; directMinMinutes?: number }, message: string) => update.mutate(patch, { onSuccess: () => toast.success(message), onError: showError });
+  return (
+    <div className="space-y-1.5" data-testid="teamviewer-direct">
+      <label className="flex items-center gap-2">
+        <Checkbox checked={d.enabled} disabled={update.isPending} onChange={(e) => save({ directConnections: e.target.checked }, e.target.checked ? "Direktverbindungen werden erfasst" : "Direktverbindungen werden nicht mehr erfasst")} />
+        Fernwartungen ohne Servicefall aus den Verbindungsberichten erfassen
+      </label>
+      <form
+        className="flex flex-wrap items-center gap-2 text-[12px] text-ink-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const value = Number(min);
+          if (!Number.isInteger(value) || value < 1 || value > 60) return toast.error("Bitte 1 bis 60 Minuten angeben.");
+          save({ directMinMinutes: value }, "Mindestdauer gespeichert");
+        }}
+      >
+        Kürzer als
+        <Input type="number" min={1} max={60} value={min} onChange={(e) => setMin(e.target.value)} className="h-7 w-16" aria-label="Mindestdauer in Minuten" />
+        Minuten nicht erfassen
+        <Button type="submit" size="sm" disabled={update.isPending || min === String(d.minMinutes)}>
+          Speichern
+        </Button>
+      </form>
+      <p className="text-[12px] text-ink-2">
+        <span className="tnum">{d.open}</span> ohne Buchung{d.unassigned ? <>, davon <span className="tnum">{d.unassigned}</span> ohne Kunde</> : null} · Computerliste:{" "}
+        {d.devicesAvailable === true ? `${d.devices} Geräte mit TeamViewer-ID` : d.devicesAvailable === false ? "nicht abrufbar (Recht fehlt)" : "noch nicht abgerufen"} · eingelesen bis {d.syncedAt ? formatDateTime(d.syncedAt) : "–"}
+      </p>
+      {d.error ? <p className="text-[12px] text-danger">{d.error}</p> : null}
+      <p className="text-[12px] text-ink-3">
+        Zuordnung zum Kunden: früher zugeordnetes Gerät, TeamViewer-ID vom Monitoring-Agenten, TeamViewer-Gruppe mit dem Namen des Kunden. Gebucht wird nie automatisch – unter Zeiterfassung → „Fernwartungen“ bzw. am Ticket mit „Zeit
+        übernehmen“.
+      </p>
+    </div>
+  );
+}
+
 function SettingsPanel({ settings }: { settings: TeamViewerSettingsDto }) {
   const confirm = useConfirm();
   const update = useUpdateTeamViewerSettings();
@@ -217,6 +258,10 @@ function SettingsPanel({ settings }: { settings: TeamViewerSettingsDto }) {
         <dd className="text-ink-2">
           <span className="tnum">{settings.openSessions}</span> offen, <span className="tnum">{settings.totalSessions}</span> insgesamt
         </dd>
+        <dt>Direktverbindungen</dt>
+        <dd>
+          <DirectSettings key={settings.direct.minMinutes} settings={settings} />
+        </dd>
         <dt>Letzter Abgleich</dt>
         <dd className="wrap-anywhere text-ink-2">
           {settings.lastSyncAt ? formatDateTime(settings.lastSyncAt) : "–"}
@@ -238,7 +283,7 @@ function HelpPanel() {
         <li>Oben rechts auf den eigenen Namen klicken → „Profil bearbeiten“ → „Apps“ → „Skript-Token erstellen“.</li>
         <li>
           Rechte setzen: <span className="font-medium text-ink">Sitzungsverwaltung</span> – Servicefälle anlegen, anzeigen und bearbeiten; <span className="font-medium text-ink">Benutzerverwaltung</span> – anzeigen; falls angeboten{" "}
-          <span className="font-medium text-ink">Verbindungsberichte</span> – anzeigen.
+          <span className="font-medium text-ink">Verbindungsberichte</span> – anzeigen; für die Zuordnung von Direktverbindungen <span className="font-medium text-ink">Computer &amp; Kontakte</span> – anzeigen.
         </li>
         <li>Das Token oben einfügen, „Token speichern“ und „Verbindung testen“ wählen.</li>
       </ol>

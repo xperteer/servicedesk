@@ -12,6 +12,7 @@ import { audit } from "@/modules/audit/audit";
 import { assertCan, orgScopeWhere, requireUser } from "@/modules/auth/permissions";
 import { assertNotInTrash } from "@/modules/tickets/trash";
 import { describeTeamViewerError, summarizeConnections, TeamViewerClient, TeamViewerError } from "./client";
+import { directSettingsSummary } from "./direct-service";
 import type { createRemoteSessionSchema, teamViewerSettingsSchema, updateRemoteSessionSchema } from "./schemas";
 
 /**
@@ -57,7 +58,7 @@ function tokenOf(row: { tokenEncrypted: string | null } | null): string | null {
 export async function getTeamViewerSettings(ctx: Ctx) {
   assertCan(ctx, "teamviewer.manage");
   const row = await loadSettings();
-  const [openSessions, totalSessions] = await Promise.all([prisma.remoteSession.count({ where: { state: "OPEN" } }), prisma.remoteSession.count()]);
+  const [openSessions, totalSessions, direct] = await Promise.all([prisma.remoteSession.count({ where: { state: "OPEN" } }), prisma.remoteSession.count(), directSettingsSummary()]);
   return {
     encryptionConfigured: secretBoxConfigured(),
     enabled: row?.enabled ?? false,
@@ -73,6 +74,15 @@ export async function getTeamViewerSettings(ctx: Ctx) {
     lastSyncError: row?.lastSyncError ?? null,
     openSessions,
     totalSessions,
+    /** Direktverbindungen ohne Servicefall (docs/TEAMVIEWER.md). */
+    direct: {
+      enabled: row?.directConnections ?? true,
+      minMinutes: row?.directMinMinutes ?? 2,
+      syncedAt: row?.connectionsSyncedAt ?? null,
+      error: row?.connectionsError ?? null,
+      devicesAvailable: row?.devicesAvailable ?? null,
+      ...direct,
+    },
   };
 }
 export type TeamViewerSettingsView = Awaited<ReturnType<typeof getTeamViewerSettings>>;
@@ -87,6 +97,8 @@ export async function updateTeamViewerSettings(ctx: Ctx, patch: z.output<typeof 
     enabled?: boolean;
     groupName?: string;
     reportsAvailable?: boolean | null;
+    directConnections?: boolean;
+    directMinMinutes?: number;
   } = {};
   let tokenChange: "set" | "replaced" | "removed" | null = null;
   if (patch.token === null) {
@@ -110,6 +122,8 @@ export async function updateTeamViewerSettings(ctx: Ctx, patch: z.output<typeof 
   }
   if (patch.enabled !== undefined && patch.token !== null) data.enabled = patch.enabled;
   if (patch.groupName !== undefined) data.groupName = patch.groupName;
+  if (patch.directConnections !== undefined) data.directConnections = patch.directConnections;
+  if (patch.directMinMinutes !== undefined) data.directMinMinutes = patch.directMinMinutes;
   const tokenAfter = data.tokenEncrypted !== undefined ? data.tokenEncrypted : (before?.tokenEncrypted ?? null);
   if (data.enabled && !tokenAfter) throw new ValidationError("Zum Einschalten muss zuerst ein Skript-Token hinterlegt sein.");
 
@@ -130,6 +144,8 @@ export async function updateTeamViewerSettings(ctx: Ctx, patch: z.output<typeof 
     ...(tokenChange ? { token: tokenChange } : {}),
     ...(data.enabled !== undefined && data.enabled !== (before?.enabled ?? false) ? { enabled: data.enabled } : {}),
     ...(data.groupName !== undefined && data.groupName !== (before?.groupName ?? "ServiceDesk") ? { groupName: data.groupName } : {}),
+    ...(data.directConnections !== undefined && data.directConnections !== ((before?.directConnections as boolean | undefined) ?? true) ? { directConnections: data.directConnections } : {}),
+    ...(data.directMinMinutes !== undefined && data.directMinMinutes !== ((before?.directMinMinutes as number | undefined) ?? 2) ? { directMinMinutes: data.directMinMinutes } : {}),
   };
   // Protokolliert wird, DASS sich das Token geändert hat – nie das Token selbst.
   if (Object.keys(metadata).length > 0)
@@ -275,6 +291,19 @@ export async function testTeamViewerConnection(ctx: Ctx): Promise<{ ok: boolean;
         message: describeTeamViewerError(err),
       });
     }
+  }
+  try {
+    const devices = await tv.listDevices();
+    await prisma.teamViewerSettings.update({ where: { id: TEAMVIEWER_SETTINGS_ID }, data: { devicesAvailable: true } });
+    steps.push({ step: "Computerliste", ok: true, message: `Abrufbar (${devices.length} Geräte) – Direktverbindungen lassen sich über die TeamViewer-ID dem Kunden zuordnen.` });
+  } catch (err) {
+    const forbidden = err instanceof TeamViewerError && err.kind === "forbidden";
+    if (forbidden) await prisma.teamViewerSettings.update({ where: { id: TEAMVIEWER_SETTINGS_ID }, data: { devicesAvailable: false } });
+    steps.push({
+      step: "Computerliste",
+      ok: null,
+      message: forbidden ? "Nicht abrufbar (Recht „Computer & Kontakte: anzeigen“ fehlt). Direktverbindungen werden dann über die TeamViewer-Gruppe oder von Hand zugeordnet." : describeTeamViewerError(err),
+    });
   }
   return finish();
 }

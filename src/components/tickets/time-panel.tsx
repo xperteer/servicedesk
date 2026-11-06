@@ -19,7 +19,8 @@ import { cn } from "@/lib/utils";
 
 type EntryDto = TimeEntriesDto["items"][number];
 /** Vorbelegung einer manuellen Buchung, z. B. aus der Dauer einer Fernwartung – der Mitarbeiter prüft und bestätigt. */
-export type BookingPreset = { minutes: number; workDate: string; description: string; hint: string };
+/** `remoteConnectionId`: aus einer Direktverbindung von TeamViewer – die Verbindung gilt nach dem Buchen als gebucht. */
+export type BookingPreset = { minutes: number; workDate: string; description: string; hint: string; remoteConnectionId?: string };
 type BookingMode = { type: "manual"; preset?: BookingPreset } | { type: "timer"; timerId: string; measuredMinutes: number } | { type: "edit"; entry: EntryDto };
 
 /** Buchungsformular – für manuelle Buchungen und zum Abschließen eines Timers. Dauer und Beschreibung bestätigt der Mitarbeiter. */
@@ -49,7 +50,7 @@ function BookingForm({ ticket, mode, onDone }: { ticket: TicketDto; mode: Bookin
       const common = { serviceTypeId: selectedType.id, description, billable: effectiveBillable, durationMinutes: minutes };
       if (mode.type === "timer") return apiFetch(`/api/v1/timers/${mode.timerId}/stop`, { method: "POST", body: common });
       if (mode.type === "edit") return apiFetch(`/api/v1/time-entries/${mode.entry.id}`, { method: "PATCH", body: { ...common, workDate } });
-      return apiFetch("/api/v1/time-entries", { method: "POST", body: { ...common, ticketId: ticket.id, workDate } });
+      return apiFetch("/api/v1/time-entries", { method: "POST", body: { ...common, ticketId: ticket.id, workDate, ...(preset?.remoteConnectionId ? { remoteConnectionId: preset.remoteConnectionId } : {}) } });
     },
     onSuccess: () => {
       invalidateTime(qc, ticket.number);
