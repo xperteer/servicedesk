@@ -21,6 +21,10 @@ export const teamViewerSettingsSchema = z.object({
     .max(60, "Der Gruppenname ist zu lang (höchstens 60 Zeichen).")
     .regex(/^[\p{L}\p{N} ._()&+-]+$/u, "Der Gruppenname darf nur Buchstaben, Ziffern, Leerzeichen und . _ ( ) & + - enthalten.")
     .optional(),
+  /** Direktverbindungen (ohne Servicefall) aus den Verbindungsberichten erfassen. */
+  directConnections: z.boolean().optional(),
+  /** Kürzere Direktverbindungen nicht erfassen (Minuten). */
+  directMinMinutes: z.number().int().min(1).max(60).optional(),
 });
 export type TeamViewerSettingsInput = z.input<typeof teamViewerSettingsSchema>;
 

@@ -12,10 +12,12 @@ export const createTimeEntrySchema = z.object({
   /** undefined = Vorgabe der Leistungsart */
   billable: z.boolean().optional(),
   description: z.string().trim().min(3, "Bitte die Tätigkeit beschreiben.").max(2000),
+  /** Aus einer Direktverbindung von TeamViewer übernommen – die Verbindung gilt danach als gebucht. */
+  remoteConnectionId: id.optional(),
 });
 export type CreateTimeEntryInput = z.input<typeof createTimeEntrySchema>;
 
-export const updateTimeEntrySchema = createTimeEntrySchema.omit({ ticketId: true }).partial();
+export const updateTimeEntrySchema = createTimeEntrySchema.omit({ ticketId: true, remoteConnectionId: true }).partial();
 export type UpdateTimeEntryInput = z.input<typeof updateTimeEntrySchema>;
 
 export const stopTimerSchema = z.object({

@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Clock, Download, FileSpreadsheet, Undo2 } from "lucide-react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import * as React from "react";
 import { toast } from "sonner";
 import { TimeStatusBadge } from "@/components/common/badges";
@@ -19,6 +20,7 @@ import { TIME_STATUS_LABEL } from "@/lib/labels";
 import { cn, type Serialized } from "@/lib/utils";
 import type { TimeEntryFilter } from "@/modules/time/schemas";
 import type { ExportBatchItem } from "@/modules/time/service";
+import { RemoteConnectionsTab } from "./remote-connections";
 
 function monthRange(offset: number): { from: string; to: string } {
   const now = new Date();
@@ -108,7 +110,9 @@ export function TimeScreen() {
   const qc = useQueryClient();
   const meta = useMeta();
   const canExport = useCan("time.export");
-  const [tab, setTab] = React.useState<"entries" | "exports">("entries");
+  // ?tab=remote (Link aus dem Ticket): direkt zu den Fernwartungen ohne Buchung.
+  const params = useSearchParams();
+  const [tab, setTab] = React.useState<"entries" | "exports" | "remote">(params.get("tab") === "remote" ? "remote" : "entries");
   const [filter, setFilter] = React.useState<TimeEntryFilter>(() => monthRange(0));
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
   const [exportOpen, setExportOpen] = React.useState(false);
@@ -139,7 +143,7 @@ export function TimeScreen() {
       <div className="flex items-center gap-4 border-b border-line bg-surface px-4">
         <h1 className="py-2 text-[15px] font-semibold">Zeiterfassung</h1>
         <div role="tablist" aria-label="Bereich" className="flex self-stretch">
-          {([["entries", "Buchungen"], ...(canExport ? [["exports", "Exporte"]] : [])] as [typeof tab, string][]).map(([key, label]) => (
+          {([["entries", "Buchungen"], ["remote", "Fernwartungen"], ...(canExport ? [["exports", "Exporte"]] : [])] as [typeof tab, string][]).map(([key, label]) => (
             <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)} className={cn("px-3 text-ink-2 hover:text-ink", tab === key && "font-medium text-ink shadow-[inset_0_-2px_0_var(--accent)]")}>
               {label}
             </button>
@@ -152,7 +156,11 @@ export function TimeScreen() {
         ) : null}
       </div>
 
-      {tab === "exports" ? (
+      {tab === "remote" ? (
+        <div className="min-h-0 flex-1">
+          <RemoteConnectionsTab />
+        </div>
+      ) : tab === "exports" ? (
         <div className="scroll-thin min-h-0 flex-1 overflow-auto bg-surface">
           <ExportBatches />
         </div>

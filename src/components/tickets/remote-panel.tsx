@@ -11,7 +11,8 @@ import { ErrorNote } from "@/components/ui/misc";
 import { showError, useCan, type TicketDto } from "@/lib/client/queries";
 import { TeamViewerId } from "@/components/common/teamviewer-id";
 import { useOrganizationDiagnosis } from "@/lib/client/monitoring";
-import { useCreateRemoteSession, useRemoteSessions, useUpdateRemoteSession, type RemoteSessionDto } from "@/lib/client/teamviewer";
+import { useCreateRemoteSession, useRemoteSessions, useTicketRemoteConnections, useUpdateRemoteSession, type RemoteSessionDto } from "@/lib/client/teamviewer";
+import { TicketRemoteConnections } from "@/components/time/remote-connections";
 import { formatDateTime, formatMinutes, localDayKey } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { BookingPreset } from "./time-panel";
@@ -162,13 +163,17 @@ export function RemotePanel({ ticket, onInsertInvitation, onBookTime }: Props) {
   const machines = (diagnosis.data?.agents ?? []).flatMap((a) => (a.inventory?.teamViewer ? [{ id: a.id, name: a.name, hostname: a.hostname, status: a.status, teamViewer: a.inventory.teamViewer }] : []));
   const create = useCreateRemoteSession(ticket.number);
   const canWrite = useCan("ticket.write");
+  const canBook = useCan("time.write");
+  // Direktverbindungen (TeamViewer ohne Servicefall) zum Kunden – „Zeit übernehmen“.
+  const direct = useTicketRemoteConnections(ticket.number, ticket.deletedAt === null && canBook);
+  const directCount = direct.data?.connections.length ?? 0;
   const [starting, setStarting] = React.useState(false);
   const [showInPortal, setShowInPortal] = React.useState(true);
   const [insertInvitation, setInsertInvitation] = React.useState(true);
   const [open, setOpen] = useSidebarOpen("fernwartung");
   const data = remote.data;
   const sessionsVisible = Boolean(data && (data.enabled || data.sessions.length > 0));
-  if (!sessionsVisible && machines.length === 0) return null;
+  if (!sessionsVisible && machines.length === 0 && directCount === 0) return null;
   const closed = ticket.status === "CLOSED" || ticket.deletedAt !== null;
   const canStart = canWrite && Boolean(data?.enabled) && !closed;
   const anyOpen = Boolean(data?.sessions.some((s) => s.state === "OPEN"));
@@ -253,6 +258,7 @@ export function RemotePanel({ ticket, onInsertInvitation, onBookTime }: Props) {
       ) : !starting ? (
         <p className="text-[12px] text-ink-3">Der Kunde verbindet sich über einen Link – ohne ID und Kennwort.</p>
       ) : null}
+      {directCount > 0 ? <TicketRemoteConnections ticketNumber={ticket.number} canBook={canBook && ticket.deletedAt === null} onBookTime={onBookTime} /> : null}
       </div>
     </section>
   );

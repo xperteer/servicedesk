@@ -87,6 +87,8 @@ model User {
   pushSubscriptions    PushSubscription[]
   scheduledReplies     ScheduledReply[]
   remoteSessions       RemoteSession[]          @relation("RemoteSessionCreator")
+  remoteConnections        RemoteConnection[]   @relation("RemoteConnectionUser")
+  handledRemoteConnections RemoteConnection[]   @relation("RemoteConnectionHandler")
   closedRemoteSessions RemoteSession[]          @relation("RemoteSessionCloser")
   apiTokens            ApiToken[]
   /// TeamViewer-Benutzer-ID (z. B. „u1234567“), beim ersten Servicefall über die E-Mail-Adresse ermittelt; null = unbekannt.
@@ -249,6 +251,8 @@ model Organization {
   mailMessages MailMessage[]
   knowledgeArticles KnowledgeArticle[]
   surveys      SatisfactionSurvey[]
+  remoteConnections RemoteConnection[]
+  teamViewerDevices TeamViewerDevice[]
   quotaAlerts  QuotaAlert[]
   notifications Notification[]
   vaultLinks          OrganizationVaultLink[]
@@ -619,6 +623,7 @@ model Ticket {
   ruleExecutions AutomationRuleExecution[]
   scheduledReplies ScheduledReply[]
   remoteSessions   RemoteSession[]
+  suggestedRemoteConnections RemoteConnection[] @relation("RemoteConnectionSuggestion")
   survey        SatisfactionSurvey?
   monitorIncidents  MonitorIncident[]
 
@@ -814,6 +819,8 @@ model TimeEntry {
   contract     SupportContract? @relation(fields: [contractId, organizationId], references: [id, organizationId], onDelete: Restrict)
   approvedBy   User?            @relation("TimeEntryApprover", fields: [approvedById], references: [id], onDelete: SetNull)
   exportBatch  ExportBatch?     @relation(fields: [exportBatchId], references: [id], onDelete: Restrict)
+  /// Aus einer Direktverbindung von TeamViewer übernommen (docs/TEAMVIEWER.md).
+  remoteConnection RemoteConnection?
 
   @@index([ticketId])
   @@index([organizationId, workDate])
@@ -1366,6 +1373,16 @@ model TeamViewerSettings {
   groupName         String    @default("ServiceDesk")
   /// null: noch nicht geprüft; false: Verbindungsberichte sind mit Lizenz oder Token nicht abrufbar.
   reportsAvailable  Boolean?
+  /// Direktverbindungen (ohne Servicefall) aus den Verbindungsberichten erfassen.
+  directConnections   Boolean   @default(true)
+  /// Kürzere Direktverbindungen werden nicht erfasst (Minuten).
+  directMinMinutes    Int       @default(2)
+  /// Verbindungsberichte sind bis hierher eingelesen (Abfrage ab diesem Zeitpunkt minus Überlappung).
+  connectionsSyncedAt DateTime?
+  connectionsError    String?
+  /// Computerliste (für die Zuordnung Gerät → TeamViewer-ID); null: noch nicht geprüft, false: nicht abrufbar.
+  devicesAvailable    Boolean?
+  devicesSyncedAt     DateTime?
   lastSyncAt        DateTime?
   lastSyncError     String?
   createdAt         DateTime  @default(now())
@@ -1429,6 +1446,74 @@ model TeamsSettings {
   lastErrorAt       DateTime?
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
+}
+
+enum RemoteConnectionStatus {
+  /// Noch nicht gebucht.
+  OPEN
+  /// Als Zeit gebucht (timeEntryId).
+  BOOKED
+  /// Vom Mitarbeiter verworfen (intern, privat, schon anders gebucht …).
+  IGNORED
+}
+
+/// Direktverbindung aus den Verbindungsberichten von TeamViewer – eine Fernwartung ohne Servicefall des ServiceDesk,
+/// z. B. über die TeamViewer-ID eines Kundenservers (docs/TEAMVIEWER.md). Wird nie automatisch gebucht.
+model RemoteConnection {
+  id                 String                 @id @default(cuid())
+  /// ID des Eintrags im Verbindungsbericht von TeamViewer.
+  externalId         String                 @unique
+  teamViewerUserId   String?
+  teamViewerUserName String?
+  /// Mitarbeiter (über User.teamViewerUserId); null = unbekannt.
+  userId             String?
+  /// Geräte-ID laut Bericht (ohne „d“) bzw. Gerätename.
+  deviceId           String?
+  deviceName         String?
+  groupName          String?
+  startedAt          DateTime
+  endedAt            DateTime
+  minutes            Int
+  /// Kommentar nach der Sitzung (TeamViewer), falls geliefert – Klartext.
+  notes              String?
+  organizationId     String?
+  /// Wie der Kunde ermittelt wurde: AGENT (TeamViewer-ID vom Monitoring-Agenten), DEVICE (Gerät früher zugeordnet),
+  /// GROUP (Gruppenname = Kundenname), MANUAL.
+  matchedBy          String?
+  suggestedTicketId  String?
+  status             RemoteConnectionStatus @default(OPEN)
+  timeEntryId        String?                @unique
+  handledById        String?
+  handledAt          DateTime?
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
+
+  organization    Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  user            User?         @relation("RemoteConnectionUser", fields: [userId], references: [id], onDelete: SetNull)
+  handledBy       User?         @relation("RemoteConnectionHandler", fields: [handledById], references: [id], onDelete: SetNull)
+  suggestedTicket Ticket?       @relation("RemoteConnectionSuggestion", fields: [suggestedTicketId], references: [id], onDelete: SetNull)
+  timeEntry       TimeEntry?    @relation(fields: [timeEntryId], references: [id], onDelete: SetNull)
+
+  @@index([status, startedAt])
+  @@index([organizationId, status])
+  @@index([userId, status])
+}
+
+/// Gerät aus der Computerliste von TeamViewer oder aus einem Verbindungsbericht – für die Zuordnung zum Kunden.
+model TeamViewerDevice {
+  /// Geräte-ID ohne „d“; ohne ID aus dem Bericht: „name:“ + Gerätename.
+  key             String        @id
+  /// TeamViewer-ID (ohne „r“), aus der Computerliste.
+  remoteControlId String?
+  alias           String?
+  /// Vom Mitarbeiter zugeordnet – gilt für künftige Verbindungen zu diesem Gerät.
+  organizationId  String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+
+  @@index([remoteControlId])
 }
 
 enum RemoteSessionState {

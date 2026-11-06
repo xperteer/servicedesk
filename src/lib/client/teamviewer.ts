@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Serialized } from "@/lib/utils";
 import type { CreateRemoteSessionInput, TeamViewerSettingsInput, UpdateRemoteSessionInput } from "@/modules/teamviewer/schemas";
+import type { RemoteConnectionView, UpdateRemoteConnectionInput } from "@/modules/teamviewer/direct-service";
 import type { RemoteSessionView, TeamViewerSettingsView, TeamViewerTestStep } from "@/modules/teamviewer/service";
 import { apiFetch } from "./api";
 
@@ -90,5 +91,42 @@ export function useUpdateRemoteSession(number: number) {
   return useMutation({
     mutationFn: ({ id, ...patch }: UpdateRemoteSessionInput & { id: string }) => apiFetch<RemoteSessionDto>(`/api/v1/tickets/${number}/remote-sessions/${id}`, { method: "PATCH", body: patch }),
     onSuccess: invalidate,
+  });
+}
+
+// ───────────────────────────── Direktverbindungen ─────────────────────────────
+
+export type RemoteConnectionDto = Serialized<RemoteConnectionView>;
+export type TicketRemoteConnectionDto = RemoteConnectionDto & { suggestedHere: boolean; description: string };
+export type RemoteConnectionListDto = { active: boolean; syncedAt: string | null; error: string | null; unknownUser: number; connections: RemoteConnectionDto[] };
+
+export const remoteConnectionKeys = {
+  all: ["remote-connections"] as const,
+  list: (status: string, mine: boolean) => ["remote-connections", "list", status, mine] as const,
+  ticket: (number: number) => ["remote-connections", "ticket", String(number)] as const,
+};
+
+/** Zeiterfassung → „Fernwartungen“: Direktverbindungen aus den Verbindungsberichten. */
+export function useRemoteConnections(status: "OPEN" | "BOOKED" | "IGNORED", mine: boolean) {
+  return useQuery({
+    queryKey: remoteConnectionKeys.list(status, mine),
+    queryFn: () => apiFetch<RemoteConnectionListDto>(`/api/v1/remote-connections?status=${status}&mine=${mine ? "1" : "0"}`),
+  });
+}
+
+/** Am Ticket: offene Direktverbindungen zum Kunden. */
+export function useTicketRemoteConnections(number: number, enabled = true) {
+  return useQuery({
+    queryKey: remoteConnectionKeys.ticket(number),
+    queryFn: () => apiFetch<{ connections: TicketRemoteConnectionDto[] }>(`/api/v1/tickets/${number}/remote-connections`),
+    enabled,
+  });
+}
+
+export function useUpdateRemoteConnection() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...patch }: UpdateRemoteConnectionInput & { id: string }) => apiFetch<{ id: string }>(`/api/v1/remote-connections/${id}`, { method: "PATCH", body: patch }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: remoteConnectionKeys.all }),
   });
 }

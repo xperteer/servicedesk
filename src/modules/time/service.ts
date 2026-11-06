@@ -9,6 +9,7 @@ import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@
 import { audit } from "@/modules/audit/audit";
 import { assertCan, can, orgScopeWhere, requireUser } from "@/modules/auth/permissions";
 import { emit } from "@/modules/events/outbox";
+import { markConnectionBooked, releaseConnectionOf } from "@/modules/teamviewer/direct-service";
 import { assertNotInTrash } from "@/modules/tickets/trash";
 import { recomputeBillingStatus } from "./billing-status";
 import { decimal, toCsv } from "./csv";
@@ -120,7 +121,11 @@ async function insertEntry(
 
 export async function createTimeEntry(ctx: Ctx, input: CreateData) {
   assertCan(ctx, "time.write");
-  const entry = await inTransaction(prisma, (tx) => insertEntry(tx, ctx, { ...input, source: "MANUAL" }));
+  const entry = await inTransaction(prisma, async (tx) => {
+    const created = await insertEntry(tx, ctx, { ...input, source: "MANUAL" });
+    if (input.remoteConnectionId) await markConnectionBooked(tx, ctx, { remoteConnectionId: input.remoteConnectionId, timeEntryId: created.id, organizationId: created.organizationId });
+    return created;
+  });
   return { id: entry.id };
 }
 
@@ -194,6 +199,7 @@ export async function deleteTimeEntry(ctx: Ctx, id: string) {
   await inTransaction(prisma, async (tx) => {
     const entry = await loadOwnEntry(tx, ctx, id);
     if (entry.status !== "DRAFT") throw new ConflictError("Freigegebene oder exportierte Buchungen können nicht gelöscht werden.");
+    await releaseConnectionOf(tx, entry.id);
     await tx.timeEntry.delete({ where: { id: entry.id } });
     await recomputeBillingStatus(tx, entry.ticketId);
     await audit(tx, ctx, {

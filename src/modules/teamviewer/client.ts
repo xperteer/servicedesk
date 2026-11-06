@@ -10,6 +10,9 @@ import { z } from "zod";
  *  - `GET  /sessions/{code}`               – Zustand eines Servicefalls
  *  - `PUT  /sessions/{code}`               – Servicefall schließen (`state: "closed"`)
  *  - `GET  /reports/connections?session_code=…` – Verbindungsberichte (Dauer); nicht in jeder Lizenz enthalten
+ *  - `GET  /reports/connections?from_date=…&to_date=…[&offset_id=…]` – alle Verbindungen eines Zeitraums
+ *                                          (Direktverbindungen ohne Servicefall, seitenweise mit `next_offset`)
+ *  - `GET  /devices`                       – Computerliste (Geräte-ID ↔ TeamViewer-ID); Recht „Computer & Kontakte: anzeigen“
  *
  * Antworten gelten als nicht vertrauenswürdig und werden mit Zod geprüft; Links müssen https sein.
  * Vorübergehende Fehler (5xx, Netzwerk) werden einmal wiederholt; 429 (z. B. mehr als 10 neue Servicefälle je Stunde
@@ -82,8 +85,60 @@ const connectionSchema = z.looseObject({
 });
 const reportSchema = z.looseObject({
   records: z.array(z.unknown()).max(10_000),
+  records_remaining: z.number().int().nullish(),
+  next_offset: z.union([z.string().max(100), z.number()]).nullish(),
 });
 export type TeamViewerConnection = { start: Date; end: Date | null };
+
+const idText = z.union([z.string().max(60), z.number()]).transform((v) => String(v));
+const recordSchema = z.looseObject({
+  id: idText,
+  userid: idText.nullish(),
+  username: z.string().max(200).nullish(),
+  deviceid: idText.nullish(),
+  devicename: z.string().max(200).nullish(),
+  groupname: z.string().max(200).nullish(),
+  start_date: z.string().max(60).nullish(),
+  end_date: z.string().max(60).nullish(),
+  session_code: z.string().max(40).nullish(),
+  notes: z.string().max(10_000).nullish(),
+});
+/** Ein Eintrag im Verbindungsbericht (Felder, wie TeamViewer sie liefert – fehlende als null). */
+export type TeamViewerConnectionRecord = {
+  id: string;
+  userId: string | null;
+  userName: string | null;
+  deviceId: string | null;
+  deviceName: string | null;
+  groupName: string | null;
+  start: Date;
+  end: Date | null;
+  sessionCode: string | null;
+  notes: string | null;
+};
+
+const deviceSchema = z.looseObject({
+  device_id: idText.nullish(),
+  remotecontrol_id: idText.nullish(),
+  alias: z.string().max(200).nullish(),
+});
+const devicesSchema = z.looseObject({ devices: z.array(z.unknown()).max(50_000) });
+export type TeamViewerDeviceInfo = { deviceId: string; remoteControlId: string | null; alias: string | null };
+
+/** „d123“ / „r123 456 789“ / 123 → „123“ (nur Ziffern); null ohne Ziffern. */
+export function stripTeamViewerPrefix(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const digits = value.replace(/^[a-z]/i, "").replace(/[\s-]/g, "");
+  return /^\d{1,15}$/.test(digits) ? digits : null;
+}
+
+/** Zeitstempel für die Abfrage (ISO 8601 ohne Millisekunden, UTC). */
+function apiDate(d: Date): string {
+  return d.toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+/** Höchstzahl der Seiten je Abruf (je Seite bis zu 1000 Einträge). */
+const MAX_REPORT_PAGES = 10;
 
 const userSchema = z.looseObject({
   id: z.string().max(60),
@@ -252,6 +307,57 @@ export class TeamViewerClient {
       out.push({ start, end: toDate(c.data.end_date) });
     }
     return out.sort((a, b) => a.start.getTime() - b.start.getTime());
+  }
+
+  /**
+   * Alle Verbindungen, die im Zeitraum begonnen haben (seitenweise, höchstens MAX_REPORT_PAGES Seiten). `complete`:
+   * false, wenn noch Einträge übrig sind – der Abruf setzt dann beim nächsten Lauf fort.
+   */
+  async listConnections(from: Date, to: Date): Promise<{ records: TeamViewerConnectionRecord[]; complete: boolean }> {
+    const records: TeamViewerConnectionRecord[] = [];
+    let offset: string | null = null;
+    for (let page = 0; page < MAX_REPORT_PAGES; page++) {
+      const query = new URLSearchParams({ from_date: apiDate(from), to_date: apiDate(to) });
+      if (offset) query.set("offset_id", offset);
+      const parsed = reportSchema.safeParse(await this.request("GET", `/reports/connections?${query.toString()}`, "die Verbindungsberichte"));
+      if (!parsed.success) throw new TeamViewerError("Die Verbindungsberichte von TeamViewer haben ein unerwartetes Format.", "invalid_response");
+      for (const raw of parsed.data.records) {
+        const r = recordSchema.safeParse(raw);
+        if (!r.success) continue;
+        const start = toDate(r.data.start_date);
+        if (!start) continue;
+        records.push({
+          id: r.data.id,
+          userId: r.data.userid ?? null,
+          userName: r.data.username?.trim() || null,
+          deviceId: stripTeamViewerPrefix(r.data.deviceid),
+          deviceName: r.data.devicename?.trim() || null,
+          groupName: r.data.groupname?.trim() || null,
+          start,
+          end: toDate(r.data.end_date),
+          sessionCode: r.data.session_code?.trim() || null,
+          notes: r.data.notes?.trim() || null,
+        });
+      }
+      const next = parsed.data.next_offset;
+      if (!parsed.data.records_remaining || next === null || next === undefined || String(next) === "") return { records, complete: true };
+      offset = String(next);
+    }
+    return { records, complete: false };
+  }
+
+  /** Computerliste: Geräte-ID und TeamViewer-ID (beide ohne Präfix). */
+  async listDevices(): Promise<TeamViewerDeviceInfo[]> {
+    const parsed = devicesSchema.safeParse(await this.request("GET", "/devices", "die Computerliste"));
+    if (!parsed.success) throw new TeamViewerError("Die Computerliste von TeamViewer hat ein unerwartetes Format.", "invalid_response");
+    const out: TeamViewerDeviceInfo[] = [];
+    for (const raw of parsed.data.devices) {
+      const d = deviceSchema.safeParse(raw);
+      const deviceId = d.success ? stripTeamViewerPrefix(d.data.device_id) : null;
+      if (!d.success || !deviceId) continue;
+      out.push({ deviceId, remoteControlId: stripTeamViewerPrefix(d.data.remotecontrol_id), alias: d.data.alias?.trim() || null });
+    }
+    return out;
   }
 }
 
