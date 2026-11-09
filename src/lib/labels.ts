@@ -296,6 +296,7 @@ export const AI_PURPOSE_LABEL: Record<string, string> = {
   SIGNATURE_LEARN: "Signatur lernen",
   ATTACHMENT_OCR: "Texterkennung (Bild)",
   RESOLUTION_SUGGEST: "Lösungsvorschlag",
+  TASKS_SUGGEST: "Aufgabenvorschlag",
 };
 
 export const AI_PROVIDER_LABEL: Record<string, string> = { BEDROCK: "Amazon Bedrock", ANTHROPIC: "Anthropic API", AZURE_OPENAI: "Azure OpenAI" };

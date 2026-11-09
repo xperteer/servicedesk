@@ -12,6 +12,8 @@ import type { TicketStatus } from "@/generated/prisma/enums";
 import { apiFetch } from "@/lib/client/api";
 import { showError, useMeta, type TicketDto } from "@/lib/client/queries";
 import { cn } from "@/lib/utils";
+import { useConfirm } from "@/components/ui/confirm";
+import { useTicketTasks } from "./tasks";
 
 /**
  * Lösung eines Tickets (docs/LOESUNG.md): Lösungsart und Beschreibung in der linken Spalte, das Fenster „Lösung
@@ -124,15 +126,28 @@ type Pending = { status: TicketStatus; resolve: (values: ResolutionValues | null
  */
 export function useResolutionGuard(ticket: TicketDto) {
   const meta = useMeta();
+  const confirm = useConfirm();
   const requirement = meta.data?.resolutionRequirement;
   const [pending, setPending] = React.useState<Pending | null>(null);
+  // Offene Aufgaben (Checkliste): vor dem Lösen nachfragen – nur ein Hinweis, keine Sperre.
+  const tasks = useTicketTasks(ticket.number);
+  const openTasks = tasks.data?.open ?? 0;
 
   const guard = React.useCallback(
-    (status: TicketStatus): Promise<Partial<ResolutionValues> | null> => {
-      if (!needsResolution(requirement, ticket, status)) return Promise.resolve({});
+    async (status: TicketStatus): Promise<Partial<ResolutionValues> | null> => {
+      const solving = status === "SOLVED" || (status === "CLOSED" && ticket.status !== "SOLVED");
+      if (solving && openTasks > 0) {
+        const ok = await confirm({
+          title: openTasks === 1 ? "Eine Aufgabe ist noch offen" : `${openTasks} Aufgaben sind noch offen`,
+          description: "Trotzdem lösen? Die offenen Aufgaben bleiben am Ticket stehen.",
+          confirmLabel: status === "CLOSED" ? "Trotzdem schließen" : "Trotzdem lösen",
+        });
+        if (!ok) return null;
+      }
+      if (!needsResolution(requirement, ticket, status)) return {};
       return new Promise((resolve) => setPending({ status, resolve }));
     },
-    [requirement, ticket],
+    [requirement, ticket, openTasks, confirm],
   );
 
   const close = (values: ResolutionValues | null) => {

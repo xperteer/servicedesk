@@ -669,6 +669,7 @@ function TicketTwoLineRow(props: RowProps) {
               ) : null}
             </span>
             <span className="ml-auto flex shrink-0 items-center gap-3 pl-2">
+              <TaskBadge tasks={ticket.tasks} />
               {ticket.unansweredCustomerMessage ? (
                 <span className="inline-flex items-center gap-1 font-medium text-accent" title="Der Kunde hat nach der letzten Antwort geschrieben.">
                   <span className="size-1.5 rounded-full bg-accent" aria-hidden />
@@ -753,6 +754,7 @@ function TicketThreeLineRow(props: RowProps) {
               </span>
             ) : null}
             <div className="ml-auto flex shrink-0 items-center gap-2 pl-2">
+              <TaskBadge tasks={ticket.tasks} />
               {trash ? null : <DueIndicator ticket={ticket} />}
               <span className="tnum text-[12px] text-ink-3 max-sm:hidden" title={`Zuletzt aktualisiert am ${new Date(ticket.updatedAt).toLocaleString("de-DE")}`}>
                 {formatRelative(ticket.updatedAt)}
@@ -1476,5 +1478,21 @@ export function TicketListScreen() {
         }}
       />
     </div>
+  );
+}
+
+/** Aufgaben (Checkliste) des Tickets: „☑ 2/5“ – erledigt von gesamt; grün, wenn alle erledigt. */
+function TaskBadge({ tasks }: { tasks: { open: number; total: number } | null }) {
+  if (!tasks || tasks.total === 0) return null;
+  const done = tasks.total - tasks.open;
+  return (
+    <span
+      className={cn("inline-flex shrink-0 items-center gap-1 text-[12px] tnum", tasks.open === 0 ? "text-ok" : "text-ink-3")}
+      title={tasks.open === 0 ? `Alle ${tasks.total} Aufgaben erledigt` : `${done} von ${tasks.total} Aufgaben erledigt`}
+      data-testid="task-badge"
+    >
+      <ListChecks className="size-3.5" aria-hidden />
+      {done}/{tasks.total}
+    </span>
   );
 }
