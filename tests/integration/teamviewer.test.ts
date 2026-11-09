@@ -9,10 +9,12 @@ import { decryptSecret } from "@/lib/secret-box";
 import { createSession, SESSION_COOKIE } from "@/modules/auth/session";
 import { getPortalTicket } from "@/modules/portal/service";
 import { setTeamViewerSleep, summarizeConnections } from "@/modules/teamviewer/client";
+import { listRemoteConnections, syncDirectConnections, ticketRemoteConnections, updateRemoteConnection } from "@/modules/teamviewer/direct-service";
 import { createRemoteSessionSchema, teamViewerSettingsSchema, updateRemoteSessionSchema } from "@/modules/teamviewer/schemas";
 import { createRemoteSession, getTeamViewerSettings, listRemoteSessions, syncRemoteSessions, TEAMVIEWER_TOKEN_PURPOSE, testTeamViewerConnection, updateRemoteSession, updateTeamViewerSettings } from "@/modules/teamviewer/service";
 import { createTicketSchema } from "@/modules/tickets/schemas";
 import { createTicket, getTimeline } from "@/modules/tickets/service";
+import { createTimeEntry, deleteTimeEntry } from "@/modules/time/service";
 import { JOBS } from "@/worker/jobs";
 import { FakeTeamViewer } from "../support/fake-teamviewer";
 import { html, seedFixtures, type Fixtures } from "./helpers";
@@ -98,6 +100,7 @@ describe("Verwaltung → TeamViewer", () => {
       ["Anmeldung", true],
       ["Ihr TeamViewer-Benutzer", true],
       ["Verbindungsberichte", true],
+      ["Computerliste", true],
     ]);
     expect((await prisma.user.findUniqueOrThrow({ where: { id: f.admin.id } })).teamViewerUserId).toBe("u777");
     expect(fake.sessions).toHaveLength(0);
@@ -292,6 +295,91 @@ describe("Fernwartung am Ticket", () => {
     const counts = await syncRemoteSessions(workerCtx());
     expect(counts).toMatchObject({ errors: 1 });
     expect((await getTeamViewerSettings(f.adminCtx)).lastSyncError).toMatch(/401/);
+  });
+});
+
+describe("Direktverbindungen (ohne Servicefall)", () => {
+  const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
+  const open = (ctx = f.adminCtx) => listRemoteConnections(ctx, { status: "OPEN", mine: "0" });
+
+  it("liest die Berichte ein, ordnet Kunde, Mitarbeiter und Ticket zu; bucht und gibt wieder frei", async () => {
+    await configure();
+    fake.users = [{ id: "u1", email: "agent@test.local", name: "Ben" }];
+    const session = await start();
+    fake.connections = [
+      // Servicefall des ServiceDesk – steht schon am Ticket.
+      { id: "c-own", session_code: session.code, start_date: at(200), end_date: at(180) },
+      // Direkt, Gruppe heißt wie der Kunde (ohne Rechtsform).
+      { id: "c-alpha", userid: "u1", deviceid: "d55", devicename: "SRV-ALPHA", groupname: "Alpha Maschinenbau", start_date: at(45), end_date: at(15), notes: "Druckertreiber" },
+      // Zu kurz.
+      { id: "c-kurz", userid: "u1", deviceid: "d55", devicename: "SRV-ALPHA", groupname: "Alpha Maschinenbau", start_date: at(60), end_date: at(59.5) },
+      // Unbekanntes Gerät, läuft noch.
+      { id: "c-laeuft", userid: "u1", deviceid: "d77", devicename: "PC-FREMD", start_date: at(10) },
+      // Unbekanntes Gerät, beendet.
+      { id: "c-fremd", userid: "u9", username: "Extern", deviceid: "d77", devicename: "PC-FREMD", start_date: at(50), end_date: at(40) },
+    ];
+    expect(await syncDirectConnections()).toMatchObject({ created: 2 });
+    // Erneuter Lauf (Überlappung): nichts doppelt.
+    expect(await syncDirectConnections()).toEqual({});
+
+    const list = await open();
+    expect(list.active).toBe(true);
+    expect(list.connections).toHaveLength(2);
+    const alpha = list.connections.find((c) => c.deviceName === "SRV-ALPHA")!;
+    expect(alpha).toMatchObject({ minutes: 30, matchedBy: "GROUP", notes: "Druckertreiber", organization: { id: f.orgA.id }, user: { id: f.agent.id }, suggestedTicket: { number: ticketNumber } });
+    const fremd = list.connections.find((c) => c.deviceName === "PC-FREMD")!;
+    expect(fremd).toMatchObject({ organization: null, user: { id: null, name: "Extern" } });
+    // Nur eigene: der Mitarbeiter sieht seine Verbindung; ohne Kundenzugriff bleibt die Liste leer.
+    expect((await listRemoteConnections(f.agentCtx, { status: "OPEN", mine: "1" })).connections.map((c) => c.id)).toEqual([alpha.id]);
+    expect((await listRemoteConnections(f.restrictedCtx, { status: "OPEN", mine: "0" })).connections.map((c) => c.id)).toEqual([alpha.id]);
+
+    // Am Ticket: Vorschlag mit Tätigkeit; „Zeit buchen“ markiert die Verbindung.
+    const atTicket = await ticketRemoteConnections(f.agentCtx, String(ticketNumber));
+    expect(atTicket.connections[0]).toMatchObject({ id: alpha.id, suggestedHere: true, description: `Fernwartung (TeamViewer, SRV-ALPHA) zu #${ticketNumber}` });
+    const ticket = await prisma.ticket.findUniqueOrThrow({ where: { number: ticketNumber } });
+    const entry = await createTimeEntry(f.agentCtx, { ticketId: ticket.id, serviceTypeId: f.support.id, workDate: "2026-11-09", durationMinutes: 30, description: atTicket.connections[0]!.description, remoteConnectionId: alpha.id });
+    expect((await open()).connections.map((c) => c.id)).toEqual([fremd.id]);
+    expect((await listRemoteConnections(f.adminCtx, { status: "BOOKED", mine: "0" })).connections[0]).toMatchObject({ id: alpha.id, bookedTicketNumber: ticketNumber });
+    // Dieselbe Verbindung nicht zweimal buchen, nicht verwerfen.
+    await expect(createTimeEntry(f.agentCtx, { ticketId: ticket.id, serviceTypeId: f.support.id, workDate: "2026-11-09", durationMinutes: 30, description: "Doppelt gebucht", remoteConnectionId: alpha.id })).rejects.toBeInstanceOf(ConflictError);
+    await expect(updateRemoteConnection(f.adminCtx, alpha.id, { status: "IGNORED" })).rejects.toBeInstanceOf(ConflictError);
+    // Buchung gelöscht: wieder offen.
+    await deleteTimeEntry(f.agentCtx, entry.id);
+    expect((await open()).connections.map((c) => c.id).sort()).toEqual([alpha.id, fremd.id].sort());
+  });
+
+  it("Zuordnung von Hand merkt sich das Gerät; Ignorieren und wieder öffnen; Kundenbeschränkung", async () => {
+    await configure();
+    fake.connections = [{ id: "c1", userid: "u9", deviceid: "d77", devicename: "PC-FREMD", start_date: at(50), end_date: at(40) }];
+    await syncDirectConnections();
+    const first = (await open()).connections[0]!;
+    // Nicht zugeordnete Verbindungen sieht ein Mitarbeiter mit Kundenbeschränkung nicht.
+    await expect(updateRemoteConnection(f.restrictedCtx, first.id, { status: "IGNORED" })).rejects.toBeInstanceOf(NotFoundError);
+    await updateRemoteConnection(f.adminCtx, first.id, { organizationId: f.orgB.id });
+    expect((await open()).connections[0]).toMatchObject({ organization: { id: f.orgB.id }, matchedBy: "MANUAL" });
+
+    fake.connections.push({ id: "c2", userid: "u9", deviceid: "d77", devicename: "PC-FREMD", start_date: at(30), end_date: at(20) });
+    await syncDirectConnections();
+    const second = (await open()).connections.find((c) => c.id !== first.id)!;
+    expect(second).toMatchObject({ organization: { id: f.orgB.id }, matchedBy: "DEVICE" });
+
+    await updateRemoteConnection(f.adminCtx, second.id, { status: "IGNORED" });
+    expect((await open()).connections.map((c) => c.id)).toEqual([first.id]);
+    await updateRemoteConnection(f.adminCtx, second.id, { status: "OPEN" });
+    expect((await open()).connections).toHaveLength(2);
+  });
+
+  it("ohne Verbindungsberichte (Lizenz) oder ausgeschaltet: keine Erfassung", async () => {
+    await configure();
+    fake.reportsAllowed = false;
+    fake.connections = [{ id: "c1", deviceid: "d1", devicename: "X", start_date: at(50), end_date: at(40) }];
+    expect(await syncDirectConnections()).toEqual({ errors: 1 });
+    expect((await open()).active).toBe(false);
+    fake.reportsAllowed = true;
+    await prisma.teamViewerSettings.update({ where: { id: "default" }, data: { reportsAvailable: true } });
+    await updateTeamViewerSettings(f.adminCtx, teamViewerSettingsSchema.parse({ directConnections: false }));
+    expect(await syncDirectConnections()).toEqual({});
+    expect((await open()).connections).toHaveLength(0);
   });
 });
 

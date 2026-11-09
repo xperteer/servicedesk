@@ -127,7 +127,7 @@ describe("Web Push", () => {
     await register(f.agent, device);
     const view = await getNotificationSettings(f.agentCtx);
     expect(view.channels.TICKET_ASSIGNED).toEqual({ inApp: true, push: true, email: false });
-    expect(view.channels.TICKET_CREATED_BY_EMAIL).toEqual({ inApp: true, push: false, email: false });
+    expect(view.channels.TICKET_CREATED_BY_EMAIL).toEqual({ inApp: true, push: true, email: false });
     await updateNotificationSettings(f.agentCtx, notificationSettingsSchema.parse({ ...view, channels: { ...view.channels, MENTION: { inApp: false, push: false, email: false } } }));
     const ticket = await ticketFor(f.orgA.id);
     await notify(prisma, { userId: f.agent.id, type: "MENTION", title: "Still", ticketId: ticket.id });
