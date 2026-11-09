@@ -33,3 +33,24 @@ export async function updateTicketSettings(ctx: Ctx, input: z.output<typeof tick
   });
   return getTicketSettings(ctx);
 }
+
+// ───────────────────────────── Anrede in Antworten ─────────────────────────────
+
+export const replyGreetingSchema = z.object({ enabled: z.boolean() });
+
+/** Verwaltung → E-Mail → „Anrede in Antworten“: Antwortfenster mit „Guten Tag Frau …,“ vorbelegen. */
+export async function getReplyGreeting(ctx: Ctx): Promise<{ enabled: boolean }> {
+  assertCan(ctx, "mail.manage");
+  const row: { replyGreeting: boolean } | null = await prisma.ticketSettings.findUnique({ where: { id: "default" }, select: { replyGreeting: true } });
+  return { enabled: row?.replyGreeting ?? true };
+}
+
+export async function updateReplyGreeting(ctx: Ctx, input: z.output<typeof replyGreetingSchema>): Promise<{ enabled: boolean }> {
+  assertCan(ctx, "mail.manage");
+  const before = await getReplyGreeting(ctx);
+  await prisma.$transaction(async (tx) => {
+    await tx.ticketSettings.upsert({ where: { id: "default" }, create: { id: "default", replyGreeting: input.enabled }, update: { replyGreeting: input.enabled } });
+    await audit(tx, ctx, { action: "ticket.settings_update", entityType: "ticket_settings", entityId: "default", changes: { replyGreeting: { from: before.enabled, to: input.enabled } } });
+  });
+  return { enabled: input.enabled };
+}

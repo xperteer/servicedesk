@@ -17,7 +17,7 @@ type ContactData = z.output<typeof contactSchema>;
 type ContactPatch = z.output<typeof updateContactSchema>;
 
 const ORG_FIELDS = ["name", "customerNumber", "domains", "website", "phone", "address", "notes", "technicalNotes", "defaultHourlyRateCents", "isActive", "isVip", "surveyOptOut", "defaultLanguage"] as const;
-const CONTACT_FIELDS = ["firstName", "lastName", "email", "phone", "mobile", "position", "notes", "isPrimary", "isActive", "portalAccess", "portalSeesAllCompanyTickets", "language"] as const;
+const CONTACT_FIELDS = ["salutation", "firstName", "lastName", "email", "phone", "mobile", "position", "notes", "isPrimary", "isActive", "portalAccess", "portalSeesAllCompanyTickets", "language"] as const;
 
 export async function listOrganizations(ctx: Ctx, query: { q?: string; includeInactive?: boolean } = {}) {
   assertCan(ctx, "customer.read");
@@ -99,6 +99,7 @@ export async function getOrganization(ctx: Ctx, id: string) {
     canManageAi: can(ctx, "ai.manage"),
     contacts: org.contacts.map((c) => ({
       id: c.id,
+      salutation: c.salutation,
       firstName: c.firstName,
       lastName: c.lastName,
       name: [c.firstName, c.lastName].filter(Boolean).join(" "),

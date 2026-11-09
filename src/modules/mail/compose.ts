@@ -1,4 +1,5 @@
 import type { Prisma } from "@/generated/prisma/client";
+import { greetingText, type GreetingPerson } from "@/lib/greeting";
 import type { Ctx, SessionUser } from "@/lib/context";
 import { prisma, type Db } from "@/lib/db";
 import { env } from "@/lib/env";
@@ -234,7 +235,7 @@ export async function getTicketMailInfo(ctx: Ctx, ref: string) {
       subject: true,
       organizationId: true,
       ccEmails: true,
-      contact: { select: { id: true, email: true, firstName: true, lastName: true, isActive: true, language: true } },
+      contact: { select: { id: true, email: true, salutation: true, firstName: true, lastName: true, isActive: true, language: true } },
       organization: { select: { defaultLanguage: true } },
     },
   });
@@ -243,11 +244,11 @@ export async function getTicketMailInfo(ctx: Ctx, ref: string) {
   const own = config?.mailbox ?? null;
   const mailbox = await findConfiguredMailbox();
 
-  const [contacts, thread, lastCustomerMessage] = await Promise.all([
+  const [contacts, thread, lastCustomerMessage, greetingSetting] = await Promise.all([
     prisma.contact.findMany({
       where: { organizationId: ticket.organizationId, isActive: true, email: { not: null } },
       orderBy: [{ isPrimary: "desc" }, { lastName: "asc" }],
-      select: { email: true, firstName: true, lastName: true, language: true },
+      select: { email: true, salutation: true, firstName: true, lastName: true, language: true },
       take: 200,
     }),
     prisma.mailMessage.findMany({
@@ -258,6 +259,7 @@ export async function getTicketMailInfo(ctx: Ctx, ref: string) {
     }),
     // Nur für den Hinweis „wirkt englisch“: die jüngste öffentliche Nachricht des Kunden (nie eine interne Notiz).
     prisma.comment.findFirst({ where: { ticketId: ticket.id, visibility: "PUBLIC", authorType: "CONTACT" }, orderBy: { createdAt: "desc" }, select: { bodyText: true } }),
+    prisma.ticketSettings.findUnique({ where: { id: "default" }, select: { replyGreeting: true } }) as Promise<{ replyGreeting: boolean } | null>,
   ]);
   const orgLanguage = ticket.organization.defaultLanguage;
   const contactLanguageOf = new Map(contacts.map((c) => [c.email!.toLowerCase(), effectiveLanguage(c.language, orgLanguage)]));
@@ -329,7 +331,21 @@ export async function getTicketMailInfo(ctx: Ctx, ref: string) {
       /** Ansprechpartner des Tickets – für „Sprache des Ansprechpartners ändern“. */
       contactId: ticket.contact?.id ?? null,
     },
+    /**
+     * Anrede für die Vorbelegung des Antwortfensters (src/lib/greeting.ts): je Adresse eines Ansprechpartners, für den
+     * Ansprechpartner des Tickets (ohne Empfänger) und allgemein (unbekannte Empfänger).
+     */
+    greeting: {
+      enabled: greetingSetting?.replyGreeting ?? true,
+      byAddress: Object.fromEntries(contacts.map((c) => [c.email!.toLowerCase(), greetingsOf(c)])) as Record<string, Record<Lang, string>>,
+      ticketContact: ticket.contact ? greetingsOf(ticket.contact) : null,
+      generic: greetingsOf(null),
+    },
     limits: { to: MAX_TO_RECIPIENTS, cc: MAX_CC_RECIPIENTS, attachmentsMb: env().MAIL_MAX_ATTACHMENTS_MB },
   };
+}
+
+function greetingsOf(person: GreetingPerson): Record<Lang, string> {
+  return { DE: greetingText(person, "DE"), EN: greetingText(person, "EN") };
 }
 export type TicketMailInfo = Awaited<ReturnType<typeof getTicketMailInfo>>;

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseSalutation, type Salutation } from "@/lib/greeting";
 import { wellFormed } from "@/lib/text";
 import { domainOf, isPublicMailDomain, normalizeAddress, splitDisplayName } from "@/modules/mail/addresses";
 
@@ -61,6 +62,8 @@ export type MappedContactPerson = {
   lastName: string;
   /** false: Lexware nennt keinen Namen; `lastName` ist aus der Adresse abgeleitet und überschreibt nie einen gepflegten Namen. */
   nameFromLexware: boolean;
+  /** „Herr“/„Frau“ aus Lexware; null = keine oder unbekannte Anrede (überschreibt keine gepflegte). */
+  salutation: Salutation | null;
   phone: string | null;
   primary: boolean;
 };
@@ -162,7 +165,7 @@ function mapContactPersons(contact: LexwareContact): { contacts: MappedContactPe
       if (firstName) [lastName, firstName] = [firstName, null];
       else ({ firstName, lastName } = splitDisplayName(null, email));
     }
-    contacts.push({ email, firstName, lastName, nameFromLexware, phone: cleanText(person.phoneNumber, 50), primary: person.primary === true });
+    contacts.push({ email, firstName, lastName, nameFromLexware, salutation: parseSalutation(person.salutation), phone: cleanText(person.phoneNumber, 50), primary: person.primary === true });
   }
   return { contacts, withoutEmail };
 }

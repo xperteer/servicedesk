@@ -206,6 +206,8 @@ export const AUDIT_FIELD_LABEL: Record<string, string> = {
   channel: "Kanal",
   ccEmails: "CC-Empfänger",
   resolutionCodeId: "Lösungsart",
+  salutation: "Anrede",
+  replyGreeting: "Anrede in Antworten",
   resolution: "Lösung",
   resolutionRequirement: "Pflicht beim Lösen",
   // Kunden und Ansprechpartner

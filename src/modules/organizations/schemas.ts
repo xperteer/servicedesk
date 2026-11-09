@@ -33,6 +33,8 @@ export const updateOrganizationSchema = z.object(organizationFields).partial();
 export type OrganizationInput = z.input<typeof organizationSchema>;
 
 const contactFields = {
+  /** Anrede für die Vorbelegung der Antworten; null = ohne. */
+  salutation: z.enum(["MR", "MS"]).nullable(),
   firstName: optionalText(100),
   lastName: z.string().trim().min(1, "Nachname fehlt.").max(100),
   email: z.union([z.literal(""), z.email("Ungültige E-Mail-Adresse")]).nullable().transform((v) => (v ? v.toLowerCase() : null)),

@@ -310,6 +310,28 @@ Irrt die Erkennung, lässt sich die E-Mail in der Liste der aussortierten Nachri
 - **Fehlversuche** wiederholt der Worker nach 1, 5, 15 und 60 Minuten. Nach dem fünften Fehlversuch – oder sofort, wenn Microsoft die Nachricht oder den Zugriff endgültig ablehnt (ungültiger Empfänger, fehlende Berechtigung, zu groß) – erhält die E-Mail den Status „Fehlgeschlagen“, und der Verfasser wird benachrichtigt („E-Mail konnte nicht gesendet werden“). Wer das Ticket bearbeiten darf, kann eine fehlgeschlagene E-Mail **erneut senden** – mit unveränderten Empfängern und unverändertem Inhalt.
 - **Keine doppelten E-Mails:** Der Versand hält jeden Schritt fest, bevor der nächste beginnt. Nach einem Absturz prüft der Worker zuerst, was aus dem Entwurf im Postfach geworden ist, und sendet nur, wenn feststeht, dass noch nicht gesendet wurde. Lässt sich das nicht klären, sendet er im Zweifel **nicht** erneut, sondern meldet nach 15 Minuten einen Fehlschlag mit der Bitte, im Ordner „Gesendete Elemente“ nachzusehen.
 
+#### Anrede
+
+Das Antwortfenster einer öffentlichen Antwort beginnt mit der Anrede an den ersten Empfänger unter „An“, in dessen
+Sprache. Darunter steht eine leere Zeile, die Schreibmarke steht dort. Ein- und ausschalten lässt sich das unter
+Verwaltung → E-Mail → „Anrede in Antworten“; voreingestellt ist es an.
+
+| Angaben beim Ansprechpartner | Anrede |
+|---|---|
+| Anrede Frau/Herr | „Guten Tag Frau Albrecht,“ / „Hello Ms Albright,“ |
+| ohne Anrede, mit Vor- und Nachnamen | „Guten Tag Anna Albrecht,“ |
+| sonst, auch bei Empfängern, die keine Ansprechpartner sind | „Guten Tag,“ / „Hello,“ |
+
+- **Herkunft der Anrede:** Lexware Office liefert sie (Herr/Frau). Sie lässt sich auch beim Ansprechpartner pflegen.
+  Lexware überschreibt eine gepflegte Anrede nur mit einer eigenen, nie mit einer leeren.
+- **Nur die Anrede gilt als leer:** Daraus entsteht kein Entwurf, man kann sie nicht senden, und es erscheint kein
+  „schreibt …“.
+- **Anrede wird angepasst:** Ändern sich Empfänger, Sprache oder Modus, bevor etwas geschrieben ist, folgt die Anrede.
+  Eine interne Notiz beginnt leer.
+- **Selbst gelöscht bleibt gelöscht:** Löscht der Mitarbeiter die Anrede, wird sie nicht erneut eingesetzt.
+- **KI-Entwürfe:** Steht nur die Anrede im Editor, ersetzt ein KI-Entwurf sie. Dessen allgemeine Anrede („Guten Tag,“)
+  wird dabei durch die persönliche ersetzt.
+
 ### 6.5 Was mit dem Postfach selbst geschieht
 
 - **Gelesen wird nur der Ordner „Posteingang“.** Was eine Regel oder der Spamfilter in einen anderen Ordner legt (auch „Junk-E-Mail“), sieht die Anwendung nicht.
