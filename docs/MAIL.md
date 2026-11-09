@@ -318,12 +318,24 @@ Verwaltung → E-Mail → „Anrede in Antworten“; voreingestellt ist es an.
 
 | Angaben beim Ansprechpartner | Anrede |
 |---|---|
+| frühere Antworten an ihn nennen seinen Namen | die häufigste davon, z. B. „Hallo Anna,“ (je Sprache) |
 | Anrede Frau/Herr | „Guten Tag Frau Albrecht,“ / „Hello Ms Albright,“ |
 | ohne Anrede, mit Vor- und Nachnamen | „Guten Tag Anna Albrecht,“ |
 | sonst, auch bei Empfängern, die keine Ansprechpartner sind | „Guten Tag,“ / „Hello,“ |
 
 - **Herkunft der Anrede:** Lexware Office liefert sie (Herr/Frau). Sie lässt sich auch beim Ansprechpartner pflegen.
   Lexware überschreibt eine gepflegte Anrede nur mit einer eigenen, nie mit einer leeren.
+- **Aus früheren Antworten gelernt** (`src/modules/organizations/greeting-learning.ts`):
+  - **Grundlage:** die ersten Zeilen der jüngsten 30 öffentlichen Antworten der Mitarbeiter in Tickets dieses
+    Ansprechpartners. Es zählen nur Anreden, die seinen Vor- oder Nachnamen nennen. „Guten Tag,“ und Antworten an
+    Kollegen im CC zählen nicht.
+  - **Vorrang:** Die gelernte Anrede geht der aus Frau/Herr gebildeten vor, weil sie zeigt, wie man tatsächlich
+    miteinander spricht, etwa per Du.
+  - **Formular:** Im Formular des Ansprechpartners steht „Bisher angesprochen mit …“. Fehlt dort die Anrede, gibt es
+    „Anrede „Frau“ übernehmen“.
+  - **Gesammelt übernehmen:** Unter Verwaltung → E-Mail → „Anrede in Antworten“ → „Vorschläge aus früheren Antworten“
+    stehen alle Ansprechpartner ohne Anrede mit Vorschlag (Antworten der letzten 2 Jahre). Man prüft sie und übernimmt
+    sie gesammelt (Recht `customer.write`, Audit je Ansprechpartner). Automatisch gesetzt wird nichts.
 - **Nur die Anrede gilt als leer:** Daraus entsteht kein Entwurf, man kann sie nicht senden, und es erscheint kein
   „schreibt …“.
 - **Anrede wird angepasst:** Ändern sich Empfänger, Sprache oder Modus, bevor etwas geschrieben ist, folgt die Anrede.
