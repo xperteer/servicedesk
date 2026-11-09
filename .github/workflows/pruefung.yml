@@ -1,0 +1,110 @@
+# Prüfung vor dem Ausrollen: Typprüfung, Lint, Unit- und Integrationstests – auf den Arbeitszweigen (claude/…), den
+# Ausroll-Kandidaten (tmp/…) und in Pull Requests. So fallen Fehler auf, bevor ein Stand auf „production“ geht
+# (das Ausrollen selbst prüft nur, ob sich die Anwendung bauen lässt).
+#
+# Die Integrationstests brauchen PostgreSQL mit pgvector und Redis – beides läuft hier als Dienst neben dem Lauf.
+# Es werden keine Geheimnisse verwendet; die KI- und E-Mail-Anbindungen sind in den Tests nachgebildet.
+name: Prüfung
+
+on:
+  push:
+    branches: ["claude/**", "tmp/**"]
+  pull_request:
+  workflow_dispatch:
+
+# Je Zweig nur der jüngste Stand: ein neuer Push bricht die laufende Prüfung des älteren ab.
+concurrency:
+  group: pruefung-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  pruefen:
+    name: Typen, Lint, Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    services:
+      db:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: servicedesk
+          POSTGRES_PASSWORD: servicedesk
+          POSTGRES_DB: servicedesk_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U servicedesk -d servicedesk_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgresql://servicedesk:servicedesk@localhost:5432/servicedesk_test
+      TEST_REDIS_URL: redis://localhost:6379
+      # prisma generate (postinstall) braucht nur eine formal gültige Adresse.
+      DATABASE_URL: postgresql://servicedesk:servicedesk@localhost:5432/servicedesk_test
+    steps:
+      - name: Stand holen
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Node.js einrichten
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Abhängigkeiten installieren
+        run: npm ci
+
+      - name: Datenbank-Typen erzeugen
+        run: npx prisma generate
+
+      # Alle vier Schritte laufen immer, damit ein Lauf alle Fehler zeigt – nicht nur den ersten.
+      - name: Typprüfung
+        id: typen
+        if: ${{ !cancelled() }}
+        run: npm run typecheck
+
+      - name: Lint
+        id: lint
+        if: ${{ !cancelled() }}
+        run: npm run lint
+
+      - name: Unit-Tests
+        id: unit
+        if: ${{ !cancelled() }}
+        run: npm run test:unit
+
+      - name: Integrationstests
+        id: integration
+        if: ${{ !cancelled() }}
+        run: npm run test:integration
+
+      - name: Zusammenfassung
+        if: ${{ !cancelled() }}
+        env:
+          TYPEN: ${{ steps.typen.outcome }}
+          LINT: ${{ steps.lint.outcome }}
+          UNIT: ${{ steps.unit.outcome }}
+          INTEGRATION: ${{ steps.integration.outcome }}
+        run: |
+          zeile() { [[ "$2" == success ]] && echo "- ✅ $1" || echo "- ❌ $1 ($2)"; }
+          {
+            echo "### Prüfung: Stand ${GITHUB_SHA::7}"
+            echo
+            zeile "Typprüfung" "$TYPEN"
+            zeile "Lint" "$LINT"
+            zeile "Unit-Tests" "$UNIT"
+            zeile "Integrationstests" "$INTEGRATION"
+          } >>"$GITHUB_STEP_SUMMARY"
