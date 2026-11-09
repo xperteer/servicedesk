@@ -88,7 +88,7 @@ class RunState {
 }
 
 const ORG_FIELDS = ["name", "customerNumber", "domains", "phone", "address", "isActive"] as const;
-const CONTACT_FIELDS = ["firstName", "lastName", "phone"] as const;
+const CONTACT_FIELDS = ["salutation", "firstName", "lastName", "phone"] as const;
 
 type OrgRow = { id: string; name: string; customerNumber: string | null; domains: string[]; phone: string | null; address: string | null; isActive: boolean; lexwareId: string | null; lexwareCustomerNumber: string | null; lexwareVersion: number | null; lexwareArchived: boolean; logoSource: "FETCHED" | "UPLOADED" | null; logoAutoFetch: boolean };
 const orgSelect = { id: true, name: true, customerNumber: true, domains: true, phone: true, address: true, isActive: true, lexwareId: true, lexwareCustomerNumber: true, lexwareVersion: true, lexwareArchived: true, logoSource: true, logoAutoFetch: true } as const;
@@ -140,7 +140,8 @@ async function syncContacts(tx: Prisma.TransactionClient, ctx: Ctx, organization
   for (const person of customer.contacts) {
     const existing = await tx.contact.findFirst({ where: { organizationId, email: { equals: person.email, mode: "insensitive" } } });
     if (existing) {
-      const patch: { firstName?: string | null; lastName?: string; phone?: string | null } = {};
+      const patch: { salutation?: "MR" | "MS"; firstName?: string | null; lastName?: string; phone?: string | null } = {};
+      if (person.salutation && person.salutation !== existing.salutation) patch.salutation = person.salutation;
       if (person.nameFromLexware) {
         if (person.firstName !== existing.firstName) patch.firstName = person.firstName;
         if (person.lastName !== existing.lastName) patch.lastName = person.lastName;
@@ -162,7 +163,7 @@ async function syncContacts(tx: Prisma.TransactionClient, ctx: Ctx, organization
     }
     const hasPrimary = person.primary ? Boolean(await tx.contact.findFirst({ where: { organizationId, isPrimary: true }, select: { id: true } })) : true;
     const created = await tx.contact.create({
-      data: { organizationId, firstName: person.firstName, lastName: person.lastName, email: person.email, phone: person.phone, isPrimary: person.primary && !hasPrimary, lexwareSyncedAt: now },
+      data: { organizationId, salutation: person.salutation, firstName: person.firstName, lastName: person.lastName, email: person.email, phone: person.phone, isPrimary: person.primary && !hasPrimary, lexwareSyncedAt: now },
     });
     await audit(tx, ctx, { action: "contact.create", entityType: "contact", entityId: created.id, organizationId, metadata: { name: [created.firstName, created.lastName].filter(Boolean).join(" "), source: "lexware" } });
     run.counts.contactsCreated++;

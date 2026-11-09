@@ -3,6 +3,7 @@
 import { shift } from "@floating-ui/dom";
 import Mention from "@tiptap/extension-mention";
 import { Placeholder } from "@tiptap/extensions";
+import { Selection } from "@tiptap/pm/state";
 import { EditorContent, ReactRenderer, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { AtSign, Bold, Code, Italic, List, ListOrdered, Quote, SquareCode } from "lucide-react";
@@ -171,6 +172,10 @@ export const RichTextEditor = React.forwardRef<RichTextEditorHandle, Props>(func
       },
     },
     onUpdate: ({ editor: e }) => changeRef.current?.(e.isEmpty ? "" : e.getHTML()),
+    // Schreibmarke ans Ende (z. B. hinter die vorbelegte Anrede) – ohne den Fokus zu setzen.
+    onCreate: ({ editor: e }) => {
+      if (!e.isEmpty) e.view.dispatch(e.state.tr.setSelection(Selection.atEnd(e.state.doc)));
+    },
   });
 
   // Platzhalter folgt dem Modus (Antwort/Notiz), ohne den Editor neu aufzubauen.

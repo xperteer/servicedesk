@@ -289,6 +289,8 @@ enum OrganizationLogoSource {
 model Contact {
   id             String   @id @default(cuid())
   organizationId String
+  /// Anrede für die Vorbelegung der Antworten („Guten Tag Frau …,“); null = ohne, dann mit vollem Namen.
+  salutation     ContactSalutation?
   firstName      String?
   lastName       String
   email          String?
@@ -2314,6 +2316,8 @@ model ApiToken {
 model TicketSettings {
   id                       String   @id @default("default")
   autoCloseSolvedAfterDays Int?
+  /// Antwortfenster mit der Anrede an den Empfänger vorbelegen („Guten Tag Frau Albrecht,“).
+  replyGreeting            Boolean  @default(true)
   /// Was beim Lösen durch einen Mitarbeiter ausgefüllt sein muss (Regeln und Kundenportal sind ausgenommen).
   resolutionRequirement    ResolutionRequirement @default(OFF)
   /// Lösungsmeldung: E-Mail an den Ansprechpartner, sobald ein Ticket gelöst ist (docs/LOESUNG.md).
@@ -2323,6 +2327,11 @@ model TicketSettings {
   solvedNoticeHtml              String?
   solvedNoticeHtmlEn            String?
   updatedAt                DateTime @updatedAt
+}
+
+enum ContactSalutation {
+  MR
+  MS
 }
 
 enum ResolutionRequirement {

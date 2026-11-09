@@ -34,8 +34,8 @@ describe("Lexware: Abbildung eines Kontakts", () => {
     expect(c.domains).toEqual(["muster-maschinenbau.de", "muster-gruppe.example"]);
     expect(c.publicDomains).toEqual(["web.de", "gmail.com"]);
     expect(c.contacts).toEqual([
-      { email: "erika.muster@muster-maschinenbau.de", firstName: "Erika", lastName: "Muster", nameFromLexware: true, phone: "+49 89 123", primary: true },
-      { email: "max.privat@gmail.com", firstName: "Max", lastName: "Privat", nameFromLexware: true, phone: null, primary: false },
+      { email: "erika.muster@muster-maschinenbau.de", firstName: "Erika", lastName: "Muster", nameFromLexware: true, salutation: "MS", phone: "+49 89 123", primary: true },
+      { email: "max.privat@gmail.com", firstName: "Max", lastName: "Privat", nameFromLexware: true, salutation: "MR", phone: null, primary: false },
     ]);
     expect(c.contactsWithoutEmail).toBe(1);
   });
@@ -69,8 +69,8 @@ describe("Lexware: Abbildung eines Kontakts", () => {
     );
     if (result.kind !== "customer") throw new Error(result.kind);
     expect(result.customer.contacts).toEqual([
-      { email: "nur@namenlos.example", firstName: null, lastName: "Nur", nameFromLexware: true, phone: null, primary: false },
-      { email: "anna.berg@namenlos.example", firstName: "Anna", lastName: "Berg", nameFromLexware: false, phone: null, primary: false },
+      { email: "nur@namenlos.example", firstName: null, lastName: "Nur", nameFromLexware: true, salutation: null, phone: null, primary: false },
+      { email: "anna.berg@namenlos.example", firstName: "Anna", lastName: "Berg", nameFromLexware: false, salutation: null, phone: null, primary: false },
     ]);
   });
 

@@ -168,6 +168,7 @@ function ContactForm({ onOpenChange, organizationId, contact, defaultLanguage = 
   const qc = useQueryClient();
   const initial = React.useCallback(
     () => ({
+      salutation: (contact?.salutation ?? "") as "MR" | "MS" | "",
       firstName: contact?.firstName ?? "",
       lastName: contact?.lastName ?? "",
       email: contact?.email ?? "",
@@ -193,6 +194,7 @@ function ContactForm({ onOpenChange, organizationId, contact, defaultLanguage = 
   const save = useMutation({
     mutationFn: async () => {
       const body: ContactInput = {
+        salutation: form.salutation || null,
         firstName: form.firstName || null,
         lastName: form.lastName,
         email: form.email || null,
@@ -228,12 +230,21 @@ function ContactForm({ onOpenChange, organizationId, contact, defaultLanguage = 
   return (
     <form onSubmit={(e) => { e.preventDefault(); save.mutate(); }} className="space-y-3">
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Vorname">
-          <Input value={form.firstName} onChange={(e) => set("firstName", e.target.value)} maxLength={100} autoFocus />
-        </Field>
-        <Field label="Nachname">
-          <Input value={form.lastName} onChange={(e) => set("lastName", e.target.value)} required maxLength={100} />
-        </Field>
+        <div className="grid gap-3 sm:col-span-2 sm:grid-cols-[7.5rem_minmax(0,1fr)_minmax(0,1fr)]">
+          <Field label="Anrede" hint="Für die Anrede in Antworten.">
+            <NativeSelect value={form.salutation} onChange={(e) => set("salutation", e.target.value as "MR" | "MS" | "")} aria-label="Anrede">
+              <option value="">Ohne</option>
+              <option value="MS">Frau</option>
+              <option value="MR">Herr</option>
+            </NativeSelect>
+          </Field>
+          <Field label="Vorname">
+            <Input value={form.firstName} onChange={(e) => set("firstName", e.target.value)} maxLength={100} autoFocus />
+          </Field>
+          <Field label="Nachname">
+            <Input value={form.lastName} onChange={(e) => set("lastName", e.target.value)} required maxLength={100} />
+          </Field>
+        </div>
         <Field label="E-Mail" className="sm:col-span-2">
           <Input type="email" value={form.email} onChange={(e) => set("email", e.target.value)} maxLength={200} />
         </Field>

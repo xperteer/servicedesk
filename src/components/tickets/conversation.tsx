@@ -19,6 +19,7 @@ import { ApiError, apiFetch } from "@/lib/client/api";
 import { useConsumePreparedDraft, usePreparedDraft, type CopilotDraftDto } from "@/lib/client/ai";
 import { useReplyTemplates, useTicketMail } from "@/lib/client/mail";
 import { invalidateTicket, qk, showError, useAddComment, useCan, useMentionable, useMeta, type TicketDto, type TimelineDto } from "@/lib/client/queries";
+import { greetingHtml, isOnlyGreeting, personalizeDraftGreeting } from "@/lib/greeting";
 import { LANGUAGE_LABEL, type Lang } from "@/lib/language";
 import { useWorkspace, type MailDraft } from "@/lib/client/store";
 import { PHONE_MEDIA_QUERY, useMediaQuery } from "@/lib/client/viewport";
@@ -546,7 +547,6 @@ export const Composer = React.forwardRef<
   const phone = useMediaQuery(PHONE_MEDIA_QUERY);
   const [expanded, setExpanded] = React.useState(false);
   const collapsed = phone && !expanded && !forwarding;
-  const hasDraft = html.replace(/<[^>]*>|&nbsp;|\s/g, "").length > 0 || files.length > 0;
   /** Smartphone: nach unten wischen auf dem Griff klappt den Editor ein. */
   const swipeStart = React.useRef<number | null>(null);
 
@@ -575,6 +575,35 @@ export const Composer = React.forwardRef<
   const subjectPreview = info?.language.previews[mailLanguage].subject ?? info?.subjectPreview ?? "";
   const signaturePreviewHtml = info?.language.previews[mailLanguage].signatureHtml ?? info?.signaturePreviewHtml ?? "";
 
+  // ── Anrede (src/lib/greeting.ts): öffentliche Antworten beginnen mit der Anrede an den ersten Empfänger ──
+  // Nur die Anrede gilt als leer: kein Entwurf, nicht sendbar. Neu gesetzt wird sie, wenn sich Empfänger, Sprache oder
+  // Modus ändern und noch nichts geschrieben ist – nicht, nachdem der Mitarbeiter sie selbst gelöscht hat.
+  const greetingInfo = info?.greeting;
+  const greeting = React.useMemo(() => {
+    if (!isPublic || closed || !greetingInfo?.enabled) return null;
+    const first = to[0]?.toLowerCase();
+    const set = first ? (greetingInfo.byAddress[first] ?? greetingInfo.generic) : (greetingInfo.ticketContact ?? greetingInfo.generic);
+    return set[mailLanguage];
+  }, [isPublic, closed, greetingInfo, to, mailLanguage]);
+  const knownGreetings = React.useMemo(
+    () => (greetingInfo ? [...Object.values(greetingInfo.byAddress), ...(greetingInfo.ticketContact ? [greetingInfo.ticketContact] : []), greetingInfo.generic].flatMap((g) => [g.DE, g.EN]) : []),
+    [greetingInfo],
+  );
+  const onlyGreeting = isOnlyGreeting(html, knownGreetings);
+  const [appliedGreeting, setAppliedGreeting] = React.useState<string | null>(null);
+  if (greeting !== appliedGreeting) {
+    setAppliedGreeting(greeting);
+    const target = greeting ? greetingHtml(greeting) : "";
+    if (onlyGreeting && html !== target) {
+      setHtml(target);
+      // Der Editor übernimmt den Inhalt nur beim Aufbau: neu aufbauen lassen.
+      setEditorKey((k) => k + 1);
+    }
+  }
+  const hasDraft = !onlyGreeting || files.length > 0;
+  /** Entwurf der KI: allgemeine Anrede („Guten Tag,“) durch die persönliche ersetzen. */
+  const personalize = (draftHtml: string) => (greeting ? personalizeDraftGreeting(draftHtml, greeting) : draftHtml);
+
   // ── Copilot (nur öffentliche Antworten) ──
   const [copilotOpen, setCopilotOpen] = React.useState(false);
   const [lastDraft, setLastDraft] = React.useState<{ draft: CopilotDraftDto; inserted: boolean; prepared?: boolean } | null>(null);
@@ -590,7 +619,7 @@ export const Composer = React.forwardRef<
   }, [preparedDraft?.id]);
   const applyDraft = async (result: CopilotDraftDto) => {
     const editor = editorRef.current;
-    if (html.trim() && editor && !editor.isEmpty()) {
+    if (!onlyGreeting && editor && !editor.isEmpty()) {
       const ok = await confirm({
         title: "Text im Editor durch den Entwurf ersetzen?",
         description: "Ihr bisheriger Text geht dabei verloren. Ohne Ersetzen bleibt Ihr Text stehen – den Entwurf können Sie unter dem Editor einfügen.",
@@ -601,7 +630,7 @@ export const Composer = React.forwardRef<
         return;
       }
     }
-    editorRef.current?.setHtml(result.draftHtml);
+    editorRef.current?.setHtml(personalize(result.draftHtml));
     setLastDraft({ draft: result, inserted: true });
     toast.success("Entwurf eingefügt – bitte prüfen und selbst senden");
   };
@@ -631,13 +660,15 @@ export const Composer = React.forwardRef<
     setKindState(next);
     setError(null);
     // Weiterleitungen haben einen eigenen Editor; der Entwurf der Nachricht bleibt dabei unverändert erhalten.
-    if (html && next !== "FORWARD") setDraft(ticket.number, { kind: next, html, startedAt: startedAt() });
+    if (html && !isOnlyGreeting(html, knownGreetings) && next !== "FORWARD") setDraft(ticket.number, { kind: next, html, startedAt: startedAt() });
   };
   const onChange = (next: string) => {
     setHtml(next);
     setError(null);
-    setDraft(ticket.number, next ? { kind, html: next, startedAt: startedAt() } : null);
-    reportTyping(Boolean(next));
+    // Nur die Anrede ist noch kein Entwurf.
+    const written = Boolean(next) && !isOnlyGreeting(next, knownGreetings);
+    setDraft(ticket.number, written ? { kind, html: next, startedAt: startedAt() } : null);
+    reportTyping(written);
   };
 
   React.useImperativeHandle(ref, () => ({
@@ -659,7 +690,9 @@ export const Composer = React.forwardRef<
         setExpanded(true);
         return;
       }
-      requestAnimationFrame(() => editorRef.current?.insertHtml(draftHtml));
+      // Steht nur die Anrede im Editor, ersetzt eine Antwort sie (mit persönlicher Anrede statt „Guten Tag,“).
+      const replace = draftKind === "PUBLIC_REPLY" && isOnlyGreeting(html, knownGreetings);
+      requestAnimationFrame(() => (replace ? editorRef.current?.setHtml(personalize(draftHtml)) : editorRef.current?.insertHtml(draftHtml)));
     },
     loadScheduled: (scheduled) => {
       setKindState("PUBLIC_REPLY");
@@ -718,7 +751,7 @@ export const Composer = React.forwardRef<
   const attachmentsTooLarge = sendMail && attachedBytes > attachmentLimitBytes;
   // Solange nicht feststeht, ob eine E-Mail hinausgeht, wird keine öffentliche Antwort abgeschickt.
   const mailUndecided = isPublic && mailInfo.isLoading;
-  const canSend = html.trim().length > 0 && !uploading && !addComment.isPending && !mailUndecided && !attachmentsTooLarge;
+  const canSend = !onlyGreeting && !uploading && !addComment.isPending && !mailUndecided && !attachmentsTooLarge;
 
   /** Eingaben prüfen und die Nachricht zusammenstellen (`null`: Hinweis steht schon am Feld bzw. im Editor). */
   function buildPayload(setStatus?: TicketStatus): CreateCommentInput | null {
@@ -751,6 +784,8 @@ export const Composer = React.forwardRef<
     setCcOpen(false);
     setExpanded(false);
     setLastDraft(null);
+    // Nächste Antwort beginnt wieder mit der Anrede.
+    setAppliedGreeting(null);
     reportTyping(false);
   }
 
@@ -1040,7 +1075,7 @@ export const Composer = React.forwardRef<
           key={editorKey}
           ref={editorRef}
           ariaLabel={mode.label}
-          initialHtml={draft?.html ?? ""}
+          initialHtml={html}
           placeholder={mode.placeholder}
           onChange={onChange}
           onSubmit={() => void send()}
@@ -1120,7 +1155,7 @@ export const Composer = React.forwardRef<
           }}
           onInsert={() => {
             const editor = editorRef.current;
-            editor?.setHtml(editor.isEmpty() ? lastDraft.draft.draftHtml : `${html}${lastDraft.draft.draftHtml}`);
+            editor?.setHtml(editor.isEmpty() || onlyGreeting ? personalize(lastDraft.draft.draftHtml) : `${html}${lastDraft.draft.draftHtml}`);
             if (lastDraft.prepared) consumePrepared.mutate({ id: lastDraft.draft.id, action: "inserted" });
             setLastDraft({ ...lastDraft, inserted: true });
             toast.success("Entwurf eingefügt – bitte prüfen und selbst senden");
