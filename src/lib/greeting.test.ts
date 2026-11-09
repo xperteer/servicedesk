@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { greetingHtml, greetingText, isOnlyGreeting, parseSalutation, personalizeDraftGreeting } from "./greeting";
+import { greetingHtml, greetingText, isOnlyGreeting, learnGreeting, parseSalutation, personalizeDraftGreeting } from "./greeting";
 
 describe("Anrede", () => {
   it("mit Herr/Frau, mit vollem Namen oder allgemein", () => {
@@ -25,5 +25,25 @@ describe("Anrede", () => {
     expect(parseSalutation("Frau")).toBe("MS");
     expect(parseSalutation("Mrs.")).toBe("MS");
     expect(parseSalutation("Firma")).toBeNull();
+  });
+});
+
+describe("Anrede aus früheren Antworten", () => {
+  const anna = { firstName: "Anna", lastName: "Albrecht" };
+  it("übernimmt die häufigste persönliche Anrede und erkennt Frau/Herr", () => {
+    const r = learnGreeting(["Guten Tag Frau Albrecht,\n\nanbei …", "Guten Tag,\nkurz …", "Guten Tag Frau Albrecht,\ndanke", "Hallo Tom,\nan Tom im CC"], anna);
+    expect(r.greeting.DE).toBe("Guten Tag Frau Albrecht,");
+    expect(r.salutation).toBe("MS");
+    expect(r.basedOn).toBe(2);
+  });
+  it("Du-Form und Englisch getrennt", () => {
+    const r = learnGreeting(["Hallo Anna,\nkurz", "Hi Anna,\nthe fix", "Hallo Anna!\nmehr"], anna);
+    expect(r.greeting).toEqual({ DE: "Hallo Anna,", EN: "Hi Anna," });
+    expect(r.salutation).toBeNull();
+  });
+  it("Herr über „Sehr geehrter Herr …“; nichts ohne Namen", () => {
+    expect(learnGreeting(["Sehr geehrter Herr Kurz,\nText"], { lastName: "Kurz" }).salutation).toBe("MR");
+    expect(learnGreeting(["Guten Tag,\nText"], anna)).toEqual({ greeting: { DE: null, EN: null }, salutation: null, basedOn: 0 });
+    expect(learnGreeting(["Hallo Annabell,\nText"], anna).basedOn).toBe(0);
   });
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as React from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import { apiFetch } from "@/lib/client/api";
 import { useCan, useMeta, type OrganizationDto } from "@/lib/client/queries";
 import { formatDateTime, localDayKey, parseMoneyToCents } from "@/lib/format";
 import { CONTRACT_STATUS_LABEL, QUOTA_PERIOD_LABEL, ROUNDING_LABEL } from "@/lib/labels";
+import { SALUTATION_LABEL, type LearnedGreeting } from "@/lib/greeting";
 import { LANGUAGE_LABEL, type Lang } from "@/lib/language";
 import type { ContactInput, ContractInput, OrganizationInput } from "@/modules/organizations/schemas";
 import { cn } from "@/lib/utils";
@@ -186,6 +187,14 @@ function ContactForm({ onOpenChange, organizationId, contact, defaultLanguage = 
   );
   const [form, setForm] = React.useState(initial);
   const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => setForm((f) => ({ ...f, [key]: value }));
+  // Anrede aus früheren Antworten an diesen Ansprechpartner (nur Vorschlag, übernommen wird mit einem Klick).
+  const learned = useQuery({
+    queryKey: ["contact-greeting", contact?.id],
+    queryFn: () => apiFetch<LearnedGreeting>(`/api/v1/contacts/${contact!.id}/greeting-suggestion`),
+    enabled: Boolean(contact),
+    staleTime: 5 * 60_000,
+  });
+  const learnedText = learned.data ? (learned.data.greeting.DE ?? learned.data.greeting.EN) : null;
   const canInvite = useMeta().data?.invitationsAvailable ?? false;
   // Einladung anbieten, wenn der Zugang neu eingeschaltet wird (bzw. noch nie eingeladen wurde).
   const offerInvite = canInvite && form.portalAccess && Boolean(form.email.trim()) && form.isActive && (!contact?.portalAccess || !contact.portalInvitedAt);
@@ -244,6 +253,16 @@ function ContactForm({ onOpenChange, organizationId, contact, defaultLanguage = 
           <Field label="Nachname">
             <Input value={form.lastName} onChange={(e) => set("lastName", e.target.value)} required maxLength={100} />
           </Field>
+          {learnedText || (learned.data?.salutation && !form.salutation) ? (
+            <p className="text-[12px] text-ink-3 sm:col-span-3" data-testid="greeting-suggestion">
+              {learnedText ? <>Bisher angesprochen mit „{learnedText.replace(/,$/, "")}“ ({learned.data!.basedOn} Antworten) – so beginnen auch neue Antworten. </> : null}
+              {learned.data?.salutation && !form.salutation ? (
+                <button type="button" className="font-medium text-accent hover:underline" onClick={() => set("salutation", learned.data!.salutation!)}>
+                  Anrede „{SALUTATION_LABEL[learned.data.salutation]}“ übernehmen
+                </button>
+              ) : null}
+            </p>
+          ) : null}
         </div>
         <Field label="E-Mail" className="sm:col-span-2">
           <Input type="email" value={form.email} onChange={(e) => set("email", e.target.value)} maxLength={200} />

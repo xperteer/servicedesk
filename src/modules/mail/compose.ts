@@ -1,5 +1,6 @@
 import type { Prisma } from "@/generated/prisma/client";
-import { greetingText, type GreetingPerson } from "@/lib/greeting";
+import { greetingText, type GreetingPerson, type LearnedGreeting } from "@/lib/greeting";
+import { learnedGreetingFor } from "@/modules/organizations/greeting-learning";
 import type { Ctx, SessionUser } from "@/lib/context";
 import { prisma, type Db } from "@/lib/db";
 import { env } from "@/lib/env";
@@ -244,7 +245,7 @@ export async function getTicketMailInfo(ctx: Ctx, ref: string) {
   const own = config?.mailbox ?? null;
   const mailbox = await findConfiguredMailbox();
 
-  const [contacts, thread, lastCustomerMessage, greetingSetting] = await Promise.all([
+  const [contacts, thread, lastCustomerMessage, greetingSetting, learned] = await Promise.all([
     prisma.contact.findMany({
       where: { organizationId: ticket.organizationId, isActive: true, email: { not: null } },
       orderBy: [{ isPrimary: "desc" }, { lastName: "asc" }],
@@ -260,6 +261,8 @@ export async function getTicketMailInfo(ctx: Ctx, ref: string) {
     // Nur für den Hinweis „wirkt englisch“: die jüngste öffentliche Nachricht des Kunden (nie eine interne Notiz).
     prisma.comment.findFirst({ where: { ticketId: ticket.id, visibility: "PUBLIC", authorType: "CONTACT" }, orderBy: { createdAt: "desc" }, select: { bodyText: true } }),
     prisma.ticketSettings.findUnique({ where: { id: "default" }, select: { replyGreeting: true } }) as Promise<{ replyGreeting: boolean } | null>,
+    // Wie die Mitarbeiter den Ansprechpartner des Tickets bisher angesprochen haben („Hallo Anna,“) – geht vor.
+    ticket.contact ? learnedGreetingFor(ticket.contact) : Promise.resolve(null),
   ]);
   const orgLanguage = ticket.organization.defaultLanguage;
   const contactLanguageOf = new Map(contacts.map((c) => [c.email!.toLowerCase(), effectiveLanguage(c.language, orgLanguage)]));
@@ -335,17 +338,29 @@ export async function getTicketMailInfo(ctx: Ctx, ref: string) {
      * Anrede für die Vorbelegung des Antwortfensters (src/lib/greeting.ts): je Adresse eines Ansprechpartners, für den
      * Ansprechpartner des Tickets (ohne Empfänger) und allgemein (unbekannte Empfänger).
      */
-    greeting: {
-      enabled: greetingSetting?.replyGreeting ?? true,
-      byAddress: Object.fromEntries(contacts.map((c) => [c.email!.toLowerCase(), greetingsOf(c)])) as Record<string, Record<Lang, string>>,
-      ticketContact: ticket.contact ? greetingsOf(ticket.contact) : null,
-      generic: greetingsOf(null),
-    },
+    greeting: (() => {
+      const ticketContact = ticket.contact ? withLearned(greetingsOf(ticket.contact), learned) : null;
+      const byAddress = Object.fromEntries(contacts.map((c) => [c.email!.toLowerCase(), greetingsOf(c)])) as Record<string, Record<Lang, string>>;
+      if (ticketContact && contactAddress) byAddress[contactAddress] = ticketContact;
+      return {
+        enabled: greetingSetting?.replyGreeting ?? true,
+        byAddress,
+        ticketContact,
+        generic: greetingsOf(null),
+        /** Anrede des Ansprechpartners stammt aus früheren Antworten (Hinweis im Antwortfenster). */
+        learned: Boolean(learned && (learned.greeting.DE || learned.greeting.EN)),
+      };
+    })(),
     limits: { to: MAX_TO_RECIPIENTS, cc: MAX_CC_RECIPIENTS, attachmentsMb: env().MAIL_MAX_ATTACHMENTS_MB },
   };
 }
 
 function greetingsOf(person: GreetingPerson): Record<Lang, string> {
   return { DE: greetingText(person, "DE"), EN: greetingText(person, "EN") };
+}
+
+/** Gelernte Anrede je Sprache vor die gebildete setzen. */
+function withLearned(base: Record<Lang, string>, learned: LearnedGreeting | null): Record<Lang, string> {
+  return { DE: learned?.greeting.DE ?? base.DE, EN: learned?.greeting.EN ?? base.EN };
 }
 export type TicketMailInfo = Awaited<ReturnType<typeof getTicketMailInfo>>;
