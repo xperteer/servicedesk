@@ -242,8 +242,16 @@ describe("Regeln: zeitbasiert", () => {
     await prisma.ticket.update({ where: { id: t.id }, data: { statusChangedAt: days(30) } });
     expect(await processTimeRules()).toEqual({ applied: 1 });
     expect((await getTicket(f.adminCtx, t.id)).status).toBe("SOLVED");
-    // Nie „Geschlossen“ – das Schema lehnt es ab.
-    await expect(updateRule(f.adminCtx, rule.id, { actions: [{ type: "SET_STATUS", status: "CLOSED" as "SOLVED" }] })).rejects.toBeInstanceOf(ValidationError);
+    // „Geschlossen“ nur bei „Zeit seit … überschritten“ mit „Wartet auf Kunde“ oder „Gelöst“ – sonst lehnt das Schema es ab.
+    await expect(
+      updateRule(f.adminCtx, rule.id, { triggerConfig: { time: { kind: "FOLLOW_UP_DUE" } }, actions: [{ type: "SET_STATUS", status: "CLOSED" }] }),
+    ).rejects.toBeInstanceOf(ValidationError);
+    await updateRule(f.adminCtx, rule.id, { actions: [{ type: "SET_STATUS", status: "CLOSED" }] });
+    await updateTicket(f.agentCtx, t.id, { status: "OPEN" });
+    await updateTicket(f.agentCtx, t.id, { status: "PENDING" });
+    await prisma.ticket.update({ where: { id: t.id }, data: { statusChangedAt: days(30) } });
+    expect(await processTimeRules()).toEqual({ applied: 1 });
+    expect((await getTicket(f.adminCtx, t.id)).status).toBe("CLOSED");
   });
 
   it("Wiedervorlage fällig und SLA-Frist in X Minuten", async () => {

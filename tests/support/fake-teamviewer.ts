@@ -20,10 +20,19 @@ export type FakeSession = {
   valid_until: string;
 };
 export type FakeConnection = {
-  session_code: string;
+  /** Fehlt bei Direktverbindungen (ohne Servicefall). */
+  session_code?: string;
   start_date: string;
   end_date?: string;
+  id?: string;
+  userid?: string;
+  username?: string;
+  deviceid?: string;
+  devicename?: string;
+  groupname?: string;
+  notes?: string;
 };
+export type FakeDevice = { device_id: string; remotecontrol_id: string; alias?: string };
 type Failure = { path: RegExp; status: number; times: number };
 
 export class FakeTeamViewer {
@@ -33,6 +42,9 @@ export class FakeTeamViewer {
   connections: FakeConnection[] = [];
   /** false: Verbindungsberichte antworten mit 403 (Lizenz ohne Berichte). */
   reportsAllowed = true;
+  devices: FakeDevice[] = [];
+  /** false: Computerliste antwortet mit 403 (Recht fehlt). */
+  devicesAllowed = true;
   readonly requests: { method: string; path: string; body: unknown }[] = [];
   private failures: Failure[] = [];
   private counter = 100;
@@ -69,6 +81,8 @@ export class FakeTeamViewer {
     this.sessions = [];
     this.connections = [];
     this.reportsAllowed = true;
+    this.devices = [];
+    this.devicesAllowed = true;
     this.failures = [];
     this.requests.length = 0;
   }
@@ -180,6 +194,10 @@ export class FakeTeamViewer {
         records: this.connections.filter((c) => !code || c.session_code === code).map((c, i) => ({ id: `r${i}`, userid: "u1", ...c })),
         records_remaining: 0,
       });
+    }
+    if (route === "GET /api/v1/devices") {
+      if (!this.devicesAllowed) return this.json(res, 403, { error: "insufficient_rights" });
+      return this.json(res, 200, { devices: this.devices });
     }
     return this.json(res, 404, { error: `Unbekannte Route ${route}` });
   }
