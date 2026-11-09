@@ -40,7 +40,9 @@ async function accessibleTicket(ctx: Ctx, ref: string): Promise<{ id: string; st
   });
   if (!ticket) throw new NotFoundError("Ticket");
   const last = ticket.comments[0];
-  return { id: ticket.id, stamp: [ticket.updatedAt.toISOString(), last?.id ?? "", last?.editedAt?.toISOString() ?? ""].join("|") };
+  // Aufgaben (Checkliste) ändern das Ticket selbst nicht – ihr Stand gehört trotzdem in den Stempel.
+  const tasks: { _count: number; _max: { updatedAt: Date | null } } = await prisma.ticketTask.aggregate({ where: { ticketId: ticket.id }, _count: true, _max: { updatedAt: true } });
+  return { id: ticket.id, stamp: [ticket.updatedAt.toISOString(), last?.id ?? "", last?.editedAt?.toISOString() ?? "", tasks._count, tasks._max.updatedAt?.toISOString() ?? ""].join("|") };
 }
 
 async function accessibleTicketId(ctx: Ctx, ref: string): Promise<string> {

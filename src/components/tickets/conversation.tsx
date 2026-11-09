@@ -307,6 +307,15 @@ function describeEvent(e: EventDto): string[] {
       return [`Fernwartung ${String(m.code)}: Kunde verbunden`];
     case "remote.ended":
       return [`Fernwartung ${String(m.code)}: Verbindung beendet${m.minutes ? ` nach ${formatMinutes(Number(m.minutes))}` : ""}${Number(m.connections) > 1 ? ` (${String(m.connections)} Verbindungen)` : ""}`];
+    case "task.add": {
+      const titles = Array.isArray(m.titles) ? (m.titles as string[]) : [];
+      const n = Number(m.count) || titles.length;
+      return [`hat ${n === 1 ? "eine Aufgabe" : `${n} Aufgaben`} hinzugefügt${m.source === "ai" ? " (KI-Vorschlag)" : ""}${titles.length ? `: ${titles.map((t) => `„${t}“`).join(", ")}${n > titles.length ? " …" : ""}` : ""}`];
+    }
+    case "task.done":
+      return [`hat „${String(m.title)}“ erledigt`];
+    case "task.reopen":
+      return [`hat „${String(m.title)}“ wieder geöffnet`];
     case "mail.assign":
       return [`hat eine E-Mail von ${String(m.from ?? "unbekanntem Absender")} zugeordnet${m.result === "Neues Ticket" ? " (neues Ticket)" : ""}`];
     case "mail.retry":

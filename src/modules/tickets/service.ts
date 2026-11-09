@@ -89,7 +89,8 @@ function toListItem(t: ListRow, now: Date) {
     purgeAt: t.deletedAt ? purgeDate(t.deletedAt) : null,
   };
 }
-export type TicketListItem = ReturnType<typeof toListItem>;
+/** `tasks`: offene und alle Aufgaben (Checkliste); null ohne Aufgaben. */
+export type TicketListItem = ReturnType<typeof toListItem> & { tasks: { open: number; total: number } | null };
 
 const coreInclude = {
   assignee: { select: { id: true, name: true } },
@@ -226,7 +227,18 @@ export async function listTickets(
       take: pageSize,
     }),
   ]);
-  return { items: rows.map((r) => toListItem(r, now)), total, page, pageSize };
+  // Aufgaben je Ticket (Abzeichen „☑ 2/5“) – eine Abfrage für die ganze Seite.
+  const taskRows: { ticketId: string; done: boolean; _count: { _all: number } }[] = rows.length
+    ? ((await prisma.ticketTask.groupBy({ by: ["ticketId", "done"], where: { ticketId: { in: rows.map((r) => r.id) } }, _count: { _all: true } })) as unknown as { ticketId: string; done: boolean; _count: { _all: number } }[])
+    : [];
+  const tasks = new Map<string, { open: number; total: number }>();
+  for (const t of taskRows) {
+    const entry = tasks.get(t.ticketId) ?? { open: 0, total: 0 };
+    entry.total += t._count._all;
+    if (!t.done) entry.open += t._count._all;
+    tasks.set(t.ticketId, entry);
+  }
+  return { items: rows.map((r) => ({ ...toListItem(r, now), tasks: tasks.get(r.id) ?? null })), total, page, pageSize };
 }
 
 /** Filterbedingung inklusive Volltextsuche – gemeinsam für Liste und Zähler, damit beide übereinstimmen. */
@@ -380,7 +392,7 @@ export async function getTimeline(ctx: Ctx, ref: string) {
     prisma.auditLog.findMany({
       where: {
         ticketId: ticket.id,
-        action: { in: ["ticket.create", "ticket.update", "ticket.merge", "ticket.link", "ticket.unlink", "ticket.followup_due", "ticket.auto_close", "ticket.delete", "ticket.restore", "time_entry.create", "time_entry.approve", "mail.assign", "mail.retry", "mail.delivery_failed", "rule.notify", "macro.apply", "survey.respond", "remote.create", "remote.close", "remote.connected", "remote.ended"] },
+        action: { in: ["ticket.create", "ticket.update", "ticket.merge", "ticket.link", "ticket.unlink", "ticket.followup_due", "ticket.auto_close", "ticket.delete", "ticket.restore", "time_entry.create", "time_entry.approve", "mail.assign", "mail.retry", "mail.delivery_failed", "rule.notify", "macro.apply", "survey.respond", "remote.create", "remote.close", "remote.connected", "remote.ended", "task.add", "task.done", "task.reopen"] },
       },
       orderBy: { at: "asc" },
       include: { actor: { select: { id: true, name: true } }, actorContact: { select: { firstName: true, lastName: true } } },
@@ -475,7 +487,7 @@ async function resolveTagIds(tx: Tx, names: string[]): Promise<string[]> {
   return tags.map((t) => t.id);
 }
 
-async function assertAssignable(db: Db, assigneeId: string, organizationId: string) {
+export async function assertAssignable(db: Db, assigneeId: string, organizationId: string) {
   const user = await db.user.findUnique({ where: { id: assigneeId }, include: { organizationAccess: { select: { organizationId: true } } } });
   if (!user || !user.isActive) throw new ValidationError("Der gewählte Bearbeiter existiert nicht oder ist deaktiviert.");
   if (user.role !== "ADMIN" && user.restrictedToOrganizations && !user.organizationAccess.some((a) => a.organizationId === organizationId)) {

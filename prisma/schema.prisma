@@ -81,6 +81,9 @@ model User {
   requestedAnalyses  TicketAnalysis[]
   aiFeedback         AiFeedback[]
   aiDrafts           AiDraft[]
+  createdTasks       TicketTask[]             @relation("TicketTaskCreator")
+  assignedTasks      TicketTask[]             @relation("TicketTaskAssignee")
+  completedTasks     TicketTask[]             @relation("TicketTaskCompleter")
   authoredArticles   KnowledgeArticle[]       @relation("KnowledgeAuthor")
   editedArticles     KnowledgeArticle[]       @relation("KnowledgeEditor")
   notificationSettings UserNotificationSettings?
@@ -605,6 +608,7 @@ model Ticket {
   createdBy    User?            @relation("TicketCreator", fields: [createdById], references: [id], onDelete: SetNull)
   category     Category?        @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   resolutionCode ResolutionCode? @relation(fields: [resolutionCodeId], references: [id], onDelete: SetNull)
+  tasks        TicketTask[]
   slaPolicy    SlaPolicy?       @relation(fields: [slaPolicyId], references: [id], onDelete: SetNull)
   mergedInto   Ticket?          @relation("TicketMerge", fields: [mergedIntoId], references: [id], onDelete: SetNull)
   mergedFrom   Ticket[]         @relation("TicketMerge")
@@ -1550,6 +1554,8 @@ enum AiPurpose {
   ATTACHMENT_OCR
   /// Lösung eines Tickets aus dem Verlauf vorschlagen („Vorschlag mit KI“ beim Lösen).
   RESOLUTION_SUGGEST
+  /// Aufgaben (Checkliste) zu einem Ticket vorschlagen.
+  TASKS_SUGGEST
 }
 
 enum AiCallStatus {
@@ -2297,6 +2303,39 @@ enum ResolutionRequirement {
   CODE
   /// Lösungsart und Beschreibung müssen ausgefüllt sein.
   BOTH
+}
+
+enum TicketTaskSource {
+  MANUAL
+  /// Vom Mitarbeiter aus dem Vorschlag der KI übernommen.
+  AI
+}
+
+/// Aufgabe (Checkliste) eines Tickets – intern, nie im Kundenportal (docs/AUFGABEN.md).
+model TicketTask {
+  id           String           @id @default(cuid())
+  ticketId     String
+  title        String
+  /// Kurze Begründung des KI-Vorschlags (nur Hinweis).
+  note         String?
+  position     Int              @default(0)
+  done         Boolean          @default(false)
+  doneAt       DateTime?
+  doneById     String?
+  assigneeId   String?
+  dueAt        DateTime?
+  source       TicketTaskSource @default(MANUAL)
+  createdById  String?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  ticket    Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  doneBy    User?  @relation("TicketTaskCompleter", fields: [doneById], references: [id], onDelete: SetNull)
+  assignee  User?  @relation("TicketTaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  createdBy User?  @relation("TicketTaskCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([ticketId, position])
+  @@index([assigneeId, done])
 }
 
 /// Lösungsart (Verwaltung → Lösungsarten), z. B. „Bedienung/Schulung“, „Fehler behoben“ – für Auswertung und Lösungsmeldung.

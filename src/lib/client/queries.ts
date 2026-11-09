@@ -56,6 +56,7 @@ export function invalidateTicket(qc: QueryClient, ref?: string | number): void {
   if (ref !== undefined) {
     void qc.invalidateQueries({ queryKey: qk.ticket(ref) });
     void qc.invalidateQueries({ queryKey: qk.timeline(ref) });
+    void qc.invalidateQueries({ queryKey: ["ticket-tasks", String(ref)] });
     // Empfängervorschläge und CC des Antwort-Editors hängen an Ansprechpartner und CC-Liste des Tickets.
     void qc.invalidateQueries({ queryKey: ["ticket-mail", String(ref)] });
   } else {

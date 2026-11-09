@@ -13,12 +13,13 @@ import { Avatar } from "@/components/ui/misc";
 import type { TicketChannel, TicketPriority, TicketStatus } from "@/generated/prisma/enums";
 import { apiFetch } from "@/lib/client/api";
 import { useMailStatus, useTicketMail } from "@/lib/client/mail";
-import { invalidateTicket, showError, useMeta, useOrganizationOptions, useUpdateTicket, type TicketDto } from "@/lib/client/queries";
+import { invalidateTicket, showError, useCan, useMeta, useOrganizationOptions, useUpdateTicket, type TicketDto } from "@/lib/client/queries";
 import { formatDateTime, fromLocalInputValue, toLocalInputValue } from "@/lib/format";
 import { CHANNEL_LABEL, LINK_LABEL, LINK_LABEL_INVERSE, PORTAL_PRIORITY_LABEL, PRIORITY_LABEL, PRIORITY_ORDER, STATUS_LABEL, STATUS_ORDER } from "@/lib/labels";
 import { parseRecipientInput } from "@/lib/mail-ui";
 import { toast } from "sonner";
 import { ResolutionSection, useResolutionGuard } from "./resolution";
+import { TaskSection } from "./tasks";
 
 const USER_CHANNELS: readonly TicketChannel[] = ["MANUAL", "PHONE", "EMAIL"];
 type UserChannel = "MANUAL" | "PHONE" | "EMAIL";
@@ -81,6 +82,7 @@ export function TicketProperties({ ticket, onLink }: { ticket: TicketDto; onLink
   const confirm = useConfirm();
   const patch = (changes: Parameters<typeof update.mutate>[0]) => update.mutate(changes);
   const resolutionGuard = useResolutionGuard(ticket);
+  const canWriteTasks = useCan("ticket.write");
   /** Ergänzt den aktuell gesetzten Wert, falls er (z. B. weil inzwischen deaktiviert) nicht mehr zur Auswahl steht. */
   const withCurrent = <T extends { value: string }>(options: T[], current: T | null): T[] => (current && !options.some((o) => o.value === current.value) ? [...options, current] : options);
 
@@ -301,6 +303,8 @@ export function TicketProperties({ ticket, onLink }: { ticket: TicketDto; onLink
         </Row>
       </section>
       {resolutionGuard.dialog}
+
+      <TaskSection ticket={ticket} canWrite={canWriteTasks} />
 
       <ResolutionSection ticket={ticket} disabled={closed} onPatch={patch} />
 
