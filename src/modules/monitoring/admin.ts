@@ -6,9 +6,10 @@ import { env } from "@/lib/env";
 import { NotFoundError, ValidationError } from "@/lib/errors";
 import { audit, diffFields } from "@/modules/audit/audit";
 import { assertCan } from "@/modules/auth/permissions";
-import { describeTarget, parseCheckParams, type createCheckSchema, type createMaintenanceSchema, type monitorSettingsSchema, type updateAgentSchema, type updateCheckSchema, type createAgentSchema } from "./schemas";
+import { isNewerVersion, LINUX_AGENT_FILE, loadAgentManifest, personalAgentFileName, WINDOWS_AGENT_FILE } from "./agent-files";
+import { describeTarget, parseCheckParams, type createCheckSchema, type createEnrollKeySchema, type createMaintenanceSchema, type monitorSettingsSchema, type updateAgentSchema, type updateCheckSchema, type createAgentSchema } from "./schemas";
 import { loadMonitorSettings } from "./settings";
-import { enrollmentCodeHash, ENROLLMENT_CODE_TTL_MS, newEnrollmentCode } from "./tokens";
+import { enrollKeyHash, enrollmentCodeHash, ENROLLMENT_CODE_TTL_MS, newEnrollKey, newEnrollmentCode } from "./tokens";
 
 /**
  * Verwaltung → Monitoring (Berechtigung `monitoring.manage`, nur Administratoren): Agenten, Prüfungen,
@@ -18,15 +19,26 @@ import { enrollmentCodeHash, ENROLLMENT_CODE_TTL_MS, newEnrollmentCode } from ".
 /** Dateiname der Agent-Dateien (Build: .github/workflows/agent.yml, siehe docs/MONITORING.md). */
 export const AGENT_BINARY = { windows: "xperteer-agent.exe", linux: "xperteer-agent-linux-amd64" } as const;
 
-function enrollmentInfo(code: string, expiresAt: Date) {
+const DOWNLOAD_PATH = "/api/agent/v1/download";
+
+/**
+ * Alles für die Einrichtung mit einem Code oder Schlüssel: Befehle für Windows und Linux und – wenn der ServiceDesk
+ * die Agent-Dateien ausliefert – der persönliche Download (Datei mit Server und Schlüssel im Namen, Doppelklick genügt).
+ */
+function enrollmentInfo(code: string, expiresAt: Date, filesAvailable: boolean) {
   const server = env().APP_URL.replace(/\/+$/, "");
+  const personal = filesAvailable ? personalAgentFileName(server, code) : null;
   return {
     code,
     expiresAt,
     server,
+    /** Persönlicher Download für Windows; `null`, wenn die Dateien fehlen oder die Adresse sich nicht einbetten lässt. */
+    download: personal ? { fileName: personal, url: `${server}${DOWNLOAD_PATH}/${personal}` } : null,
     commands: {
       windows: `.\\${AGENT_BINARY.windows} install --server ${server} --code ${code}`,
-      linux: `sudo ./${AGENT_BINARY.linux} install --server ${server} --code ${code}`,
+      linux: filesAvailable
+        ? `curl -fsSLo xperteer-agent ${server}${DOWNLOAD_PATH}/${LINUX_AGENT_FILE} && chmod +x xperteer-agent && sudo ./xperteer-agent install --server ${server} --code ${code}`
+        : `sudo ./${AGENT_BINARY.linux} install --server ${server} --code ${code}`,
     },
   };
 }
@@ -40,8 +52,15 @@ function enrollmentData(now: Date) {
 
 export async function getMonitoringAdmin(ctx: Ctx, now = new Date()) {
   assertCan(ctx, "monitoring.manage");
-  const [settings, agents, maintenance] = await Promise.all([
+  const [settings, manifest, enrollKeys, agents, maintenance] = await Promise.all([
     loadMonitorSettings(prisma),
+    loadAgentManifest(),
+    prisma.monitorEnrollKey.findMany({
+      // Abgelaufene und widerrufene Schlüssel bleiben noch 30 Tage in der Liste (Nachvollziehbarkeit).
+      where: { expiresAt: { gt: new Date(now.getTime() - 30 * 86_400_000) } },
+      include: { organization: { select: { id: true, name: true } } },
+      orderBy: { createdAt: "desc" },
+    }),
     prisma.monitorAgent.findMany({
       include: { organization: { select: { id: true, name: true } }, checks: { orderBy: { name: "asc" } } },
       orderBy: [{ organization: { name: "asc" } }, { name: "asc" }],
@@ -56,12 +75,35 @@ export async function getMonitoringAdmin(ctx: Ctx, now = new Date()) {
     settings,
     server: env().APP_URL.replace(/\/+$/, ""),
     binaries: AGENT_BINARY,
+    /** Vom ServiceDesk ausgelieferte Agent-Version samt Download-Adressen; `null`, wenn keine Dateien vorliegen. */
+    release: manifest
+      ? {
+          version: manifest.version,
+          windowsUrl: Object.hasOwn(manifest.files, WINDOWS_AGENT_FILE) ? `${DOWNLOAD_PATH}/${WINDOWS_AGENT_FILE}` : null,
+          linuxUrl: Object.hasOwn(manifest.files, LINUX_AGENT_FILE) ? `${DOWNLOAD_PATH}/${LINUX_AGENT_FILE}` : null,
+        }
+      : null,
+    enrollKeys: enrollKeys.map((k) => ({
+      id: k.id,
+      organization: k.organization,
+      hint: k.hint,
+      createdAt: k.createdAt,
+      createdByName: k.createdByName,
+      expiresAt: k.expiresAt,
+      maxAgents: k.maxAgents,
+      useCount: k.useCount,
+      lastUsedAt: k.lastUsedAt,
+      revokedAt: k.revokedAt,
+      usable: !k.revokedAt && k.expiresAt.getTime() > now.getTime() && k.useCount < k.maxAgents,
+    })),
     agents: agents.map((a) => ({
       id: a.id,
       organization: a.organization,
       name: a.name,
       hostname: a.hostname,
       version: a.version,
+      /** Der ServiceDesk hält eine neuere Version bereit, als der Agent zuletzt gemeldet hat. */
+      updateAvailable: manifest ? isNewerVersion(a.version, manifest.version) : false,
       os: a.os,
       isActive: a.isActive,
       enrolledAt: a.enrolledAt,
@@ -104,8 +146,8 @@ export async function updateMonitorSettings(ctx: Ctx, input: z.output<typeof mon
   assertCan(ctx, "monitoring.manage");
   return inTransaction(prisma, async (tx) => {
     const before = await loadMonitorSettings(tx);
-    await tx.monitorSettings.upsert({ where: { id: "default" }, create: { id: "default", ticketPriority: input.ticketPriority ?? before.ticketPriority, failureThreshold: input.failureThreshold ?? before.failureThreshold }, update: input });
-    const changes = diffFields(before, input, ["ticketPriority", "failureThreshold"]);
+    await tx.monitorSettings.upsert({ where: { id: "default" }, create: { id: "default", ticketPriority: input.ticketPriority ?? before.ticketPriority, failureThreshold: input.failureThreshold ?? before.failureThreshold, agentAutoUpdate: input.agentAutoUpdate ?? before.agentAutoUpdate }, update: input });
+    const changes = diffFields(before, input, ["ticketPriority", "failureThreshold", "agentAutoUpdate"]);
     if (Object.keys(changes).length) await audit(tx, ctx, { action: "monitoring.settings_update", entityType: "monitor_settings", entityId: "default", changes });
     return loadMonitorSettings(tx);
   });
@@ -119,10 +161,48 @@ export async function createAgent(ctx: Ctx, input: z.output<typeof createAgentSc
   if (!org) throw new NotFoundError("Kunde");
   if (!org.isActive) throw new ValidationError("Für deaktivierte Kunden können keine Agenten angelegt werden.");
   const enrollment = enrollmentData(now);
+  const filesAvailable = (await loadAgentManifest()) !== null;
   return inTransaction(prisma, async (tx) => {
     const agent = await tx.monitorAgent.create({ data: { organizationId: org.id, name: input.name, ...enrollment.data } });
     await audit(tx, ctx, { action: "monitoring.agent_create", entityType: "monitor_agent", entityId: agent.id, organizationId: org.id, metadata: { name: agent.name } });
-    return { agent: { id: agent.id, name: agent.name, organization: { id: org.id, name: org.name } }, enrollment: enrollmentInfo(enrollment.code, enrollment.expiresAt) };
+    return { agent: { id: agent.id, name: agent.name, organization: { id: org.id, name: org.name } }, enrollment: enrollmentInfo(enrollment.code, enrollment.expiresAt, filesAvailable) };
+  });
+}
+
+// ───────────────────────────── Einrichtungsschlüssel je Kunde ─────────────────────────────
+
+/**
+ * Einrichtungsschlüssel für einen Kunden: Damit richten sich beliebige Rechner des Kunden selbst ein (je Rechner ein
+ * Agent mit dem Rechnernamen) – bis zum Ablauf und für höchstens `maxAgents` neue Rechner. Der Schlüssel steht nur
+ * in dieser Antwort; gespeichert wird sein Hash.
+ */
+export async function createEnrollKey(ctx: Ctx, input: z.output<typeof createEnrollKeySchema>, now = new Date()) {
+  assertCan(ctx, "monitoring.manage");
+  const org = await prisma.organization.findUnique({ where: { id: input.organizationId }, select: { id: true, isActive: true, name: true } });
+  if (!org) throw new NotFoundError("Kunde");
+  if (!org.isActive) throw new ValidationError("Für deaktivierte Kunden können keine Schlüssel erzeugt werden.");
+  const key = newEnrollKey();
+  const expiresAt = new Date(now.getTime() + input.validDays * 86_400_000);
+  const filesAvailable = (await loadAgentManifest()) !== null;
+  return inTransaction(prisma, async (tx) => {
+    const row = await tx.monitorEnrollKey.create({
+      data: { organizationId: org.id, keyHash: enrollKeyHash(key)!, hint: key.slice(-4), expiresAt, maxAgents: input.maxAgents, createdByName: ctx.user?.name ?? null },
+      select: { id: true },
+    });
+    await audit(tx, ctx, { action: "monitoring.enroll_key_create", entityType: "monitor_enroll_key", entityId: row.id, organizationId: org.id, metadata: { hint: key.slice(-4), expiresAt: expiresAt.toISOString(), maxAgents: input.maxAgents } });
+    return { id: row.id, organization: { id: org.id, name: org.name }, maxAgents: input.maxAgents, enrollment: enrollmentInfo(key, expiresAt, filesAvailable) };
+  });
+}
+
+/** Schlüssel widerrufen: Ab sofort richtet sich damit kein Rechner mehr ein. Eingerichtete Agenten laufen weiter. */
+export async function revokeEnrollKey(ctx: Ctx, id: string, now = new Date()): Promise<void> {
+  assertCan(ctx, "monitoring.manage");
+  const key = await prisma.monitorEnrollKey.findUnique({ where: { id }, select: { id: true, organizationId: true, hint: true, revokedAt: true } });
+  if (!key) throw new NotFoundError("Schlüssel");
+  if (key.revokedAt) return;
+  await inTransaction(prisma, async (tx) => {
+    await tx.monitorEnrollKey.update({ where: { id }, data: { revokedAt: now } });
+    await audit(tx, ctx, { action: "monitoring.enroll_key_revoke", entityType: "monitor_enroll_key", entityId: id, organizationId: key.organizationId, metadata: { hint: key.hint } });
   });
 }
 
@@ -138,11 +218,12 @@ export async function renewEnrollmentCode(ctx: Ctx, id: string, now = new Date()
   const agent = await loadAgent(id);
   if (!agent.isActive) throw new ValidationError("Der Agent ist gesperrt. Entsperren Sie ihn vor der Einrichtung.");
   const enrollment = enrollmentData(now);
+  const filesAvailable = (await loadAgentManifest()) !== null;
   await inTransaction(prisma, async (tx) => {
     await tx.monitorAgent.update({ where: { id }, data: enrollment.data });
     await audit(tx, ctx, { action: "monitoring.agent_enroll_code", entityType: "monitor_agent", entityId: id, organizationId: agent.organizationId, metadata: { name: agent.name, expiresAt: enrollment.expiresAt.toISOString() } });
   });
-  return { agent: { id: agent.id, name: agent.name, organization: agent.organization }, enrollment: enrollmentInfo(enrollment.code, enrollment.expiresAt) };
+  return { agent: { id: agent.id, name: agent.name, organization: agent.organization }, enrollment: enrollmentInfo(enrollment.code, enrollment.expiresAt, filesAvailable) };
 }
 
 /** Umbenennen, sperren (`isActive: false` – der Schlüssel wird abgelehnt, die Prüfungen ruhen) oder entsperren. */

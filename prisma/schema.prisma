@@ -259,6 +259,7 @@ model Organization {
   notifications Notification[]
   vaultLinks          OrganizationVaultLink[]
   monitorAgents       MonitorAgent[]
+  monitorEnrollKeys   MonitorEnrollKey[]
   monitorChecks       MonitorCheck[]
   monitorIncidents    MonitorIncident[]
   monitorMaintenances MonitorMaintenance[]
@@ -2238,7 +2239,32 @@ model MonitorSettings {
   ticketPriority   TicketPriority @default(HIGH)
   /// Fehlschläge in Folge bis „gestört“ (Vorgabe für Prüfungen ohne eigene Schwelle).
   failureThreshold Int            @default(3)
+  /// Agenten holen sich neue Versionen selbst vom ServiceDesk (geprüft per SHA-256).
+  agentAutoUpdate  Boolean        @default(true)
   updatedAt        DateTime       @updatedAt
+}
+
+/// Einrichtungsschlüssel je Kunde: Mit einem Schlüssel richten sich mehrere Rechner des Kunden selbst ein (je Rechner
+/// entsteht ein Agent mit dem Rechnernamen). Gespeichert ist nur der SHA-256-Hash; der Schlüssel läuft ab und lässt
+/// sich widerrufen.
+model MonitorEnrollKey {
+  id             String    @id @default(cuid())
+  organizationId String
+  keyHash        String    @unique
+  /// Die letzten vier Zeichen – nur zur Wiedererkennung in der Liste.
+  hint           String
+  expiresAt      DateTime
+  /// So viele neue Rechner dürfen sich mit dem Schlüssel höchstens einrichten.
+  maxAgents      Int       @default(25)
+  useCount       Int       @default(0)
+  lastUsedAt     DateTime?
+  revokedAt      DateTime?
+  createdByName  String?
+  createdAt      DateTime  @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
 }
 
 // ───────────────────────────── MCP-Zugang (docs/MCP.md) ─────────────────────────────

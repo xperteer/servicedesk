@@ -114,3 +114,42 @@ func waitFor(t *testing.T, cond func() bool) {
 	}
 	t.Fatal("Bedingung nicht erreicht")
 }
+
+func TestRunnerRestartsAfterUpdateAndWaitsAfterFailure(t *testing.T) {
+	client := &fakeClient{cfg: api.Config{Update: &api.Update{Version: "9.0.0", Path: "download/x", SHA256: "00", Size: 1}}}
+	var mu sync.Mutex
+	calls := 0
+	fail := true
+	r := New(Options{
+		Client: client, Log: log.New(io.Discard, "", 0), DefaultConfig: 20 * time.Millisecond, UpdateRetry: 150 * time.Millisecond,
+		CollectInventory: func(context.Context) inventory.Inventory { return inventory.Inventory{} },
+		Updater: func(_ context.Context, u api.Update) (bool, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			calls++
+			if u.Version != "9.0.0" {
+				t.Errorf("Version %q", u.Version)
+			}
+			if fail {
+				fail = false
+				return false, context.DeadlineExceeded
+			}
+			return true, nil
+		},
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	started := time.Now()
+	err := r.Run(ctx)
+	if err != ErrRestart {
+		t.Fatalf("Run: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 2 {
+		t.Fatalf("Updater %d-mal aufgerufen, erwartet 2 (Fehlschlag, dann Erfolg nach der Wartezeit)", calls)
+	}
+	if time.Since(started) < 150*time.Millisecond {
+		t.Fatal("zweiter Versuch vor Ablauf der Wartezeit")
+	}
+}

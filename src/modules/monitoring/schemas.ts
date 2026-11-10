@@ -185,6 +185,14 @@ export const createAgentSchema = z.object({
 });
 export type CreateAgentInput = z.input<typeof createAgentSchema>;
 
+/** Einrichtungsschlüssel eines Kunden: gilt für mehrere Rechner, läuft ab. */
+export const createEnrollKeySchema = z.object({
+  organizationId: id,
+  validDays: z.coerce.number().int().min(1, "mindestens 1 Tag").max(90, "höchstens 90 Tage").default(14),
+  maxAgents: z.coerce.number().int().min(1, "mindestens 1 Rechner").max(500, "höchstens 500 Rechner").default(25),
+});
+export type CreateEnrollKeyInput = z.input<typeof createEnrollKeySchema>;
+
 export const updateAgentSchema = z
   .object({
     name: z.string().trim().min(2).max(120),
@@ -218,6 +226,8 @@ export const monitorSettingsSchema = z
   .object({
     ticketPriority: z.enum(TicketPriority),
     failureThreshold: z.coerce.number().int().min(1).max(20),
+    /** Agenten holen sich neue Versionen selbst vom ServiceDesk. */
+    agentAutoUpdate: z.boolean(),
   })
   .partial();
 export type MonitorSettingsInput = z.input<typeof monitorSettingsSchema>;

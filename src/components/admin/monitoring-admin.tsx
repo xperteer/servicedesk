@@ -1,10 +1,10 @@
 "use client";
 
-import { Copy, KeyRound, Lock, LockOpen, Pencil, Plus, Server, Trash2 } from "lucide-react";
+import { Copy, Download, KeyRound, Lock, LockOpen, Mail, Pencil, Plus, Server, Trash2 } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
 import { MonitorStateBadge } from "@/components/monitoring/monitoring-screen";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm";
 import { Checkbox, Field, Input, NativeSelect } from "@/components/ui/input";
 import { ErrorNote, Skeleton } from "@/components/ui/misc";
@@ -13,15 +13,18 @@ import type { MonitorCheckType, TicketPriority } from "@/generated/prisma/enums"
 import {
   useCreateAgent,
   useCreateCheck,
+  useCreateEnrollKey,
   useCreateMaintenance,
   useDeleteAgent,
   useDeleteCheck,
   useDeleteMaintenance,
   useMonitoringAdmin,
   useRenewEnrollment,
+  useRevokeEnrollKey,
   useUpdateAgent,
   useUpdateCheck,
   useUpdateMonitorSettings,
+  type EnrollKeyResultDto,
   type EnrollmentDto,
   type MonitorAdminAgentDto,
   type MonitorAdminCheckDto,
@@ -51,14 +54,15 @@ function SettingsPanel({ data }: { data: MonitoringAdminDto }) {
   const update = useUpdateMonitorSettings();
   const [priority, setPriority] = React.useState<TicketPriority>(data.settings.ticketPriority);
   const [threshold, setThreshold] = React.useState(String(data.settings.failureThreshold));
-  const dirty = priority !== data.settings.ticketPriority || threshold !== String(data.settings.failureThreshold);
+  const [autoUpdate, setAutoUpdate] = React.useState(data.settings.agentAutoUpdate);
+  const dirty = priority !== data.settings.ticketPriority || threshold !== String(data.settings.failureThreshold) || autoUpdate !== data.settings.agentAutoUpdate;
   return (
     <Panel title="Vorgaben" description="Gelten für alle Prüfungen ohne eigene Einstellung.">
       <form
         className="flex flex-wrap items-end gap-4 px-4 py-3"
         onSubmit={(e) => {
           e.preventDefault();
-          update.mutate({ ticketPriority: priority, failureThreshold: Number(threshold) }, { onSuccess: () => toast.success("Vorgaben gespeichert"), onError: showError });
+          update.mutate({ ticketPriority: priority, failureThreshold: Number(threshold), agentAutoUpdate: autoUpdate }, { onSuccess: () => toast.success("Vorgaben gespeichert"), onError: showError });
         }}
       >
         <Field label="Priorität der Tickets bei Ausfall" className="w-56">
@@ -73,12 +77,20 @@ function SettingsPanel({ data }: { data: MonitoringAdminDto }) {
         <Field label="Fehlschläge in Folge bis „Störung“" className="w-56">
           <Input type="number" min={1} max={20} value={threshold} onChange={(e) => setThreshold(e.target.value)} required />
         </Field>
+        <label className="flex h-8 items-center gap-2 text-[13px]">
+          <Checkbox checked={autoUpdate} onChange={(e) => setAutoUpdate(e.target.checked)} data-testid="agent-auto-update" />
+          Agenten automatisch aktualisieren
+        </label>
         <Button type="submit" variant="primary" disabled={!dirty || update.isPending}>
           Vorgaben speichern
         </Button>
       </form>
       <p className="border-t border-line px-4 py-2 text-[12px] text-ink-3">
         Ein Agent gilt als offline, wenn er sich 3 Minuten lang nicht meldet. Bei einem Ausfall entsteht ein internes Ticket (Kanal „Monitoring“, ohne E-Mail an den Kunden) und eine Benachrichtigung an alle mit Zugriff auf den Kunden; bei Wiederherstellung folgt ein Vermerk im Ticket.
+        {" "}
+        {data.release
+          ? `Automatische Aktualisierung: Agenten holen sich Version ${data.release.version} selbst vom ServiceDesk (geprüft per SHA-256) und starten ihren Dienst neu – ohne Zutun beim Kunden.`
+          : "Automatische Aktualisierung: Dieser ServiceDesk liefert derzeit keine Agent-Dateien aus."}
       </p>
     </Panel>
   );
@@ -86,43 +98,94 @@ function SettingsPanel({ data }: { data: MonitoringAdminDto }) {
 
 // ───────────────────────────── Einrichtungscode ─────────────────────────────
 
-function EnrollmentDialog({ result, onClose }: { result: EnrollmentDto | null; onClose: () => void }) {
-  const e = result?.enrollment;
+type EnrollmentView = { title: string; subtitle: string; multi: boolean; maxAgents?: number; enrollment: EnrollmentDto["enrollment"] };
+
+const fromAgent = (r: EnrollmentDto): EnrollmentView => ({ title: "Einrichtungscode", subtitle: `${r.agent.name} – ${r.agent.organization.name}`, multi: false, enrollment: r.enrollment });
+const fromKey = (r: EnrollKeyResultDto): EnrollmentView => ({ title: "Einrichtungsschlüssel", subtitle: r.organization.name, multi: true, maxAgents: r.maxAgents, enrollment: r.enrollment });
+
+/** Text der E-Mail an den Kunden – der Mitarbeiter sendet sie aus seinem eigenen Postfach. */
+function mailto(view: EnrollmentView): string {
+  const e = view.enrollment;
+  const body = [
+    "Guten Tag,",
+    "",
+    "für die Überwachung Ihrer Systeme installieren Sie bitte unseren Monitoring-Agenten:",
+    "",
+    `1. Datei herunterladen: ${e.download?.url ?? ""}`,
+    "2. Datei per Doppelklick starten und die Rückfrage von Windows (Administratorrechte) bestätigen.",
+    "3. Fertig – ein Fenster bestätigt die Einrichtung. Die Datei können Sie danach löschen.",
+    "",
+    view.multi ? "Die Datei können Sie auf mehreren Rechnern verwenden." : "Die Datei gilt für genau einen Rechner.",
+    `Der Link gilt bis ${formatDateTime(e.expiresAt)}.`,
+    "Der Agent baut nur ausgehende, verschlüsselte Verbindungen (HTTPS, Port 443) zu unserem ServiceDesk auf.",
+    "",
+    "Viele Grüße",
+  ].join("\n");
+  return `mailto:?subject=${encodeURIComponent("Installation des Monitoring-Agenten")}&body=${encodeURIComponent(body)}`;
+}
+
+function CommandLine({ label, command }: { label: string; command: string }) {
   return (
-    <Dialog open={Boolean(result)} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent title="Einrichtungscode" description={result ? `${result.agent.name} – ${result.agent.organization.name}` : undefined} wide>
-        {e ? (
+    <div>
+      <p className="text-[12px] text-ink-3">{label}</p>
+      <div className="flex items-start gap-2">
+        <code className="block min-w-0 flex-1 rounded-md bg-surface-2 px-2.5 py-1.5 font-mono text-[12px] break-all">{command}</code>
+        <Button size="icon-sm" variant="ghost" aria-label={`${label} kopieren`} onClick={() => void copy(command, "Befehl")}>
+          <Copy />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function EnrollmentDialog({ view, onClose }: { view: EnrollmentView | null; onClose: () => void }) {
+  const e = view?.enrollment;
+  const what = view?.multi ? "Schlüssel" : "Code";
+  return (
+    <Dialog open={Boolean(view)} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent title={view?.title ?? "Einrichtung"} description={view?.subtitle} wide>
+        {view && e ? (
           <div className="space-y-4">
             <div role="status" className="rounded-md border border-warn/40 bg-warn-soft px-3 py-2 text-[12px] text-warn">
-              Der Code wird nur jetzt angezeigt. Er gilt einmal und bis {formatDateTime(e.expiresAt)}. Danach lässt sich jederzeit ein neuer erzeugen.
+              {view.multi
+                ? `Der Schlüssel wird nur jetzt angezeigt. Er gilt bis ${formatDateTime(e.expiresAt)} für bis zu ${view.maxAgents} Rechner dieses Kunden und lässt sich jederzeit widerrufen.`
+                : `Der Code wird nur jetzt angezeigt. Er gilt einmal und bis ${formatDateTime(e.expiresAt)}. Danach lässt sich jederzeit ein neuer erzeugen.`}
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <span className="font-mono text-[22px] font-semibold tracking-wider" data-testid="enrollment-code">
                 {e.code}
               </span>
-              <Button size="sm" onClick={() => void copy(e.code, "Code")}>
+              <Button size="sm" onClick={() => void copy(e.code, what)}>
                 <Copy /> Kopieren
               </Button>
             </div>
-            <section className="space-y-1.5">
-              <h3 className="font-semibold">Installation beim Kunden</h3>
-              <p className="text-[12px] text-ink-2">Agent-Datei auf den Rechner im Kundennetz kopieren und als Administrator ausführen. Der Agent baut nur ausgehende HTTPS-Verbindungen zu {e.server} auf.</p>
-              {(
-                [
-                  ["Windows (PowerShell als Administrator)", e.commands.windows],
-                  ["Linux (als root, systemd)", e.commands.linux],
-                ] as const
-              ).map(([label, command]) => (
-                <div key={label}>
-                  <p className="text-[12px] text-ink-3">{label}</p>
-                  <div className="flex items-start gap-2">
-                    <code className="block min-w-0 flex-1 rounded-md bg-surface-2 px-2.5 py-1.5 font-mono text-[12px] break-all">{command}</code>
-                    <Button size="icon-sm" variant="ghost" aria-label={`Befehl für ${label} kopieren`} onClick={() => void copy(command, "Befehl")}>
-                      <Copy />
-                    </Button>
-                  </div>
+            {e.download ? (
+              <section className="space-y-1.5" data-testid="enrollment-download">
+                <h3 className="font-semibold">Windows: herunterladen und doppelklicken</h3>
+                <p className="text-[12px] text-ink-2">
+                  Die Datei trägt Server und {what} im Namen. Ein Doppelklick genügt: Windows fragt nach Administratorrechten, der Agent richtet sich als Dienst ein und bestätigt das in einem Fenster.
+                  {view.multi ? " Jeder Rechner erscheint mit seinem Rechnernamen als eigener Agent." : ""} Die Datei bitte nicht umbenennen.
+                </p>
+                <code className="block rounded-md bg-surface-2 px-2.5 py-1.5 font-mono text-[12px] break-all">{e.download.url}</code>
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" onClick={() => void copy(e.download!.url, "Link")}>
+                    <Copy /> Link kopieren
+                  </Button>
+                  <a className={buttonVariants({ size: "sm" })} href={mailto(view)}>
+                    <Mail /> E-Mail an den Kunden vorbereiten
+                  </a>
+                  <a className={buttonVariants({ size: "sm" })} href={e.download.url} download={e.download.fileName}>
+                    <Download /> Datei herunterladen
+                  </a>
                 </div>
-              ))}
+                <p className="text-[12px] text-ink-3">Die Datei ist nicht code-signiert: Windows SmartScreen kann beim ersten Start warnen („Weitere Informationen“ → „Trotzdem ausführen“).</p>
+              </section>
+            ) : null}
+            <section className="space-y-1.5">
+              <h3 className="font-semibold">{e.download ? "Oder per Befehl" : "Installation beim Kunden"}</h3>
+              <p className="text-[12px] text-ink-2">Als Administrator ausführen. Der Agent baut nur ausgehende HTTPS-Verbindungen zu {e.server} auf.</p>
+              <CommandLine label="Windows (PowerShell als Administrator, im Ordner der Datei)" command={e.commands.windows} />
+              <CommandLine label="Linux (als root, systemd)" command={e.commands.linux} />
             </section>
           </div>
         ) : null}
@@ -133,6 +196,124 @@ function EnrollmentDialog({ result, onClose }: { result: EnrollmentDto | null; o
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+// ───────────────────────────── Einrichtungsschlüssel je Kunde ─────────────────────────────
+
+function EnrollKeyDialog({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: (result: EnrollKeyResultDto) => void }) {
+  const meta = useMeta();
+  const create = useCreateEnrollKey();
+  const [organizationId, setOrganizationId] = React.useState("");
+  const [validDays, setValidDays] = React.useState("14");
+  const [maxAgents, setMaxAgents] = React.useState("25");
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent title="Schlüssel für einen Kunden" description="Mit einem Schlüssel richten sich mehrere Rechner des Kunden selbst ein – je Rechner entsteht ein Agent mit dem Rechnernamen.">
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            create.mutate({ organizationId, validDays: Number(validDays), maxAgents: Number(maxAgents) }, { onSuccess: onCreated });
+          }}
+        >
+          <Field label="Kunde">
+            <NativeSelect value={organizationId} onChange={(e) => setOrganizationId(e.target.value)} required>
+              <option value="">Bitte wählen …</option>
+              {meta.data?.organizations.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.name}
+                </option>
+              ))}
+            </NativeSelect>
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Gültig (Tage)">
+              <Input type="number" min={1} max={90} value={validDays} onChange={(e) => setValidDays(e.target.value)} required />
+            </Field>
+            <Field label="Höchstens Rechner">
+              <Input type="number" min={1} max={500} value={maxAgents} onChange={(e) => setMaxAgents(e.target.value)} required />
+            </Field>
+          </div>
+          <ErrorNote error={create.error} />
+          <DialogFooter>
+            <Button variant="ghost" onClick={onClose}>
+              Abbrechen
+            </Button>
+            <Button type="submit" variant="primary" disabled={create.isPending || !organizationId}>
+              Schlüssel erzeugen
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function EnrollKeyPanel({ data, onCreated }: { data: MonitoringAdminDto; onCreated: (result: EnrollKeyResultDto) => void }) {
+  const confirm = useConfirm();
+  const revoke = useRevokeEnrollKey();
+  const [open, setOpen] = React.useState(false);
+  return (
+    <Panel
+      title="Installation per Download-Link"
+      description="Schlüssel für einen Kunden erzeugen, Link schicken, der Kunde doppelklickt – auch auf mehreren Rechnern. Jeder Rechner erscheint unten als eigener Agent."
+      action={
+        <Button variant="primary" size="sm" onClick={() => setOpen(true)} data-testid="enroll-key-create">
+          <KeyRound /> Schlüssel für Kunden
+        </Button>
+      }
+    >
+      {data.enrollKeys.length ? (
+        <ul data-testid="enroll-keys">
+          {data.enrollKeys.map((k) => (
+            <li key={k.id} className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-4 py-2 last:border-b-0", !k.usable && "text-ink-3")}>
+              <span className="font-medium">{k.organization.name}</span>
+              <span className="font-mono text-[12px]">…{k.hint}</span>
+              <span className="tnum text-[12px]">
+                {k.useCount} von {k.maxAgents} Rechnern
+              </span>
+              <span className="text-[12px]">
+                {k.revokedAt ? `widerrufen ${formatRelative(k.revokedAt)}` : k.usable ? `gültig bis ${formatDateTime(k.expiresAt)}` : k.useCount >= k.maxAgents ? "ausgeschöpft" : `abgelaufen ${formatRelative(k.expiresAt)}`}
+              </span>
+              <span className="text-[12px] text-ink-3">
+                erzeugt {formatRelative(k.createdAt)}
+                {k.createdByName ? ` von ${k.createdByName}` : ""}
+              </span>
+              {k.usable ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="ml-auto"
+                  onClick={async () => {
+                    const ok = await confirm({
+                      title: "Schlüssel widerrufen?",
+                      description: "Mit diesem Schlüssel und dem zugehörigen Download-Link richtet sich danach kein Rechner mehr ein. Bereits eingerichtete Agenten laufen weiter.",
+                      confirmLabel: "Widerrufen",
+                      danger: true,
+                    });
+                    if (ok) revoke.mutate(k.id, { onError: showError });
+                  }}
+                >
+                  Widerrufen
+                </Button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="px-4 py-3 text-ink-3">Noch keine Schlüssel. Ein Schlüssel wird nur beim Erzeugen angezeigt – hier steht danach, wie viele Rechner ihn genutzt haben.</p>
+      )}
+      <EnrollKeyDialog
+        key={String(open)}
+        open={open}
+        onClose={() => setOpen(false)}
+        onCreated={(result) => {
+          setOpen(false);
+          onCreated(result);
+        }}
+      />
+    </Panel>
   );
 }
 
@@ -360,7 +541,7 @@ function AgentCard({ agent, onEnrollment, onCheck }: { agent: MonitorAdminAgentD
           )}
           <p className={cn("text-[12px]", status.className)}>{status.label}</p>
           <p className="text-[12px] text-ink-3">
-            {[agent.hostname, agent.os, agent.version ? `Version ${agent.version}` : null, agent.lastIp ? `IP ${agent.lastIp}` : null].filter(Boolean).join(" · ") || "Noch keine Angaben vom Agenten"}
+            {[agent.hostname, agent.os, agent.version ? `Version ${agent.version}${agent.updateAvailable ? " (Aktualisierung steht aus)" : ""}` : null, agent.lastIp ? `IP ${agent.lastIp}` : null].filter(Boolean).join(" · ") || "Noch keine Angaben vom Agenten"}
             {agent.enrollmentPending && agent.enrollmentExpiresAt ? ` · Einrichtungscode gültig bis ${formatDateTime(agent.enrollmentExpiresAt)}` : ""}
           </p>
         </div>
@@ -604,19 +785,21 @@ function MaintenancePanel({ data }: { data: MonitoringAdminDto }) {
 export function MonitoringTab() {
   const admin = useMonitoringAdmin();
   const [agentOpen, setAgentOpen] = React.useState(false);
-  const [enrollment, setEnrollment] = React.useState<EnrollmentDto | null>(null);
+  const [enrollment, setEnrollmentView] = React.useState<EnrollmentView | null>(null);
+  const setEnrollment = (r: EnrollmentDto) => setEnrollmentView(fromAgent(r));
   const [checkDialog, setCheckDialog] = React.useState<{ agent: MonitorAdminAgentDto; check?: MonitorAdminCheckDto } | null>(null);
   const data = admin.data;
   if (!data) return admin.error ? <ErrorNote error={admin.error} /> : <Skeleton className="h-40" />;
 
   return (
     <div className="space-y-5">
+      <EnrollKeyPanel data={data} onCreated={(r) => setEnrollmentView(fromKey(r))} />
       <Panel
         title="Agenten und Prüfungen"
         description="Ein Agent im Kundennetz prüft Ports, Webanwendungen, Windows-Dienste, Erreichbarkeit und Plattenplatz – nur diese fest eingebauten Prüfarten, keine Befehle."
         action={
           <Button variant="primary" size="sm" onClick={() => setAgentOpen(true)}>
-            <Plus /> Agent anlegen
+            <Plus /> Einzelnen Agenten anlegen
           </Button>
         }
       >
@@ -627,19 +810,38 @@ export function MonitoringTab() {
             ))}
           </ul>
         ) : (
-          <p className="px-4 py-6 text-center text-ink-3">Noch keine Agenten. Legen Sie für einen Kunden einen Agenten an und installieren Sie ihn mit dem Einrichtungscode.</p>
+          <p className="px-4 py-6 text-center text-ink-3">Noch keine Agenten. Erzeugen Sie oben einen Schlüssel für einen Kunden und schicken Sie ihm den Download-Link – oder legen Sie einen einzelnen Agenten mit Einrichtungscode an.</p>
         )}
       </Panel>
 
       <MaintenancePanel data={data} />
-      <SettingsPanel key={`${data.settings.ticketPriority}-${data.settings.failureThreshold}`} data={data} />
+      <SettingsPanel key={`${data.settings.ticketPriority}-${data.settings.failureThreshold}-${data.settings.agentAutoUpdate}`} data={data} />
 
       <Panel title="Agent-Datei" description="Woher die Agent-Datei kommt und was der Kunde freigeben muss.">
         <div className="space-y-2 px-4 py-3 text-[13px] text-ink-2">
-          <p>
-            Die Dateien <span className={code}>{data.binaries.windows}</span> (Windows, 64 Bit) und <span className={code}>{data.binaries.linux}</span> (Linux amd64; für ARM-Server <span className={code}>xperteer-agent-linux-arm64</span>) baut GitHub Actions aus dem Verzeichnis <span className={code}>agent/</span> und hängt sie mit Prüfsummen (SHA-256) an ein Release
-            „agent-v…“ des Repositorys. Laden Sie sie dort herunter und übergeben Sie sie dem Kunden auf einem vertrauenswürdigen Weg; prüfen Sie die Prüfsumme vor der Installation.
-          </p>
+          {data.release ? (
+            <p data-testid="agent-release">
+              Dieser ServiceDesk liefert Version <span className={code}>{data.release.version}</span> selbst aus:{" "}
+              {data.release.windowsUrl ? (
+                <a className="underline" href={data.release.windowsUrl} download>
+                  {data.binaries.windows}
+                </a>
+              ) : null}
+              {data.release.windowsUrl && data.release.linuxUrl ? " (Windows, 64 Bit), " : null}
+              {data.release.linuxUrl ? (
+                <a className="underline" href={data.release.linuxUrl} download>
+                  {data.binaries.linux}
+                </a>
+              ) : null}
+              {data.release.linuxUrl ? " (Linux amd64; für ARM-Server xperteer-agent-linux-arm64 unter derselben Adresse)." : null} Die Dateien entstehen beim Ausrollen aus dem Verzeichnis <span className={code}>agent/</span>; eingerichtete Agenten ab Version 1.3.0
+              aktualisieren sich daraus selbst.
+            </p>
+          ) : (
+            <p>
+              Dieser ServiceDesk liefert keine Agent-Dateien aus (Entwicklungsumgebung). Bauen Sie <span className={code}>{data.binaries.windows}</span> und <span className={code}>{data.binaries.linux}</span> mit <span className={code}>agent/build.sh</span>; Einzelheiten:
+              docs/MONITORING.md.
+            </p>
+          )}
           <p>
             Firewall beim Kunden: nur ausgehend HTTPS (Port 443) zu <span className={code}>{data.server}</span>. Kein eingehender Port, kein VPN. Der Agent führt nur die hier gepflegten Prüfarten aus und sendet nur Ergebnisse (OK/Fehler, Antwortzeit, kurze Meldung). Einzelheiten:
             docs/MONITORING.md.
@@ -656,7 +858,7 @@ export function MonitoringTab() {
           setEnrollment(result);
         }}
       />
-      <EnrollmentDialog result={enrollment} onClose={() => setEnrollment(null)} />
+      <EnrollmentDialog view={enrollment} onClose={() => setEnrollmentView(null)} />
       <CheckDialog key={checkDialog ? `${checkDialog.agent.id}-${checkDialog.check?.id ?? "neu"}` : "zu"} state={checkDialog} onClose={() => setCheckDialog(null)} />
     </div>
   );

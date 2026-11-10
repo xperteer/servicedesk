@@ -59,12 +59,8 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#agent-v}"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Tag muss agent-vX.Y.Z lauten"; exit 1; }
-          mkdir -p ../dist
-          ldflags="-s -w -X main.Version=${version}"
-          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$ldflags" -o ../dist/xperteer-agent.exe ./cmd/xperteer-agent
-          GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$ldflags" -o ../dist/xperteer-agent-linux-amd64 ./cmd/xperteer-agent
-          GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o ../dist/xperteer-agent-linux-arm64 ./cmd/xperteer-agent
-          cd ../dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
+          [[ "$version" == "$(tr -d '[:space:]' < VERSION)" ]] || { echo "::error::Tag und agent/VERSION stimmen nicht überein"; exit 1; }
+          ./build.sh ../dist "$version"
       - name: Release anlegen
         env:
           GH_TOKEN: ${{ github.token }}

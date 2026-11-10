@@ -110,6 +110,7 @@ func UninstallService() error {
 	}
 	// Die Programmdatei bleibt liegen, wenn sie gerade ausgeführt wird; sonst entfernen.
 	_ = os.Remove(filepath.Join(installDir(), "xperteer-agent.exe"))
+	_ = os.Remove(filepath.Join(installDir(), "xperteer-agent.exe.old"))
 	_ = os.Remove(installDir())
 	return nil
 }
@@ -196,4 +197,33 @@ func RunService(run func(ctx context.Context, logger *log.Logger) error) error {
 		return err
 	}
 	return svc.Run(ServiceName, handler{run: run, log: log.New(file, "", log.LstdFlags)})
+}
+
+// IsElevated: Läuft der Prozess mit Administratorrechten?
+func IsElevated() bool { return windows.GetCurrentProcessToken().IsElevated() }
+
+// RelaunchElevated startet dieselbe Datei erneut mit Administratorrechten (Windows fragt nach: Benutzerkontensteuerung).
+func RelaunchElevated() error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	verb, _ := windows.UTF16PtrFromString("runas")
+	file, err := windows.UTF16PtrFromString(self)
+	if err != nil {
+		return err
+	}
+	dir, _ := windows.UTF16PtrFromString(filepath.Dir(self))
+	return windows.ShellExecute(0, verb, file, nil, dir, windows.SW_SHOWNORMAL)
+}
+
+// Notify zeigt das Ergebnis der Einrichtung per Doppelklick in einem Fenster.
+func Notify(title, text string, isError bool) {
+	icon := uint32(windows.MB_ICONINFORMATION)
+	if isError {
+		icon = windows.MB_ICONERROR
+	}
+	t, _ := windows.UTF16PtrFromString(text)
+	c, _ := windows.UTF16PtrFromString(title)
+	_, _ = windows.MessageBox(0, t, c, windows.MB_OK|icon|windows.MB_SETFOREGROUND)
 }

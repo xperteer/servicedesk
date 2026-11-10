@@ -170,6 +170,8 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   "monitoring.agent_enroll_code": "Einrichtungscode erzeugt",
   "monitoring.agent_enroll": "Monitoring-Agent eingerichtet",
   "monitoring.agent_offline": "Monitoring-Agent offline",
+  "monitoring.enroll_key_create": "Einrichtungsschlüssel erzeugt",
+  "monitoring.enroll_key_revoke": "Einrichtungsschlüssel widerrufen",
   "monitoring.check_create": "Prüfung angelegt",
   "monitoring.check_update": "Prüfung geändert",
   "monitoring.check_delete": "Prüfung gelöscht",

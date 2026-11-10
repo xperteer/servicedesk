@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Serialized } from "@/lib/utils";
 import type { EnrollmentInfo, MonitoringAdminView } from "@/modules/monitoring/admin";
 import type { OrganizationDiagnosis } from "@/modules/monitoring/diagnosis";
-import type { CreateAgentInput, CreateCheckInput, CreateMaintenanceInput, MonitorSettingsInput, UpdateAgentInput, UpdateCheckInput } from "@/modules/monitoring/schemas";
+import type { CreateAgentInput, CreateCheckInput, CreateEnrollKeyInput, CreateMaintenanceInput, MonitorSettingsInput, UpdateAgentInput, UpdateCheckInput } from "@/modules/monitoring/schemas";
 import type { MonitorCheckDetail, MonitoringOverview } from "@/modules/monitoring/service";
 import { apiFetch } from "./api";
 
@@ -18,6 +18,8 @@ export type MonitoringAdminDto = Serialized<MonitoringAdminView>;
 export type MonitorAdminAgentDto = MonitoringAdminDto["agents"][number];
 export type MonitorAdminCheckDto = MonitorAdminAgentDto["checks"][number];
 export type EnrollmentDto = { agent: { id: string; name: string; organization: { id: string; name: string } }; enrollment: Serialized<EnrollmentInfo> };
+export type EnrollKeyResultDto = { id: string; organization: { id: string; name: string }; maxAgents: number; enrollment: Serialized<EnrollmentInfo> };
+export type MonitorEnrollKeyDto = MonitoringAdminDto["enrollKeys"][number];
 
 export const monitoringKeys = {
   overview: (query: { problems?: boolean; organizationId?: string }) => ["monitoring", "overview", query] as const,
@@ -67,6 +69,8 @@ function useAdminMutation<TArgs, TResult>(fn: (args: TArgs) => Promise<TResult>)
 export const useUpdateMonitorSettings = () => useAdminMutation((body: MonitorSettingsInput) => apiFetch("/api/v1/admin/monitoring", { method: "PATCH", body }));
 export const useCreateAgent = () => useAdminMutation((body: CreateAgentInput) => apiFetch<EnrollmentDto>("/api/v1/admin/monitoring/agents", { method: "POST", body }));
 export const useRenewEnrollment = () => useAdminMutation((id: string) => apiFetch<EnrollmentDto>(`/api/v1/admin/monitoring/agents/${id}/enrollment`, { method: "POST" }));
+export const useCreateEnrollKey = () => useAdminMutation((body: CreateEnrollKeyInput) => apiFetch<EnrollKeyResultDto>("/api/v1/admin/monitoring/enroll-keys", { method: "POST", body }));
+export const useRevokeEnrollKey = () => useAdminMutation((id: string) => apiFetch(`/api/v1/admin/monitoring/enroll-keys/${id}`, { method: "DELETE" }));
 export const useUpdateAgent = () => useAdminMutation(({ id, ...body }: UpdateAgentInput & { id: string }) => apiFetch(`/api/v1/admin/monitoring/agents/${id}`, { method: "PATCH", body }));
 export const useDeleteAgent = () => useAdminMutation((id: string) => apiFetch(`/api/v1/admin/monitoring/agents/${id}`, { method: "DELETE" }));
 export const useCreateCheck = () => useAdminMutation((body: CreateCheckInput) => apiFetch<{ id: string }>("/api/v1/admin/monitoring/checks", { method: "POST", body }));
