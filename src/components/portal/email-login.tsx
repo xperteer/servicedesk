@@ -131,6 +131,10 @@ export function PortalEmailLinkConfirm({ token, returnTo, lang }: { token: strin
   const t = portalText(lang).login;
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  // Das Token nicht in Adresszeile und Verlauf des Browsers stehen lassen (gemeinsam genutzte Rechner, Bildschirmfreigabe).
+  React.useEffect(() => {
+    window.history.replaceState(null, "", window.location.pathname);
+  }, []);
   return (
     <div className="mt-6 space-y-3">
       {error ? (

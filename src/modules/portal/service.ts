@@ -9,7 +9,7 @@ import { portalMessageHtml, replaceInlineImages, sanitizeRichText, textToHtml } 
 import { portalStatus, type PortalStatus } from "@/lib/labels";
 import type { Lang } from "@/lib/language";
 import { audit } from "@/modules/audit/audit";
-import { attachStoredFiles, discardStoredFiles, INLINE_MIME_TYPES, storeInboundFile, type StoredFile } from "@/modules/attachments/service";
+import { attachStoredFiles, blockedUploadReason, detectMimeType, discardStoredFiles, INLINE_MIME_TYPES, storeInboundFile, type StoredFile } from "@/modules/attachments/service";
 import { storage } from "@/modules/attachments/storage";
 import { notify, usersWithOrganizationAccess } from "@/modules/notifications/service";
 import { toPrefixTsQuery } from "@/modules/search/service";
@@ -275,7 +275,16 @@ export function checkPortalFiles(files: UploadedFile[]): void {
   if (total > maxMb * 1024 * 1024) throw new ValidationError(`Die Dateien sind zusammen größer als ${maxMb} MB.`);
 }
 
+/** Lehnt Programme, Skripte und Verknüpfungen ab (nach Endung und Inhalt) – vor dem Ablegen. */
+async function assertSafePortalFiles(files: UploadedFile[]): Promise<void> {
+  for (const file of files) {
+    const reason = blockedUploadReason(file.name, await detectMimeType(file.data));
+    if (reason) throw new ValidationError(reason);
+  }
+}
+
 async function storeFiles(organizationId: string, ticketId: string | null, files: UploadedFile[]): Promise<StoredFile[]> {
+  await assertSafePortalFiles(files);
   const stored: StoredFile[] = [];
   try {
     for (const file of files) stored.push(await storeInboundFile({ organizationId, ticketId, fileName: file.name, data: file.data, folder: "portal" }));

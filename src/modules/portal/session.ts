@@ -17,6 +17,8 @@ import { hashToken } from "@/modules/auth/session";
  */
 
 const TOUCH_INTERVAL_MS = 5 * 60 * 1000;
+/** Gleichzeitige Sitzungen je Ansprechpartner (Büro, Zuhause, Telefon … mit Reserve). */
+export const MAX_SESSIONS_PER_CONTACT = 5;
 
 function secure(): boolean {
   return env().portal.origin.startsWith("https://");
@@ -39,6 +41,9 @@ export async function createPortalSession(input: { contactId: string; authMethod
   await prisma.portalSession.create({
     data: { tokenHash: hashToken(token), contactId: input.contactId, authMethod: input.authMethod, ip: input.ip ?? null, userAgent: input.userAgent?.slice(0, 300) ?? null, expiresAt },
   });
+  // Höchstens MAX_SESSIONS_PER_CONTACT gleichzeitige Sitzungen: die ältesten enden (Geräte, an denen niemand mehr sitzt).
+  const keep = await prisma.portalSession.findMany({ where: { contactId: input.contactId }, orderBy: { createdAt: "desc" }, take: MAX_SESSIONS_PER_CONTACT, select: { id: true } });
+  if (keep.length === MAX_SESSIONS_PER_CONTACT) await prisma.portalSession.deleteMany({ where: { contactId: input.contactId, id: { notIn: keep.map((s) => s.id) } } });
   await prisma.contact.update({ where: { id: input.contactId }, data: { portalLastLoginAt: new Date(now) } });
   return { token, expiresAt, cookieExpiresAt };
 }

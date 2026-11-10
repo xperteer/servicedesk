@@ -7,6 +7,7 @@ import { PORTAL_LANG_COOKIE, resolvePortalLang } from "@/lib/i18n/portal";
 import type { Lang } from "@/lib/language";
 import { logger } from "@/lib/logger";
 import { PORTAL_SESSION_COOKIE, PORTAL_SESSION_COOKIE_SECURE } from "@/lib/portal-host";
+import { assertPortalRate } from "./rate-limits";
 import { resolvePortalSession } from "./session";
 
 type RouteParams = Record<string, string>;
@@ -51,6 +52,8 @@ export function portalApi<P extends RouteParams = RouteParams>(handler: PortalHa
       const session = await resolvePortalSession(portalToken(req));
       if (!session) throw new UnauthorizedError();
       const { organizationName, language: contactLanguage, ...contact } = session.contact;
+      // Bremse je Ansprechpartner: Lesen großzügig, Schreiben enger (siehe rate-limits.ts).
+      assertPortalRate(contact.id, req.method === "GET" || req.method === "HEAD" ? "read" : "write");
       const ctx = contactCtx(contact, { requestId, ip: clientIp(req) });
       const language = resolvePortalLang({ cookie: req.cookies.get(PORTAL_LANG_COOKIE)?.value, contact: contactLanguage });
       const res = toResponse(await handler({ req, ctx, organizationName, language, params: await route.params }), requestId);

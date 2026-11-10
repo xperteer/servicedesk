@@ -66,6 +66,10 @@ export function proxy(req: NextRequest) {
       ? NextResponse.rewrite(new URL(`${route.path}${req.nextUrl.search}`, req.url), { request: { headers: requestHeaders } })
       : NextResponse.next({ request: { headers: requestHeaders } });
     res.headers.set("content-security-policy", csp);
+    // Portal: Adressen können Token tragen (Anmeldelink, Umfrage) – nie als Referrer weitergeben; Seiten nicht speichern.
+    res.headers.set("referrer-policy", "no-referrer");
+    res.headers.set("cache-control", "private, no-store");
+    res.headers.set("x-robots-tag", "noindex, nofollow");
     return res;
   }
 

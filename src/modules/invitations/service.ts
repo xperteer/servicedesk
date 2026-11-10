@@ -125,7 +125,7 @@ export async function invitePortalContact(ctx: Ctx, contactId: string) {
 
   const portal = env().portal;
   const home = portalHref("/", portal.pathPrefix);
-  const { row, link } = await issueLoginCode(contact.id, PORTAL_INVITE_TTL_MS, home, ctx.ip);
+  const { row, link } = await issueLoginCode(contact.id, PORTAL_INVITE_TTL_MS, home, ctx.ip, { withCode: false });
   const language = effectiveLanguage(contact.language, contact.organization.defaultLanguage);
   const content = portalInviteContent({ name: contactDisplayName(contact), inviter: actor.name, link, portalUrl: new URL(home, portal.origin).toString().replace(/\/$/, ""), language });
   try {

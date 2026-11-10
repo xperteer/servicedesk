@@ -21,8 +21,8 @@ import { updateContact } from "@/modules/organizations/service";
 import type * as EntraModule from "@/modules/portal/entra";
 import { completePortalLogin, PortalLoginDenied, type PortalProfile } from "@/modules/portal/entra";
 import { resolvePortalContact } from "@/modules/portal/login";
-import { portalLoginLimiter } from "@/modules/portal/rate-limits";
-import { createPortalSession, resolvePortalSession } from "@/modules/portal/session";
+import { portalLoginLimiter, resetPortalRates } from "@/modules/portal/rate-limits";
+import { createPortalSession, MAX_SESSIONS_PER_CONTACT, resolvePortalSession } from "@/modules/portal/session";
 import { addComment, createTicket, getTimeline, mergeTickets, updateTicket } from "@/modules/tickets/service";
 import { createCommentSchema } from "@/modules/tickets/schemas";
 import { deleteTicket } from "@/modules/tickets/trash";
@@ -77,6 +77,7 @@ function form(fields: Record<string, string>, files: { name: string; data: Buffe
 beforeEach(async () => {
   f = await seedFixtures();
   portalLoginLimiter.reset();
+  resetPortalRates();
   vi.mocked(completePortalLogin).mockReset();
 });
 
@@ -370,6 +371,54 @@ describe("Kundenportal: Tickets eröffnen, antworten, lösen", () => {
     const closed = await replyRoute(request(`/api/portal/tickets/${number}/replies`, { method: "POST", token, form: form({ message: "Noch etwas" }) }), params({ number: String(number) }));
     expect(closed.status).toBe(409);
     expect(await json(closed)).toMatchObject({ error: { message: expect.stringMatching(/neues Ticket/) } });
+  });
+
+  it("nimmt keine Programme, Skripte oder Verknüpfungen an – nach Endung und nach Inhalt", async () => {
+    await enablePortal(f.contactA.id);
+    const token = await portalLogin(f.contactA.id);
+    const create = (file: { name: string; data: Buffer }) => createRoute(request("/api/portal/tickets", { method: "POST", token, form: form({ subject: "Bitte prüfen", description: "Siehe Anhang" }, [file]) }), params({}));
+    const byName = await create({ name: "rechnung.pdf.exe", data: Buffer.from("harmlos") });
+    expect(byName.status).toBe(400);
+    expect((await json<{ error: { message: string } }>(byName)).error.message).toContain(".exe");
+    // Umbenannte .exe: Der Inhalt beginnt mit dem Kopf einer Windows-Programmdatei.
+    const exe = Buffer.concat([Buffer.from("4d5a90000300000004000000ffff0000b800000000000000400000000000000000000000000000000000000000000000000000000000000000000000800000000e1fba0e00b409cd21b8014ccd21", "hex"), Buffer.alloc(200)]);
+    expect((await create({ name: "protokoll.txt", data: exe })).status).toBe(400);
+    expect((await create({ name: "skript.ps1", data: Buffer.from("Get-Process") })).status).toBe(400);
+    expect(await prisma.ticket.count()).toBe(0);
+    expect(await prisma.attachment.count()).toBe(0);
+    // Erlaubt bleibt z. B. ein Protokoll – auch mit Punkten im Namen.
+    expect((await create({ name: "angebot.firma.com.log", data: Buffer.from("Zeile 1") })).status).toBe(201);
+  });
+
+  it("bremst angemeldete Ansprechpartner: neue Tickets je Stunde, Abfragen und Schreiben insgesamt", async () => {
+    await enablePortal(f.contactA.id);
+    const token = await portalLogin(f.contactA.id);
+    const create = () => createRoute(request("/api/portal/tickets", { method: "POST", token, form: form({ subject: "Noch ein Ticket", description: "Text" }) }), params({}));
+    for (let i = 0; i < 10; i++) expect((await create()).status).toBe(201);
+    const blocked = await create();
+    expect(blocked.status).toBe(429);
+    expect(await prisma.ticket.count()).toBe(10);
+    // Ein anderer Ansprechpartner ist davon nicht betroffen.
+    await enablePortal(f.contactB.id);
+    const other = await portalLogin(f.contactB.id);
+    expect((await createRoute(request("/api/portal/tickets", { method: "POST", token: other, form: form({ subject: "Eigenes Ticket", description: "Text" }) }), params({}))).status).toBe(201);
+    // Lesen: 600 Abfragen in 5 Minuten, danach 429.
+    let last = 200;
+    for (let i = 0; i < 601 && last === 200; i++) last = (await meRoute(request("/api/portal/me", { token }), params({}))).status;
+    expect(last).toBe(429);
+  });
+
+  it("höchstens fünf gleichzeitige Sitzungen je Ansprechpartner – die älteste endet", async () => {
+    await enablePortal(f.contactA.id);
+    const tokens: string[] = [];
+    for (let i = 0; i <= MAX_SESSIONS_PER_CONTACT; i++) {
+      tokens.push(await portalLogin(f.contactA.id));
+      // Unterschiedliche Anlagezeit, damit „die älteste“ eindeutig ist.
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    expect(await prisma.portalSession.count({ where: { contactId: f.contactA.id } })).toBe(MAX_SESSIONS_PER_CONTACT);
+    expect(await resolvePortalSession(tokens[0]!)).toBeNull();
+    expect(await resolvePortalSession(tokens.at(-1)!)).not.toBeNull();
   });
 
   it("Ansprechpartner haben keine Rechte des Arbeitsbereichs", async () => {
