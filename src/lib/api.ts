@@ -106,7 +106,7 @@ export async function readFormDataLimited(req: NextRequest, maxBytes: number): P
 }
 
 export function errorResponse(err: unknown, requestId: string): Response {
-  const headers = { "x-request-id": requestId };
+  const headers = { "x-request-id": requestId, "cache-control": "no-store" };
   if (err instanceof AppError) {
     return Response.json({ error: { code: err.code, message: err.message, details: err.details } }, { status: err.status, headers });
   }

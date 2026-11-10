@@ -28,6 +28,43 @@ export function sanitizeFileName(name: string): string {
   return (cleaned || "datei").slice(0, 200);
 }
 
+/**
+ * Dateien, die das Kundenportal nicht annimmt: ausführbare Programme, Skripte, Verknüpfungen und Installationspakete –
+ * nach Endung und nach dem aus dem Inhalt erkannten Typ (eine umbenannte .exe bleibt eine .exe). Solche Dateien würden
+ * sonst von einem Mitarbeiter heruntergeladen und womöglich geöffnet. Protokolle, Bilder, Office-Dateien, PDF und
+ * Archive bleiben erlaubt.
+ */
+const BLOCKED_UPLOAD_EXTENSIONS = new Set([
+  "exe", "dll", "com", "scr", "pif", "cpl", "msi", "msp", "msix", "appx", "bat", "cmd", "ps1", "psm1", "psd1", "vbs", "vbe", "js", "jse", "mjs", "wsf", "wsh", "hta",
+  "jar", "lnk", "url", "reg", "inf", "sys", "drv", "gadget", "application", "appref-ms", "scf", "sh", "apk", "app", "dmg", "pkg", "deb", "rpm", "iso", "img", "vhd", "vhdx",
+]);
+const BLOCKED_UPLOAD_MIME_TYPES = new Set([
+  "application/x-msdownload",
+  "application/x-dosexec",
+  "application/vnd.microsoft.portable-executable",
+  "application/x-elf",
+  "application/x-mach-binary",
+  "application/x-msi",
+  "application/x-ms-shortcut",
+  "application/java-archive",
+  "application/vnd.android.package-archive",
+  "application/x-apple-diskimage",
+  "application/x-iso9660-image",
+  "application/x-sh",
+]);
+
+/** Grund, aus dem eine Datei im Kundenportal abgelehnt wird – oder null. */
+export function blockedUploadReason(fileName: string, mimeType: string): string | null {
+  const name = sanitizeFileName(fileName);
+  // Maßgeblich ist die letzte Endung („rechnung.pdf.exe“) – „angebot.firma.com.pdf“ bleibt erlaubt. Eine umbenannte
+  // .exe („setup.txt“) fällt über den Inhalt auf.
+  const last = name.includes(".") ? name.toLowerCase().split(".").pop()!.trim() : "";
+  const blocked = BLOCKED_UPLOAD_EXTENSIONS.has(last) ? last : null;
+  if (blocked) return `Dateien vom Typ „.${blocked}“ (Programme, Skripte, Verknüpfungen) können aus Sicherheitsgründen nicht hochgeladen werden: „${name.slice(0, 100)}“.`;
+  if (BLOCKED_UPLOAD_MIME_TYPES.has(mimeType)) return `Die Datei „${name.slice(0, 100)}“ ist ein ausführbares Programm und kann aus Sicherheitsgründen nicht hochgeladen werden.`;
+  return null;
+}
+
 /** Ermittelt den MIME-Typ aus dem Inhalt – der vom Browser gemeldete Typ wird ignoriert. */
 export async function detectMimeType(data: Buffer): Promise<string> {
   const detected = await fileTypeFromBuffer(data);

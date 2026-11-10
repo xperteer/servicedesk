@@ -32,6 +32,12 @@ export class RateLimiter {
     return true;
   }
 
+  /** Ist die Grenze für den Schlüssel erreicht? Zählt nicht. */
+  limited(key: string, now = Date.now()): boolean {
+    const since = now - this.windowMs;
+    return (this.hits.get(key) ?? []).filter((t) => t > since).length >= this.limit;
+  }
+
   /** Nur für Tests. */
   reset(): void {
     this.hits.clear();
