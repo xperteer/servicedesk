@@ -108,3 +108,32 @@ jobs:
             zeile "Unit-Tests" "$UNIT"
             zeile "Integrationstests" "$INTEGRATION"
           } >>"$GITHUB_STEP_SUMMARY"
+
+  agent:
+    name: Monitoring-Agent
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      GOTOOLCHAIN: auto
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - name: Stand holen
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Format, Analyse, Tests
+        run: |
+          go version
+          test -z "$(gofmt -l .)" || { gofmt -l .; echo "::error::gofmt meldet unformatierte Dateien"; exit 1; }
+          go vet ./...
+          GOOS=windows go vet ./...
+          go test ./...
+
+      # Derselbe Bau wie im Image (Dockerfile): Dateien für Windows und Linux samt manifest.json.
+      - name: Dateien bauen
+        run: ./build.sh "$RUNNER_TEMP/agent-dist"

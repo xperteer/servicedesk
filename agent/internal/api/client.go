@@ -101,6 +101,16 @@ type Config struct {
 	InventoryRequested bool `json:"inventoryRequested"`
 	// InventoryIntervalSeconds: Abstand der regelmäßigen Systemdiagnose.
 	InventoryIntervalSeconds int `json:"inventoryIntervalSeconds"`
+	// Update: die aktuelle Programmdatei für dieses System (fehlt, wenn die Aktualisierung abgeschaltet ist).
+	Update *Update `json:"update,omitempty"`
+}
+
+// Update beschreibt die aktuelle Programmdatei auf dem Server. Path ist relativ zu /api/agent/v1/.
+type Update struct {
+	Version string `json:"version"`
+	Path    string `json:"path"`
+	SHA256  string `json:"sha256"`
+	Size    int64  `json:"size"`
 }
 
 // Timestamp wird als UTC mit Millisekunden übertragen (ISO 8601, z. B. „2026-10-18T10:00:00.123Z“).
@@ -276,4 +286,38 @@ func (c *Client) PostResults(ctx context.Context, info AgentInfo, results []Resu
 // PostInventory sendet die Systemdiagnose.
 func (c *Client) PostInventory(ctx context.Context, inv inventory.Inventory) error {
 	return c.do(ctx, http.MethodPost, "inventory", inv, nil)
+}
+
+// Download lädt eine Datei der Agent-Schnittstelle (Pfad relativ zu /api/agent/v1/) – nur von der eingerichteten
+// Adresse, ohne Weiterleitung, höchstens max Byte.
+func (c *Client) Download(ctx context.Context, path string, w io.Writer, max int64) (int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base.String()+"/api/agent/v1/"+path, nil)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("User-Agent", c.userAgent)
+	req.Header.Set("Accept", "application/octet-stream")
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	// Eigener Client ohne Gesamtzeitlimit von 45 s (langsame Leitungen); die Frist setzt der Kontext.
+	client := &http.Client{Transport: c.http.Transport, CheckRedirect: c.http.CheckRedirect}
+	res, err := client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return 0, &StatusError{Code: res.StatusCode, Message: http.StatusText(res.StatusCode)}
+	}
+	n, err := io.Copy(w, io.LimitReader(res.Body, max+1))
+	if err != nil {
+		return n, err
+	}
+	if n > max {
+		return n, errors.New("Datei größer als angekündigt")
+	}
+	return n, nil
 }

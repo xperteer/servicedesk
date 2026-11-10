@@ -15,8 +15,11 @@ import (
 )
 
 const (
-	binaryPath = "/usr/local/bin/xperteer-agent"
-	unitPath   = "/etc/systemd/system/xperteer-agent.service"
+	// Eigenes Verzeichnis: Nur dieses darf der Dienst beschreiben, um sich selbst zu aktualisieren.
+	binaryPath = "/opt/xperteer-agent/xperteer-agent"
+	// Ablageort bis Agent 1.2 – wird bei Einrichtung und Entfernen aufgeräumt.
+	legacyBinaryPath = "/usr/local/bin/xperteer-agent"
+	unitPath         = "/etc/systemd/system/xperteer-agent.service"
 )
 
 // unit: als root (Raw-Socket für Ping, Lesen der Zugangsdaten), aber stark eingeschränkt.
@@ -27,7 +30,7 @@ After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/xperteer-agent run
+ExecStart=/opt/xperteer-agent/xperteer-agent run
 Restart=always
 RestartSec=10
 # Nur ausgehende Verbindungen; keine Rechte über Ping (CAP_NET_RAW) hinaus.
@@ -35,6 +38,8 @@ CapabilityBoundingSet=CAP_NET_RAW
 AmbientCapabilities=CAP_NET_RAW
 NoNewPrivileges=yes
 ProtectSystem=strict
+# Für die automatische Aktualisierung der Programmdatei.
+ReadWritePaths=/opt/xperteer-agent
 ProtectHome=read-only
 PrivateTmp=yes
 PrivateDevices=yes
@@ -76,9 +81,14 @@ func InstallService() error {
 	if out, err := systemctl("daemon-reload"); err != nil {
 		return fmt.Errorf("systemctl daemon-reload: %v %s", err, out)
 	}
-	if out, err := systemctl("enable", "--now", ServiceName); err != nil {
-		return fmt.Errorf("systemctl enable --now: %v %s", err, out)
+	if out, err := systemctl("enable", ServiceName); err != nil {
+		return fmt.Errorf("systemctl enable: %v %s", err, out)
 	}
+	// restart statt start: Bei einer Neuinstallation läuft sonst die alte Datei weiter.
+	if out, err := systemctl("restart", ServiceName); err != nil {
+		return fmt.Errorf("systemctl restart: %v %s", err, out)
+	}
+	_ = os.Remove(legacyBinaryPath)
 	return nil
 }
 
@@ -94,6 +104,9 @@ func UninstallService() error {
 	if err := os.Remove(binaryPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	_ = os.Remove(binaryPath + ".old")
+	_ = os.Remove(legacyBinaryPath)
+	_ = os.Remove("/opt/xperteer-agent") // nur, wenn leer
 	return nil
 }
 

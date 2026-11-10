@@ -10,6 +10,7 @@ import (
 	"log"
 	"math/rand/v2"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"xperteer.com/servicedesk-agent/internal/api"
@@ -51,7 +52,15 @@ type Options struct {
 	CollectInventory func(ctx context.Context) inventory.Inventory
 	InventoryDelay   time.Duration
 	InventoryEvery   time.Duration
+	// Updater spielt eine angebotene Programmdatei ein (nil: keine Aktualisierung). restart = true: Der Agent
+	// beendet sich, damit der Dienst mit der neuen Datei startet. Nach einem Fehler folgt der nächste Versuch mit
+	// derselben Version frühestens nach UpdateRetry.
+	Updater     func(ctx context.Context, u api.Update) (restart bool, err error)
+	UpdateRetry time.Duration
 }
+
+// ErrRestart: Run endete, weil eine neue Programmdatei eingespielt wurde.
+var ErrRestart = errors.New("neue Version eingespielt – Neustart")
 
 func (o *Options) defaults() {
 	if o.Concurrency <= 0 {
@@ -90,6 +99,9 @@ func (o *Options) defaults() {
 	if o.InventoryEvery <= 0 {
 		o.InventoryEvery = 6 * time.Hour
 	}
+	if o.UpdateRetry <= 0 {
+		o.UpdateRetry = 6 * time.Hour
+	}
 }
 
 type entry struct {
@@ -112,6 +124,8 @@ type Runner struct {
 	wake      chan struct{}
 	invWake   chan struct{}
 	invEvery  time.Duration
+	cancel    context.CancelFunc
+	restart   atomic.Bool
 }
 
 func New(o Options) *Runner {
@@ -129,6 +143,9 @@ const (
 
 // Run läuft bis ctx endet; danach wird der Puffer gesichert.
 func (r *Runner) Run(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	r.cancel = cancel
 	r.restore()
 	var wg sync.WaitGroup
 	wg.Add(4)
@@ -138,7 +155,27 @@ func (r *Runner) Run(ctx context.Context) error {
 	go func() { defer wg.Done(); r.sendLoop(ctx) }()
 	wg.Wait()
 	r.persist()
+	if r.restart.Load() {
+		return ErrRestart
+	}
 	return nil
+}
+
+// tryUpdate bietet dem Updater die Programmdatei aus der Prüfliste an; true, wenn der Agent neu starten soll.
+func (r *Runner) tryUpdate(ctx context.Context, u *api.Update, failed *string, failedAt *time.Time) bool {
+	if u == nil || r.o.Updater == nil {
+		return false
+	}
+	if u.Version == *failed && time.Since(*failedAt) < r.o.UpdateRetry {
+		return false
+	}
+	restart, err := r.o.Updater(ctx, *u)
+	if err != nil {
+		*failed, *failedAt = u.Version, time.Now()
+		r.o.Log.Printf("Aktualisierung auf %s fehlgeschlagen: %v – neuer Versuch in %s", u.Version, err, r.o.UpdateRetry)
+		return false
+	}
+	return restart
 }
 
 // restore: Prüfliste und Puffer vom letzten Lauf – so prüft der Agent auch weiter, wenn der Server beim Start
@@ -236,6 +273,8 @@ func (r *Runner) apply(cfg api.Config, now time.Time) {
 func (r *Runner) configLoop(ctx context.Context) {
 	wait := time.Duration(0)
 	unauthorizedLogged := false
+	var updateFailed string
+	var updateFailedAt time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -251,6 +290,11 @@ func (r *Runner) configLoop(ctx context.Context) {
 				if data, err := json.Marshal(cfg); err == nil {
 					_ = r.o.State.WriteState(stateConfig, data)
 				}
+			}
+			if r.tryUpdate(ctx, cfg.Update, &updateFailed, &updateFailedAt) {
+				r.restart.Store(true)
+				r.cancel()
+				return
 			}
 			r.mu.Lock()
 			wait = r.refresh

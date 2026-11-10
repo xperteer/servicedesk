@@ -20,6 +20,16 @@ FROM deps AS build
 COPY . .
 RUN npx prisma generate && npx next build
 
+# ── Monitoring-Agent ──
+# Die Dateien für Windows und Linux samt manifest.json (Version aus agent/VERSION, SHA-256): Der ServiceDesk liefert
+# sie selbst aus – für den Download-Link an Kunden und die automatische Aktualisierung (docs/MONITORING.md).
+FROM golang:1.24-bookworm AS agent
+WORKDIR /src/agent
+COPY agent/go.mod agent/go.sum ./
+RUN go mod download
+COPY agent ./
+RUN bash build.sh /out
+
 # ── Laufzeit ──
 FROM base AS runtime
 ENV NODE_ENV=production \
@@ -34,6 +44,7 @@ COPY --from=build --chown=app:app /app/.next ./.next
 COPY --from=build --chown=app:app /app/public ./public
 COPY --from=build --chown=app:app /app/src ./src
 COPY --from=build --chown=app:app /app/prisma ./prisma
+COPY --from=agent --chown=app:app /out ./agent-dist
 COPY --from=build --chown=app:app /app/package.json /app/prisma.config.ts /app/tsconfig.json /app/next.config.ts ./
 USER app
 EXPOSE 3000

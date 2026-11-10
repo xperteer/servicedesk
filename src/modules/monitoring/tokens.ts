@@ -65,3 +65,28 @@ export function enrollmentCodeHash(code: string): string | null {
   const normalized = normalizeEnrollmentCode(code);
   return normalized ? sha256Hex(`enroll:${normalized}`) : null;
 }
+
+// ───────────────────────────── Einrichtungsschlüssel je Kunde ─────────────────────────────
+
+/** 16 Zeichen (80 Bit) – ein Schlüssel gilt länger und für mehrere Rechner, daher länger als der einmalige Code. */
+const KEY_LENGTH = 16;
+
+function grouped(chars: string): string {
+  return chars.match(/.{4}/g)!.join("-");
+}
+
+/** Neuer Einrichtungsschlüssel eines Kunden, z. B. „K7QM-2XPA-9DHT-B4WS“. */
+export function newEnrollKey(): string {
+  return grouped([...randomBytes(KEY_LENGTH)].map((b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join(""));
+}
+
+export function normalizeEnrollKey(input: string): string | null {
+  const chars = input.toUpperCase().replace(/[\s-]+/g, "");
+  if (chars.length !== KEY_LENGTH || [...chars].some((c) => !CODE_ALPHABET.includes(c))) return null;
+  return grouped(chars);
+}
+
+export function enrollKeyHash(key: string): string | null {
+  const normalized = normalizeEnrollKey(key);
+  return normalized ? sha256Hex(`enrollkey:${normalized}`) : null;
+}

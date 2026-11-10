@@ -4,9 +4,10 @@ import { AppError, UnauthorizedError } from "@/lib/errors";
 import { audit } from "@/modules/audit/audit";
 import type { MonitorCheckType, MonitorResultStatus } from "@/generated/prisma/enums";
 import { INVENTORY_INTERVAL_SECONDS, MAX_RESULTS_PER_REQUEST, type enrollSchema, type inventorySchema, type resultsSchema } from "./schemas";
+import { isNewerVersion, loadAgentManifest, updateOfferFor, type AgentUpdateOffer } from "./agent-files";
 import { loadMonitorSettings } from "./settings";
 import { acceptableResultTime, applyResult, HEARTBEAT_SECONDS, utcDay, type CheckStateSnapshot } from "./state";
-import { agentTokenMatches, bearerToken, enrollmentCodeHash, newAgentToken, parseAgentToken, sha256Hex } from "./tokens";
+import { agentTokenMatches, bearerToken, enrollKeyHash, enrollmentCodeHash, newAgentToken, parseAgentToken, sha256Hex } from "./tokens";
 import type { z } from "zod";
 
 /**
@@ -87,6 +88,9 @@ export async function enrollAgent(input: z.output<typeof enrollSchema>, meta: { 
     recordEnrollFailure(meta.ip, now.getTime());
     return new UnauthorizedError("Einrichtungscode ungültig, abgelaufen oder bereits verwendet.");
   };
+  // Einrichtungsschlüssel eines Kunden (16 Zeichen, für mehrere Rechner) statt des einmaligen Codes (12 Zeichen).
+  const keyHash = enrollKeyHash(input.code);
+  if (keyHash) return enrollWithKey(keyHash, input, meta, now, fail);
   const hash = enrollmentCodeHash(input.code);
   if (!hash) throw fail();
   const agent = await prisma.monitorAgent.findUnique({ where: { enrollCodeHash: hash }, include: { organization: { select: { name: true } } } });
@@ -129,6 +133,59 @@ export async function enrollAgent(input: z.output<typeof enrollSchema>, meta: { 
   };
 }
 
+type EnrollResult = { agentId: string; name: string; organization: string; token: string; heartbeatSeconds: number; configRefreshSeconds: number };
+
+/**
+ * Einrichtung mit dem Einrichtungsschlüssel eines Kunden: Je Rechner (Rechnername, ohne Groß-/Kleinschreibung)
+ * entsteht ein Agent mit diesem Namen; meldet sich derselbe Rechner erneut (Neuinstallation), erhält sein Agent einen
+ * neuen Schlüssel und behält Prüfungen und Verlauf. Gesperrte Agenten lassen sich so nicht wieder einrichten.
+ * Der Schlüssel gilt bis zum Ablauf, bis zum Widerruf und für höchstens `maxAgents` neue Rechner.
+ */
+async function enrollWithKey(keyHash: string, input: z.output<typeof enrollSchema>, meta: { ip?: string; requestId?: string }, now: Date, fail: () => Error): Promise<EnrollResult> {
+  const key = await prisma.monitorEnrollKey.findUnique({ where: { keyHash }, include: { organization: { select: { id: true, name: true, isActive: true } } } });
+  if (!key || key.revokedAt || key.expiresAt.getTime() <= now.getTime() || !key.organization.isActive) throw fail();
+  const hostname = input.hostname?.trim();
+  if (!hostname) throw new AppError("hostname_required", "Der Rechnername fehlt – der Agent konnte ihn nicht ermitteln.", 400);
+  const ctx = { ...systemCtx(), ip: meta.ip, requestId: meta.requestId };
+  return inTransaction(prisma, async (tx) => {
+    // Einrichtungen mit demselben Schlüssel nacheinander: Zähler und „ein Agent je Rechner“ bleiben verlässlich.
+    const locked = await tx.$queryRaw<{ useCount: number; revokedAt: Date | null }[]>`SELECT "useCount", "revokedAt" FROM "MonitorEnrollKey" WHERE "id" = ${key.id} FOR UPDATE`;
+    if (!locked[0] || locked[0].revokedAt) throw fail();
+    const existing = await tx.monitorAgent.findFirst({
+      where: { organizationId: key.organizationId, hostname: { equals: hostname, mode: "insensitive" } },
+      orderBy: { createdAt: "asc" },
+      select: { id: true, name: true, isActive: true, enrolledAt: true },
+    });
+    if (existing && !existing.isActive) throw fail();
+    if (!existing && locked[0].useCount >= key.maxAgents) {
+      throw new AppError("enroll_key_exhausted", `Mit diesem Schlüssel sind bereits ${key.maxAgents} Rechner eingerichtet. Bitte einen neuen Schlüssel anfordern.`, 403);
+    }
+    const data = {
+      enrollCodeHash: null,
+      enrollCodeExpiresAt: null,
+      enrolledAt: now,
+      lastSeenAt: now,
+      lastIp: meta.ip ?? null,
+      offlineSince: null,
+      hostname,
+      ...(input.version ? { version: input.version } : {}),
+      ...(input.os ? { os: input.os } : {}),
+    };
+    const agent = existing ?? (await tx.monitorAgent.create({ data: { organizationId: key.organizationId, name: hostname.slice(0, 120), ...data }, select: { id: true, name: true } }));
+    const token = newAgentToken(agent.id);
+    await tx.monitorAgent.update({ where: { id: agent.id }, data: { ...data, tokenHash: sha256Hex(token) } });
+    await tx.monitorEnrollKey.update({ where: { id: key.id }, data: { lastUsedAt: now, ...(existing ? {} : { useCount: { increment: 1 } }) } });
+    await audit(tx, ctx, {
+      action: "monitoring.agent_enroll",
+      entityType: "monitor_agent",
+      entityId: agent.id,
+      organizationId: key.organizationId,
+      metadata: { name: agent.name, hostname, version: input.version ?? null, reenrolled: Boolean(existing?.enrolledAt), enrollKeyId: key.id, created: !existing },
+    });
+    return { agentId: agent.id, name: agent.name, organization: key.organization.name, token, heartbeatSeconds: HEARTBEAT_SECONDS, configRefreshSeconds: CONFIG_REFRESH_SECONDS };
+  });
+}
+
 // ───────────────────────────── Prüfliste ─────────────────────────────
 
 async function touchAgent(db: Db, agentId: string, now: Date, ip: string | undefined, info?: { hostname?: string; version?: string; os?: string }) {
@@ -156,6 +213,11 @@ export type AgentConfig = {
   inventoryRequested: boolean;
   inventoryIntervalSeconds: number;
   checks: { id: string; name: string; type: MonitorCheckType; intervalSeconds: number; params: unknown }[];
+  /**
+   * Aktuelle Programmdatei für das System des Agenten (Pfad relativ zu /api/agent/v1/). Der Agent spielt sie ein,
+   * wenn sie neuer ist als seine eigene und Größe und SHA-256 stimmen. `null`: abgeschaltet oder nichts Neueres.
+   */
+  update: AgentUpdateOffer | null;
 };
 
 /** Prüfliste des Agenten: nur seine eigenen, eingeschalteten Prüfungen. Zählt als Lebenszeichen. */
@@ -167,6 +229,7 @@ export async function agentConfig(agent: AgentPrincipal, ip?: string, now = new 
   });
   await touchAgent(prisma, agent.id, now, ip);
   const inventoryRequested = await isInventoryRequested(prisma, agent.id);
+  const update = await updateFor(agent.id);
   return {
     agentId: agent.id,
     name: agent.name,
@@ -177,7 +240,17 @@ export async function agentConfig(agent: AgentPrincipal, ip?: string, now = new 
     inventoryRequested,
     inventoryIntervalSeconds: INVENTORY_INTERVAL_SECONDS,
     checks,
+    update,
   };
+}
+
+/** Angebot einer neueren Programmdatei – nur wenn eingeschaltet und die gemeldete Version älter ist. */
+async function updateFor(agentId: string): Promise<AgentUpdateOffer | null> {
+  const manifest = await loadAgentManifest();
+  if (!manifest) return null;
+  const [settings, row] = await Promise.all([loadMonitorSettings(prisma), prisma.monitorAgent.findUnique({ where: { id: agentId }, select: { os: true, version: true } })]);
+  if (!settings.agentAutoUpdate || !row || !isNewerVersion(row.version, manifest.version)) return null;
+  return updateOfferFor(manifest, row.os);
 }
 
 // ───────────────────────────── Ergebnisse ─────────────────────────────

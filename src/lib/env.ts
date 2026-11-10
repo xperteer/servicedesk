@@ -31,6 +31,8 @@ const schema = z.object({
   SESSION_MAX_HOURS: z.coerce.number().int().min(1).max(24 * 90).default(24 * 7),
 
   STORAGE_DIR: z.string().default("./storage"),
+  /** Verzeichnis mit den Dateien des Monitoring-Agenten und manifest.json (im Image gebaut: agent/build.sh). */
+  AGENT_DIST_DIR: z.string().default("./agent-dist"),
   MAX_UPLOAD_MB: z.coerce.number().int().min(1).max(200).default(25),
 
   AUTO_CLOSE_SOLVED_AFTER_DAYS: z.coerce.number().int().min(0).max(365).default(14),

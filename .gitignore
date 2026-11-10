@@ -18,3 +18,4 @@ infra/azure/settings.env
 
 # von „next dev“ erzeugt
 AGENTS.md
+agent-dist
