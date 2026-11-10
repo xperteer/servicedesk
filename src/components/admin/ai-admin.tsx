@@ -72,6 +72,8 @@ function StatusPanel({ settings }: { settings: AiSettingsDto }) {
   const confirm = useConfirm();
   const { update, save } = useSave();
   const [budget, setBudget] = React.useState(settings.budget.limitCents === null ? "" : (settings.budget.limitCents / 100).toFixed(2).replace(".", ","));
+  // Eingerichtete Modelle ohne Preis: Ihre Aufrufe zählen nicht gegen das Budget.
+  const unpriced = settings.prices.filter((p) => p.configured && p.inputPer1M === null);
   const [currency, setCurrency] = React.useState(settings.currency);
   const configured = settings.llmConfigured || settings.embeddings.configured;
 
@@ -103,6 +105,12 @@ function StatusPanel({ settings }: { settings: AiSettingsDto }) {
       {settings.budget.reached ? (
         <div role="alert" className="m-3 rounded-md border border-warn/40 bg-warn-soft px-3 py-2 text-[12px] text-warn" data-testid="ai-budget-reached">
           Das Monatsbudget ist erreicht ({formatCostMicros(settings.budget.spentMicros, settings.currency)} von {formatCostMicros((settings.budget.limitCents ?? 0) * 10_000, settings.currency)}). Alle KI-Aufrufe ruhen bis zum Monatsende oder bis das Budget erhöht wird.
+        </div>
+      ) : null}
+      {unpriced.length > 0 && settings.enabled ? (
+        <div role="alert" className="m-3 rounded-md border border-warn/40 bg-warn-soft px-3 py-2 text-[12px] text-warn" data-testid="ai-unpriced-warning">
+          Für {unpriced.length === 1 ? "das Modell" : "die Modelle"} {unpriced.map((p) => `„${p.model}“`).join(", ")} ist kein Preis hinterlegt. Diese Aufrufe gelten als „Kosten unbekannt“ und zählen{" "}
+          <strong>nicht gegen das Monatsbudget</strong> – die Budgetgrenze schützt dafür nicht. Bitte unten im Abschnitt „Preise“ eintragen.
         </div>
       ) : null}
       <dl className={dl}>

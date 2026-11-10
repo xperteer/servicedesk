@@ -309,8 +309,9 @@ export function AnalysisPanel({ ticket, onInsertQuestions, onCopilot }: { ticket
 
 /** Panel „Ähnliche Tickets & Wissen“: hybride Suche (Volltext + Embedding des Tickets) im eigenen Kundenumfang. */
 export function SimilarPanel({ ticket }: { ticket: TicketDto }) {
-  const similar = useSimilar(ticket.number);
   const [open, setOpen] = useSidebarOpen("aehnlich");
+  // Eingeklappt wird nicht gesucht – die hybride Suche ist die teuerste Abfrage der Ticketansicht.
+  const similar = useSimilar(ticket.number, open);
   const data = similar.data;
   return (
     <section aria-labelledby="similar-title" className="border-t border-line px-4 py-3.5">

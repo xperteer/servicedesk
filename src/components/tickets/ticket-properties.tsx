@@ -19,6 +19,7 @@ import { CHANNEL_LABEL, LINK_LABEL, LINK_LABEL_INVERSE, PORTAL_PRIORITY_LABEL, P
 import { parseRecipientInput } from "@/lib/mail-ui";
 import { toast } from "sonner";
 import { ResolutionSection, useResolutionGuard } from "./resolution";
+import { SidebarSection } from "./sidebar-state";
 import { TaskSection } from "./tasks";
 
 const USER_CHANNELS: readonly TicketChannel[] = ["MANUAL", "PHONE", "EMAIL"];
@@ -120,6 +121,8 @@ export function TicketProperties({ ticket, onLink }: { ticket: TicketDto; onLink
     d.setHours(9, 0, 0, 0);
     return d.toISOString();
   };
+
+  const linkCount = ticket.links.length + ticket.mergedFrom.length + (ticket.mergedInto ? 1 : 0);
 
   return (
     <div className="space-y-5 px-4 py-4">
@@ -309,10 +312,7 @@ export function TicketProperties({ ticket, onLink }: { ticket: TicketDto; onLink
       <ResolutionSection ticket={ticket} disabled={closed} onPatch={patch} />
 
       {ticket.survey ? (
-        <section aria-labelledby="survey-title" data-ticket-survey>
-          <h2 id="survey-title" className="mb-1.5 font-semibold">
-            Zufriedenheit
-          </h2>
+        <SidebarSection name="survey" title="Zufriedenheit" testId="ticket-survey" summary={ticket.survey.rating ? <SatisfactionBadge rating={ticket.survey.rating} /> : "noch keine Bewertung"}>
           {ticket.survey.rating ? (
             <div className="space-y-1.5">
               <p className="flex flex-wrap items-center gap-2">
@@ -331,13 +331,10 @@ export function TicketProperties({ ticket, onLink }: { ticket: TicketDto; onLink
               {new Date(ticket.survey.expiresAt) < new Date() ? " (abgelaufen)" : ""}.
             </p>
           )}
-        </section>
+        </SidebarSection>
       ) : null}
 
-      <section aria-labelledby="followup-title">
-        <h2 id="followup-title" className="mb-1.5 font-semibold">
-          Wiedervorlage
-        </h2>
+      <SidebarSection name="followup" title="Wiedervorlage" summary={ticket.followUpAt ? `${formatDateTime(ticket.followUpAt)}${ticket.followUpNote ? ` · ${ticket.followUpNote}` : ""}` : "keine"}>
         {ticket.followUpAt ? (
           <div className="space-y-1.5">
             <DateTimeField label="Wiedervorlage am" value={ticket.followUpAt} disabled={closed} onCommit={(iso) => patch({ followUpAt: iso })} />
@@ -359,19 +356,20 @@ export function TicketProperties({ ticket, onLink }: { ticket: TicketDto; onLink
             </Button>
           </div>
         )}
-      </section>
+      </SidebarSection>
 
-      <section aria-labelledby="links-title">
-        <div className="mb-1.5 flex items-center justify-between">
-          <h2 id="links-title" className="font-semibold">
-            Verknüpfte Tickets
-          </h2>
-          {deleted ? null : (
-            <Button variant="ghost" size="sm" onClick={onLink}>
+      <SidebarSection
+        name="links"
+        title="Verknüpfte Tickets"
+        summary={linkCount === 0 ? "keine" : `${linkCount}`}
+        action={
+          deleted ? null : (
+            <Button variant="ghost" size="sm" className="h-6 px-1.5" onClick={onLink}>
               <Link2 /> Verknüpfen
             </Button>
-          )}
-        </div>
+          )
+        }
+      >
         {ticket.mergedInto ? (
           <p className="mb-1.5 text-ink-2">
             Zusammengeführt in{" "}
@@ -408,7 +406,7 @@ export function TicketProperties({ ticket, onLink }: { ticket: TicketDto; onLink
             </li>
           ))}
         </ul>
-      </section>
+      </SidebarSection>
 
       <section className="space-y-0.5 text-[12px] text-ink-3" aria-label="Verlaufsdaten">
         <p>

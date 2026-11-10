@@ -142,6 +142,19 @@ export function toResponse(result: unknown, requestId: string): Response {
  * Wrapper für authentifizierte API-Routen: Sitzung, Berechtigung, Ursprungsprüfung,
  * einheitliche Fehlerantworten und Request-Logging.
  */
+/**
+ * Dauer der Verarbeitung auf dem Server als `Server-Timing` – sichtbar in den Entwicklerwerkzeugen des Browsers
+ * (Netzwerk → Zeiten). Enthält nur die Dauer, keine Inhalte.
+ */
+export function withServerTiming(res: Response, started: number): Response {
+  try {
+    res.headers.set("Server-Timing", `app;dur=${(performance.now() - started).toFixed(1)}`);
+  } catch {
+    /* Antwort mit unveränderlichen Kopfzeilen (z. B. Weiterleitung): ohne Zeitangabe. */
+  }
+  return res;
+}
+
 export function api<P extends RouteParams = RouteParams>(options: { permission?: Permission }, handler: AuthedHandler<P>) {
   return async (req: NextRequest, route: { params: Promise<P> }): Promise<Response> => {
     const requestId = requestIdOf(req);
@@ -158,11 +171,11 @@ export function api<P extends RouteParams = RouteParams>(options: { permission?:
       if (options.permission) assertCan(ctx, options.permission);
       const res = toResponse(await handler({ req, ctx, params: await route.params }), requestId);
       status = res.status;
-      return res;
+      return withServerTiming(res, started);
     } catch (err) {
       const res = errorResponse(err, requestId);
       status = res.status;
-      return res;
+      return withServerTiming(res, started);
     } finally {
       logger.debug({ requestId, method: req.method, path: req.nextUrl.pathname, status, userId, ms: Math.round(performance.now() - started) }, "api");
     }
