@@ -70,6 +70,16 @@ jobs:
       - name: Datenbank-Typen erzeugen
         run: npx prisma generate
 
+      # Die erzeugten Datenbank-Typen als Artefakt: Wo sich „prisma generate“ nicht ausführen lässt (Arbeitsumgebung
+      # ohne Zugriff auf die Prisma-Server), lässt sich die Anwendung damit trotzdem lokal starten und ansehen.
+      - name: Datenbank-Typen bereitstellen
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: prisma-client
+          path: src/generated/prisma
+          retention-days: 7
+          if-no-files-found: error
+
       # Alle vier Schritte laufen immer, damit ein Lauf alle Fehler zeigt – nicht nur den ersten.
       - name: Typprüfung
         id: typen
