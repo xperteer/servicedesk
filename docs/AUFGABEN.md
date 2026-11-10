@@ -6,7 +6,9 @@ Kundenportal oder in E-Mails.
 
 ## Im Ticket
 
-Der Abschnitt „Aufgaben“ steht in der linken Spalte über „Lösung“.
+Der Abschnitt „Aufgaben“ steht in der linken Spalte über „Lösung“. Wie „Lösung“, „Wiedervorlage“ und „Verknüpfte
+Tickets“ lässt er sich über den Pfeil an der Überschrift einklappen. Der Browser merkt sich den Zustand; eingeklappt
+steht das Wichtigste in einer Zeile, z. B. „2/5“ und die nächste offene Aufgabe.
 
 | Bereich | Was er zeigt bzw. kann |
 |---|---|

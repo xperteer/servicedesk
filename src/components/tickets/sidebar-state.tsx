@@ -182,3 +182,50 @@ export function SidebarResizer({
     />
   );
 }
+
+/**
+ * Einklappbarer Abschnitt der linken Spalte (Aufgaben, Lösung, Wiedervorlage …): Überschrift mit Schalter; der Zustand
+ * wird wie in der rechten Spalte im Browser gemerkt. Eingeklappt zeigt `summary` das Wichtigste in einer Zeile
+ * („2/5“, „Fehler behoben“, „12.11. 09:00“). Der Inhalt bleibt gemountet – ungespeicherte Eingaben gehen nicht verloren.
+ */
+export function SidebarSection({
+  name,
+  title,
+  badge,
+  summary,
+  action,
+  children,
+  testId,
+}: {
+  /** Schlüssel für den gemerkten Zustand und die IDs. */
+  name: string;
+  title: string;
+  /** Kurzer Zusatz direkt hinter der Überschrift (immer sichtbar). */
+  badge?: React.ReactNode;
+  /** Nur eingeklappt sichtbar. */
+  summary?: React.ReactNode;
+  /** Nur ausgeklappt sichtbar (z. B. „Vorschlag mit KI“). */
+  action?: React.ReactNode;
+  children: React.ReactNode;
+  testId?: string;
+}) {
+  const [open, setOpen] = useSidebarOpen(`links-${name}`);
+  const titleId = `${name}-title`;
+  const bodyId = `${name}-body`;
+  return (
+    <section aria-labelledby={titleId} data-testid={testId} data-open={open}>
+      <div className={cn("flex min-h-6 items-center gap-2", open && "mb-1.5")}>
+        <h2 id={titleId} className="shrink-0 font-semibold">
+          {title}
+          {badge}
+        </h2>
+        {!open && summary ? <span className="min-w-0 flex-1 truncate text-[12px] text-ink-3">{summary}</span> : <span className="flex-1" />}
+        {open ? action : null}
+        <PanelToggle open={open} onToggle={() => setOpen(!open)} controls={bodyId} label={title} />
+      </div>
+      <div id={bodyId} hidden={!open}>
+        {children}
+      </div>
+    </section>
+  );
+}

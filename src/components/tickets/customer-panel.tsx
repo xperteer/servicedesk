@@ -66,10 +66,11 @@ function SteckbriefSection({ ticket }: { ticket: TicketDto }) {
 
 export function CustomerPanel({ ticket }: { ticket: TicketDto }) {
   const org = useOrganization(ticket.organization.id);
-  const others = useTickets({ filter: { organizationId: [ticket.organization.id], status: ACTIVE_STATUSES }, sort: "updatedAt", dir: "desc", page: 1, pageSize: 8 });
+  const [open, setOpen] = useSidebarOpen("kunde");
+  // Eingeklappt keine Liste der weiteren Tickets (sie würde sonst alle 45 s neu geladen).
+  const others = useTickets({ filter: { organizationId: [ticket.organization.id], status: ACTIVE_STATUSES }, sort: "updatedAt", dir: "desc", page: 1, pageSize: 8 }, open);
   const contract = org.data?.contracts.find((c) => c.id === ticket.contract?.id);
   const otherTickets = others.data?.items.filter((t) => t.id !== ticket.id).slice(0, 6) ?? [];
-  const [open, setOpen] = useSidebarOpen("kunde");
 
   return (
     <div className="px-4 py-3.5">

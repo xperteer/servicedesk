@@ -165,7 +165,8 @@ export function RemotePanel({ ticket, onInsertInvitation, onBookTime }: Props) {
   const canWrite = useCan("ticket.write");
   const canBook = useCan("time.write");
   // Direktverbindungen (TeamViewer ohne Servicefall) zum Kunden – „Zeit übernehmen“.
-  const direct = useTicketRemoteConnections(ticket.number, ticket.deletedAt === null && canBook);
+  // Nur mit eingeschaltetem TeamViewer – sonst gibt es keine, und die Abfrage entfällt.
+  const direct = useTicketRemoteConnections(ticket.number, ticket.deletedAt === null && canBook && remote.data?.enabled === true);
   const directCount = direct.data?.connections.length ?? 0;
   const [starting, setStarting] = React.useState(false);
   const [showInPortal, setShowInPortal] = React.useState(true);

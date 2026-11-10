@@ -125,6 +125,15 @@ Neue Migrationen entstehen in der Entwicklung mit `npm run db:migrate` (Prisma).
 
 Strukturierte JSON-Logs auf der Standardausgabe (`docker compose logs`). Jede API-Antwort trägt den Header `x-request-id`; dieselbe Kennung steht im Log und bei unerwarteten Fehlern in der Fehlermeldung der Oberfläche. `LOG_LEVEL=debug` protokolliert jede API-Anfrage mit Dauer.
 
+**Geschwindigkeit messen.** Jede Antwort der angemeldeten API trägt zusätzlich `Server-Timing: app;dur=<ms>`: die
+Dauer der Verarbeitung auf dem Server, ohne Inhalte. In den Entwicklerwerkzeugen des Browsers (Netzwerk → Anfrage →
+„Zeiten“/„Timing“) steht sie neben der Übertragungszeit. So lässt sich beim Öffnen eines Tickets ablesen, welche
+Abfrage wie lange braucht und ob die Zeit auf dem Server oder im Netz vergeht.
+
+**Prüfung vor dem Ausrollen.** Der Workflow „Prüfung“ (`.github/workflows/pruefung.yml`) läuft auf den Arbeitszweigen
+(`claude/…`), den Ausroll-Kandidaten (`tmp/…`) und in Pull Requests: Typprüfung, Lint, Unit- und Integrationstests mit
+PostgreSQL (pgvector) und Redis. Auf `production` geht nur ein Stand, der sie bestanden hat.
+
 | Symptom | Ursache und Abhilfe |
 |---|---|
 | Anwendung startet nicht, Log nennt `ENTRA_…` | Entra-ID-Angaben fehlen in `.env` |

@@ -10,11 +10,12 @@ import { Checkbox, Field, Input, NativeSelect } from "@/components/ui/input";
 import { ErrorNote } from "@/components/ui/misc";
 import { Dialog, DialogContent, DialogFooter, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/overlays";
 import { apiFetch } from "@/lib/client/api";
-import { invalidateTicket, showError, useMeta, type TicketDto } from "@/lib/client/queries";
+import { qk, showError, useMeta, type TicketDto } from "@/lib/client/queries";
 import { formatDate, fromLocalInputValue, toLocalInputValue } from "@/lib/format";
 import { cn, type Serialized } from "@/lib/utils";
 import type { AnalysisSource } from "@/modules/ai/analysis";
 import type { TaskList, TaskSuggestion } from "@/modules/tickets/tasks";
+import { SidebarSection } from "./sidebar-state";
 
 /**
  * Aufgaben eines Tickets (docs/AUFGABEN.md): interne Checkliste in der linken Spalte – abhaken, hinzufügen, per Ziehen
@@ -34,7 +35,12 @@ export function useTicketTasks(ticketNumber: number, enabled = true) {
 
 function useTaskMutations(ticketNumber: number) {
   const qc = useQueryClient();
-  const refresh = () => invalidateTicket(qc, ticketNumber);
+  // Aufgaben ändern das Ticket selbst nicht: nur Aufgaben, Verlauf („hat … erledigt“) und das Abzeichen der Listen neu laden.
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: tasksKey(ticketNumber) });
+    void qc.invalidateQueries({ queryKey: qk.timeline(ticketNumber) });
+    void qc.invalidateQueries({ queryKey: ["tickets"] });
+  };
   const add = useMutation({
     mutationFn: (tasks: { title: string; note?: string | null; source?: "MANUAL" | "AI" }[]) => apiFetch(`/api/v1/tickets/${ticketNumber}/tasks`, { method: "POST", body: { tasks } }),
     onSuccess: refresh,
@@ -279,22 +285,27 @@ export function TaskSection({ ticket, canWrite }: { ticket: TicketDto; canWrite:
 
   if (disabled && total === 0) return null;
   return (
-    <section aria-labelledby="tasks-title" className="space-y-1.5" data-testid="task-section">
-      <div className="flex items-center justify-between gap-2">
-        <h2 id="tasks-title" className="text-[12px] font-medium text-ink-2">
-          Aufgaben
-          {total ? (
-            <span className={cn("tnum ml-1.5 font-normal", open.length === 0 ? "text-ok" : "text-ink-3")}>
-              {done.length}/{total}
-            </span>
-          ) : null}
-        </h2>
-        {!disabled && aiAvailable ? (
-          <Button variant="ghost" size="sm" className="-mr-1.5 h-6 px-1.5 text-[12px]" disabled={suggest.isPending} onClick={() => suggest.mutate()} title="Nächste Arbeitsschritte aus dem Ticket, ähnlichen Tickets und Wissensartikeln vorschlagen – Sie wählen aus.">
+    <SidebarSection
+      name="tasks"
+      title="Aufgaben"
+      testId="task-section"
+      badge={
+        total ? (
+          <span className={cn("tnum ml-1.5 text-[12px] font-normal", open.length === 0 ? "text-ok" : "text-ink-3")}>
+            {done.length}/{total}
+          </span>
+        ) : null
+      }
+      summary={total === 0 ? "keine" : open.length === 0 ? "alle erledigt" : open[0]!.title}
+      action={
+        !disabled && aiAvailable ? (
+          <Button variant="ghost" size="sm" className="h-6 px-1.5 text-[12px]" disabled={suggest.isPending} onClick={() => suggest.mutate()} title="Nächste Arbeitsschritte aus dem Ticket, ähnlichen Tickets und Wissensartikeln vorschlagen – Sie wählen aus.">
             <Sparkles className="size-3.5" aria-hidden /> {suggest.isPending ? "Wird erstellt …" : "Vorschlag mit KI"}
           </Button>
-        ) : null}
-      </div>
+        ) : null
+      }
+    >
+      <div className="space-y-1.5">
       {total ? (
         <div className="h-1 overflow-hidden rounded-full bg-surface-2" aria-hidden>
           <div className={cn("h-full rounded-full transition-[width]", open.length === 0 ? "bg-ok" : "bg-accent")} style={{ width: `${Math.round((done.length / total) * 100)}%` }} />
@@ -338,6 +349,7 @@ export function TaskSection({ ticket, canWrite }: { ticket: TicketDto; canWrite:
           </DialogContent>
         ) : null}
       </Dialog>
-    </section>
+      </div>
+    </SidebarSection>
   );
 }

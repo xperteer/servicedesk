@@ -153,7 +153,7 @@ test.describe.serial("Zufriedenheitsumfrage", () => {
 
     // Im Ticket (intern): Bewertung und Kommentar
     await page.reload();
-    await expect(page.locator("[data-ticket-survey]")).toContainText("Neutral");
-    await expect(page.locator("[data-ticket-survey]")).toContainText("Ging, hat aber etwas gedauert.");
+    await expect(page.locator("[data-testid=\"ticket-survey\"]")).toContainText("Neutral");
+    await expect(page.locator("[data-testid=\"ticket-survey\"]")).toContainText("Ging, hat aber etwas gedauert.");
   });
 });

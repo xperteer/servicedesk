@@ -13,6 +13,7 @@ import { apiFetch } from "@/lib/client/api";
 import { showError, useMeta, type TicketDto } from "@/lib/client/queries";
 import { cn } from "@/lib/utils";
 import { useConfirm } from "@/components/ui/confirm";
+import { SidebarSection } from "./sidebar-state";
 import { useTicketTasks } from "./tasks";
 
 /**
@@ -90,18 +91,21 @@ export function ResolutionSection({ ticket, disabled, onPatch }: { ticket: Ticke
   const solved = ticket.status === "SOLVED" || ticket.status === "CLOSED";
   const empty = !ticket.resolutionCode && !ticket.resolution;
   return (
-    <section aria-labelledby="resolution-title" className="space-y-1.5" data-testid="resolution-section">
-      <div className="flex items-center justify-between gap-2">
-        <h2 id="resolution-title" className="text-[12px] font-medium text-ink-2">
-          Lösung
-          {requirement !== "OFF" && !solved ? <span className="ml-1 font-normal text-ink-3">(Pflicht beim Lösen)</span> : null}
-        </h2>
-        {aiAvailable && !disabled ? (
-          <Button variant="ghost" size="sm" className="-mr-1.5 h-6 px-1.5 text-[12px]" disabled={suggest.isPending} onClick={() => suggest.mutate()} title="Lösung aus dem Verlauf vorschlagen (KI) – Sie prüfen und ändern den Text danach.">
+    <SidebarSection
+      name="resolution"
+      title="Lösung"
+      testId="resolution-section"
+      badge={requirement !== "OFF" && !solved ? <span className="ml-1 text-[12px] font-normal text-ink-3">(Pflicht beim Lösen)</span> : null}
+      summary={empty ? "noch nicht erfasst" : [ticket.resolutionCode?.name, ticket.resolution].filter(Boolean).join(" · ")}
+      action={
+        aiAvailable && !disabled ? (
+          <Button variant="ghost" size="sm" className="h-6 px-1.5 text-[12px]" disabled={suggest.isPending} onClick={() => suggest.mutate()} title="Lösung aus dem Verlauf vorschlagen (KI) – Sie prüfen und ändern den Text danach.">
             <Sparkles className="size-3.5" aria-hidden /> {suggest.isPending ? "Wird erstellt …" : "Vorschlag mit KI"}
           </Button>
-        ) : null}
-      </div>
+        ) : null
+      }
+    >
+      <div className="space-y-1.5">
       <CodeSelect value={ticket.resolutionCode?.id ?? null} current={ticket.resolutionCode} disabled={disabled} onChange={(id) => onPatch({ resolutionCodeId: id })} />
       <Textarea
         aria-label="Lösung"
@@ -109,12 +113,13 @@ export function ResolutionSection({ ticket, disabled, onPatch }: { ticket: Ticke
         value={text}
         disabled={disabled}
         maxLength={RESOLUTION_MAX}
-        rows={text.length > 160 ? 5 : 3}
+        rows={text.length > 160 ? 5 : text ? 3 : 2}
         onChange={(e) => setText(e.target.value)}
         onBlur={() => text.trim() !== (ticket.resolution ?? "") && onPatch({ resolution: text.trim() || null })}
-        className={cn("min-h-16 text-[13px]", disabled && "bg-transparent")}
+        className={cn("min-h-12 text-[13px]", disabled && "bg-transparent")}
       />
-    </section>
+      </div>
+    </SidebarSection>
   );
 }
 
