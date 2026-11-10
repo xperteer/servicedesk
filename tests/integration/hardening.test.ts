@@ -60,7 +60,12 @@ describe("Kundentrennung: Seitenkanäle", () => {
     const link = await linkTickets(f.adminCtx, a.id, b.id, "RELATES_TO");
 
     const events = (await getTimeline(f.restrictedCtx, a.id)).events;
-    expect(JSON.stringify(events)).not.toContain(String(b.number));
+    // Nur die Inhalte prüfen: Zufällige Kennungen (cuid) der Ereignisse können die Ticketnummer als Ziffernfolge enthalten.
+    const contents = JSON.stringify(events.map((e) => ({ action: e.action, metadata: e.metadata, changes: e.changes })));
+    expect(events.some((e) => e.action === "ticket.link")).toBe(false);
+    expect(contents).not.toContain(String(b.number));
+    expect(contents).not.toContain(b.id);
+    expect(contents).not.toContain("Beta geheim");
     expect((await getTimeline(f.adminCtx, a.id)).events.some((e) => e.action === "ticket.link")).toBe(true);
 
     await expect(unlinkTickets(f.restrictedCtx, a.id, link.id)).rejects.toBeInstanceOf(NotFoundError);
