@@ -18,7 +18,7 @@
   --ink: #1a2330;
   --ink-2: #4b5565;
   --ink-3: #626c7c;
-  --line: #e0e4ea;
+  --line: #e5e8ed;
   --line-strong: #c9d0da;
   --brand-navy: #313a83;
   --brand-blue: #1b8bcd;
@@ -52,14 +52,14 @@
 }
 
 .dark {
-  --canvas: #11151b;
-  --surface: #181d25;
-  --surface-2: #212833;
+  --canvas: #0f1318;
+  --surface: #171c24;
+  --surface-2: #1f2630;
   --ink: #e5e8ee;
   --ink-2: #a3acba;
   --ink-3: #8c96a6;
-  --line: #2a323e;
-  --line-strong: #3a4452;
+  --line: #232a35;
+  --line-strong: #333d4b;
   --accent: #5cb6ea;
   --accent-hover: #7cc5ef;
   --accent-ink: #0b1b29;
