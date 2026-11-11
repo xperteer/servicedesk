@@ -173,6 +173,17 @@ package_source() {
   fi
   [[ -f "$stage/infra/host/install.sh" && -f "$stage/package.json" ]] || die "Im Verzeichnis $REPO_ROOT fehlen erwartete Dateien (infra/host/install.sh, package.json). Bitte das Skript aus dem Repository heraus starten."
   printf '%s\n' "$revision" >"$stage/.release"
+  # Monitoring-Agent: Die Programmdateien entstehen hier (auf dem Rechner, der ausrollt) und reisen im Paket mit –
+  # der Host braucht dafür kein Go. Der ServiceDesk liefert sie aus „agent-dist“ aus (docs/MONITORING.md).
+  if [[ -f "$stage/agent/build.sh" ]]; then
+    if command -v go >/dev/null 2>&1; then
+      GOTOOLCHAIN="${GOTOOLCHAIN:-auto}" bash "$stage/agent/build.sh" "$stage/agent-dist" >/dev/null \
+        || die "Die Dateien des Monitoring-Agenten ließen sich nicht bauen (agent/build.sh)."
+      info "Monitoring-Agent $(tr -d '[:space:]' <"$stage/agent/VERSION") gebaut"
+    else
+      warn "Go ist nicht installiert: Der ServiceDesk liefert dann keine Agent-Dateien aus (kein Download-Link, keine automatische Aktualisierung)."
+    fi
+  fi
   tar -C "$stage" -czf "$WORKDIR/source.tar.gz" .
   rm -rf "$stage"
   info "Stand $revision ($(du -h "$WORKDIR/source.tar.gz" | cut -f1))"
