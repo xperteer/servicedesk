@@ -23,18 +23,19 @@ import { NotificationsBell } from "./notifications";
 import { TimerIndicator } from "./timer-indicator";
 
 const NAV = [
-  { href: "/tickets", label: "Tickets", icon: Inbox, shortcut: "G T" },
-  { href: "/mail", label: "E-Mail-Eingang", icon: Mail, shortcut: "G E" },
-  { href: "/customers", label: "Kunden", icon: Building2, shortcut: "G K" },
-  { href: "/monitoring", label: "Monitoring", icon: Activity, shortcut: "G M" },
-  { href: "/knowledge", label: "Wissen", icon: BookOpen, shortcut: "G W" },
-  { href: "/time", label: "Zeiterfassung", icon: Clock, shortcut: "G Z" },
-  { href: "/reports", label: "Auswertung", icon: ChartColumnBig, shortcut: "G A" },
+  { href: "/tickets", label: "Tickets", short: "Tickets", icon: Inbox, shortcut: "G T" },
+  { href: "/mail", label: "E-Mail-Eingang", short: "E-Mail", icon: Mail, shortcut: "G E" },
+  { href: "/customers", label: "Kunden", short: "Kunden", icon: Building2, shortcut: "G K" },
+  { href: "/monitoring", label: "Monitoring", short: "Monitoring", icon: Activity, shortcut: "G M" },
+  { href: "/knowledge", label: "Wissen", short: "Wissen", icon: BookOpen, shortcut: "G W" },
+  { href: "/time", label: "Zeiterfassung", short: "Zeiten", icon: Clock, shortcut: "G Z" },
+  { href: "/reports", label: "Auswertung", short: "Auswertung", icon: ChartColumnBig, shortcut: "G A" },
 ] as const;
 
 const subscribeNever = () => () => undefined;
 
-function RailLink({ href, label, shortcut, active, badge, children }: { href: string; label: string; shortcut?: string; active: boolean; badge?: number; children: React.ReactNode }) {
+/** Eintrag der Hauptnavigation: Symbol mit kurzer Beschriftung darunter – ohne Darüberfahren erkennbar. */
+function RailLink({ href, label, short, shortcut, active, badge, children }: { href: string; label: string; short: string; shortcut?: string; active: boolean; badge?: number; children: React.ReactNode }) {
   return (
     <Tip label={badge ? `${label} – ${badge} zu bearbeiten` : label} shortcut={shortcut} side="right">
       <Link
@@ -42,12 +43,15 @@ function RailLink({ href, label, shortcut, active, badge, children }: { href: st
         aria-label={badge ? `${label}, ${badge} zu bearbeiten` : label}
         aria-current={active ? "page" : undefined}
         className={cn(
-          "relative flex size-9 items-center justify-center rounded-lg text-ink-3 transition-colors hover:bg-surface-2 hover:text-ink [&_svg]:size-[18px]",
+          "relative flex h-[46px] w-[64px] flex-col items-center justify-center gap-[3px] rounded-lg text-ink-3 transition-colors hover:bg-surface-2 hover:text-ink [&_svg]:size-[18px]",
           active && "bg-accent-soft text-accent hover:bg-accent-soft hover:text-accent",
         )}
       >
         {children}
-        {badge ? <span className="tnum absolute top-0.5 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-accent px-1 text-[9px] font-semibold text-accent-ink">{badge > 99 ? "99+" : badge}</span> : null}
+        <span className="max-w-full truncate px-0.5 text-[10.5px] leading-none font-medium" aria-hidden>
+          {short}
+        </span>
+        {badge ? <span className="tnum absolute top-0.5 right-2.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-accent px-1 text-[9px] font-semibold text-accent-ink">{badge > 99 ? "99+" : badge}</span> : null}
       </Link>
     </Tip>
   );
@@ -350,15 +354,15 @@ export function Shell({ user, children }: { user: SessionUser; children: React.R
 
       <div className="flex min-h-0 flex-1">
         {/* Schmale Hauptnavigation */}
-        <nav aria-label="Hauptnavigation" className="flex w-[52px] shrink-0 flex-col items-center border-r border-line bg-surface py-2.5 max-md:hidden">
+        <nav aria-label="Hauptnavigation" className="flex w-[72px] shrink-0 flex-col items-center border-r border-line bg-surface py-2 max-md:hidden">
           <div className="flex flex-col gap-1">
             {NAV.filter((item) => item.href !== "/mail" || mailVisible).map((item) => (
-              <RailLink key={item.href} href={item.href === "/tickets" ? lastListUrl : item.href} label={item.label} shortcut={item.shortcut} active={pathname.startsWith(item.href)} badge={item.href === "/mail" ? mailAttention : undefined}>
+              <RailLink key={item.href} href={item.href === "/tickets" ? lastListUrl : item.href} label={item.label} short={item.short} shortcut={item.shortcut} active={pathname.startsWith(item.href)} badge={item.href === "/mail" ? mailAttention : undefined}>
                 <item.icon />
               </RailLink>
             ))}
             {isAdmin ? (
-              <RailLink href="/admin" label="Verwaltung" active={pathname.startsWith("/admin")}>
+              <RailLink href="/admin" label="Verwaltung" short="Verwaltung" active={pathname.startsWith("/admin")}>
                 <Settings2 />
               </RailLink>
             ) : null}

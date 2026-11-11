@@ -1,7 +1,7 @@
 "use client";
 
 import { PanelToggle, useSidebarOpen, useStoredFlag } from "./sidebar-state";
-import { BookOpen, Check, EyeOff, MessageSquarePlus, RefreshCw, Sparkles, ThumbsDown, ThumbsUp } from "lucide-react";
+import { BookOpen, Check, ChevronRight, EyeOff, MessageSquarePlus, RefreshCw, Sparkles, ThumbsDown, ThumbsUp } from "lucide-react";
 import Link from "next/link";
 import * as React from "react";
 import { toast } from "sonner";
@@ -36,8 +36,11 @@ export function questionsToHtml(questions: string[]): string {
 type Analysis = NonNullable<TicketAnalysisDto["analysis"]>;
 type Result = NonNullable<Analysis["result"]>;
 
+/** Begründung der KI – nur mit eingeschalteten Einzelheiten, damit die Spalte kurz bleibt. */
+const DetailsContext = React.createContext(false);
+
 function Reason({ children }: { children: React.ReactNode }) {
-  return <p className="mt-0.5 text-[12px] text-ink-3">{children}</p>;
+  return React.useContext(DetailsContext) ? <p className="mt-0.5 text-[12px] text-ink-3">{children}</p> : null;
 }
 
 function AppliedMark({ label }: { label: string }) {
@@ -62,7 +65,13 @@ function SuggestionBody({ ticket, data, analysis, result, onInsertQuestions }: {
   const run = (field: "category" | "priority") =>
     apply.mutate({ analysisId: analysis.id, field }, { onSuccess: () => toast.success(field === "category" ? "Kategorie übernommen" : "Priorität übernommen"), onError: showError });
 
+  // Kurzfassung als Vorgabe: Zusammenfassung, Vorschläge und Rückfragen. Begründungen, erkannte Angaben, Ursachen und
+  // Quellen erscheinen erst mit „Einzelheiten“ (je Benutzer und Gerät gemerkt).
+  const [details, setDetails] = useStoredFlag("sd.ticket-sidebar.ai-details", false);
+  const extra = result.facts.length + result.possibleCauses.length + analysis.sources.length;
+
   return (
+    <DetailsContext.Provider value={details}>
     <div className="space-y-3">
       <p className="text-[13px] leading-relaxed" data-testid="ai-summary">
         {result.summary}
@@ -112,7 +121,7 @@ function SuggestionBody({ ticket, data, analysis, result, onInsertQuestions }: {
         </div>
       </dl>
 
-      {result.facts.length ? (
+      {details && result.facts.length ? (
         <div>
           <h3 className="text-[11px] font-medium tracking-wide text-ink-3 uppercase">Erkannte Angaben</h3>
           <ul className="mt-1 space-y-0.5 text-[12px]">
@@ -132,7 +141,7 @@ function SuggestionBody({ ticket, data, analysis, result, onInsertQuestions }: {
             {result.missingInformation.map((item, i) => (
               <li key={i}>
                 {item.question}
-                <span className="block text-ink-3">{item.reasoning}</span>
+                {details ? <span className="block text-ink-3">{item.reasoning}</span> : null}
               </li>
             ))}
           </ul>
@@ -154,7 +163,7 @@ function SuggestionBody({ ticket, data, analysis, result, onInsertQuestions }: {
         </div>
       ) : null}
 
-      {result.possibleCauses.length ? (
+      {details && result.possibleCauses.length ? (
         <div>
           <h3 className="text-[11px] font-medium tracking-wide text-ink-3 uppercase">Mögliche Ursachen</h3>
           <ul className="mt-1 space-y-1.5 text-[12px]">
@@ -180,7 +189,7 @@ function SuggestionBody({ ticket, data, analysis, result, onInsertQuestions }: {
         </div>
       ) : null}
 
-      {analysis.sources.length ? (
+      {details && analysis.sources.length ? (
         <div>
           <h3 className="text-[11px] font-medium tracking-wide text-ink-3 uppercase">Berücksichtigte Quellen</h3>
           <ul className="mt-1 space-y-0.5 text-[12px]" aria-label="Quellen der Analyse">
@@ -195,6 +204,17 @@ function SuggestionBody({ ticket, data, analysis, result, onInsertQuestions }: {
           </ul>
         </div>
       ) : null}
+
+      <button
+        type="button"
+        onClick={() => setDetails(!details)}
+        aria-expanded={details}
+        data-testid="ai-details-toggle"
+        className="-ml-1 inline-flex items-center gap-1 rounded px-1 text-[12px] font-medium text-ink-2 hover:text-ink"
+      >
+        <ChevronRight className={cn("size-3.5 transition-transform", details && "rotate-90")} aria-hidden />
+        {details ? "Einzelheiten ausblenden" : extra > 0 ? "Begründungen, Angaben und Quellen anzeigen" : "Begründungen anzeigen"}
+      </button>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2 text-[11px] text-ink-3">
         <span title={analysis.finishedAt ? formatDateTime(analysis.finishedAt) : undefined}>
@@ -222,6 +242,7 @@ function SuggestionBody({ ticket, data, analysis, result, onInsertQuestions }: {
         </span>
       </div>
     </div>
+    </DetailsContext.Provider>
   );
 }
 

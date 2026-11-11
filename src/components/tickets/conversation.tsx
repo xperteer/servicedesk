@@ -157,7 +157,14 @@ function Message({ comment, ticketNumber, canWrite, signatureRule, staffSignatur
   return (
     <li className={cn("flex gap-3", fresh && "sd-arrive")} data-comment-id={comment.id} data-fresh={fresh || undefined} data-visibility={comment.visibility} data-delivery={internal ? undefined : fromCustomer ? (byMail ? "mail" : "manual") : mail ? "mail" : "documented"}>
       <Avatar name={comment.authorName} src={comment.authorAvatarUrl} size={30} className="mt-0.5" />
-      <article className={cn("min-w-0 flex-1 rounded-lg border px-3.5 py-2.5", internal ? "border-note-line bg-note" : "border-line bg-surface")} aria-label={`${kindLabel} von ${comment.authorName}`}>
+      {/* Ohne Rahmen: Wer spricht, zeigt die Fläche – Kunde neutral, eigene Antwort leicht in der Akzentfarbe, Notiz bernstein. */}
+      <article
+        className={cn(
+          "min-w-0 flex-1 rounded-xl px-4 py-3 [&_.rich-text]:text-[14px]",
+          internal ? "border border-note-line bg-note" : fromCustomer ? "bg-surface" : "bg-[color-mix(in_oklab,var(--accent)_9%,var(--surface))]",
+        )}
+        aria-label={`${kindLabel} von ${comment.authorName}`}
+      >
         <header className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <span className="font-semibold">{comment.authorName}</span>
           {fresh ? <NewBadge /> : null}
@@ -555,7 +562,13 @@ export const Composer = React.forwardRef<
   // nachzulesen; Text und Anhänge bleiben erhalten (Entwurf im Speicher, der Editor übernimmt ihn beim Aufklappen).
   const phone = useMediaQuery(PHONE_MEDIA_QUERY);
   const [expanded, setExpanded] = React.useState(false);
-  const collapsed = phone && !expanded && !forwarding;
+  // Arbeitsplatz: Der Editor ist offen, lässt sich aber einklappen – dann gehört die ganze Höhe dem Verlauf.
+  const [minimized, setMinimized] = React.useState(false);
+  const collapsed = (phone ? !expanded : minimized) && !forwarding;
+  const expand = React.useCallback(() => {
+    setExpanded(true);
+    setMinimized(false);
+  }, []);
   /** Smartphone: nach unten wischen auf dem Griff klappt den Editor ein. */
   const swipeStart = React.useRef<number | null>(null);
 
@@ -685,7 +698,7 @@ export const Composer = React.forwardRef<
       // setKind (nicht nur der lokale Zustand): Der Modus wird mit dem Entwurf gespeichert, damit eine
       // als interne Notiz begonnene Nachricht nach einem Tabwechsel nicht als öffentliche Antwort zurückkehrt.
       if (!closed || next === "INTERNAL_NOTE") setKind(next);
-      setExpanded(true);
+      expand();
       requestAnimationFrame(() => editorRef.current?.focus());
     },
     insertDraft: (draftHtml, draftKind = "PUBLIC_REPLY") => {
@@ -696,7 +709,7 @@ export const Composer = React.forwardRef<
         // Eingeklappt ist der Editor nicht vorhanden: Der Entwurf wird sein Anfangsinhalt.
         setHtml(draftHtml);
         setDraft(ticket.number, { kind: draftKind, html: draftHtml, startedAt: startedAt() });
-        setExpanded(true);
+        expand();
         return;
       }
       // Steht nur die Anrede im Editor, ersetzt eine Antwort sie (mit persönlicher Anrede statt „Guten Tag,“).
@@ -710,14 +723,14 @@ export const Composer = React.forwardRef<
       setDraft(ticket.number, { kind: "PUBLIC_REPLY", html: scheduled.bodyHtml, startedAt: new Date().toISOString() });
       setMailDraft(ticket.number, scheduled.email ? { send: true, to: scheduled.email.to, cc: scheduled.email.cc } : { send: false });
       setFiles(scheduled.attachments.map((a) => ({ key: a.id, id: a.id, name: a.fileName, size: a.sizeBytes, status: "done" as const })));
-      setExpanded(true);
+      expand();
       // Der Editor übernimmt den Inhalt nur beim Aufbau: neu aufbauen lassen.
       setEditorKey((k) => k + 1);
     },
     openCopilot: () => {
       if (closed) return;
       setKind("PUBLIC_REPLY");
-      setExpanded(true);
+      expand();
       // Erst nach dem Aufbau der Werkzeugleiste öffnen (eingeklappter Editor auf dem Smartphone).
       requestAnimationFrame(() => requestAnimationFrame(() => setCopilotOpen(true)));
     },
@@ -726,7 +739,7 @@ export const Composer = React.forwardRef<
   /** Smartphone: Editor aufklappen und gleich mit dem Schreiben beginnen. */
   const openAs = (next: ComposerKind) => {
     setKind(next);
-    setExpanded(true);
+    expand();
     if (next !== "FORWARD") requestAnimationFrame(() => requestAnimationFrame(() => editorRef.current?.focus()));
   };
 
@@ -968,8 +981,16 @@ export const Composer = React.forwardRef<
             );
           })}
         </div>
-        {phone && !forwarding ? (
-          <Button variant="ghost" size="icon-sm" onClick={() => setExpanded(false)} aria-label="Editor einklappen" title={hasDraft ? "Einklappen – der Entwurf bleibt erhalten" : "Einklappen"} className="shrink-0">
+        {!forwarding ? (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => (phone ? setExpanded(false) : setMinimized(true))}
+            aria-label="Editor einklappen"
+            title={hasDraft ? "Einklappen – der Entwurf bleibt erhalten" : "Einklappen – mehr Platz für den Verlauf"}
+            className="shrink-0"
+            data-testid="composer-minimize"
+          >
             <ChevronDown />
           </Button>
         ) : null}

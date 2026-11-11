@@ -184,7 +184,7 @@ function KpiCard({ label, view, tone }: { label: string; view: ViewDto; tone?: "
       className="group flex h-full flex-col justify-between gap-2 rounded-lg border border-line bg-surface p-3.5 transition-colors hover:border-accent/50 focus-visible:outline-2 focus-visible:outline-accent"
     >
       <span className="text-[12px] text-ink-2 group-hover:text-ink">{label}</span>
-      <span className={cn("tnum text-[26px] leading-none font-semibold", hot ? (tone === "danger" ? "text-danger" : "text-warn") : "text-ink")} aria-label={`${label}: ${view.count}`}>
+      <span className={cn("tnum text-[26px] leading-none font-semibold", hot ? (tone === "danger" ? "text-danger" : "text-warn") : view.count === 0 ? "text-ink-3" : "text-ink")} aria-label={`${label}: ${view.count}`}>
         {view.count}
       </span>
     </Link>
