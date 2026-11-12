@@ -5,6 +5,7 @@ import { uploadAttachment } from "@/modules/attachments/service";
 import { syncMailbox } from "@/modules/mail/inbound";
 import { retryOutboundMail, sendQueuedMail, setOutboundSleep } from "@/modules/mail/outbound";
 import { createCommentSchema } from "@/modules/tickets/schemas";
+import { listUsers } from "@/modules/users/service";
 import { addComment, createTicket, getTicket, getTimeline, mergeTickets } from "@/modules/tickets/service";
 import { dispatchOutbox } from "@/worker/jobs";
 import type { FakeGraph } from "../support/fake-graph";
@@ -58,6 +59,34 @@ async function ticketFromMail(extra: Partial<Parameters<FakeGraph["deliver"]>[0]
 }
 
 describe("E-Mail-Versand öffentlicher Antworten", () => {
+  it("gestaltet die Signatur mit den Angaben des Mitarbeiters und bettet das Logo ein", async () => {
+    await prisma.mailbox.updateMany({
+      data: { signatureHtml: "<p>Mit freundlichen Grüßen</p><p><strong>{{agent.name}}</strong><br>{{agent.title}} | xperteer GmbH</p><p>{{logo}}</p><p>{{agent.contact}}</p><p>---</p><p>xperteer GmbH | Sitz: Wegberg</p>" },
+    });
+    await prisma.user.update({ where: { id: f.agent.id }, data: { jobTitle: "SAP-Berater", phone: "+49 2434 8003718" } });
+    const { ticket } = await ticketFromMail();
+    await addComment(f.agentCtx, ticket.id, publicReply("Erledigt.", { to: ["anna@alpha.example"], cc: [] }));
+    const message = await onlyOutbound();
+    // Gespeichert: schlichter Text mit den eingesetzten Angaben; fehlende Mobilnummer hinterlässt keine Lücke.
+    expect(message.bodyHtml).toContain("<strong>Ben Agent</strong><br />SAP-Berater | xperteer GmbH");
+    expect(message.bodyHtml).toMatch(/T <a href="tel:\+4924348003718"[^>]*>\+49 2434 8003718<\/a> \| <a href="mailto:agent@test\.local"/);
+    expect(message.bodyHtml).not.toMatch(/style=|\{\{|<img/);
+
+    await dispatchOutbox();
+    const sent = fake.sent[0]!;
+    expect(sent.bodyHtml).toContain('<img src="cid:sd-signature-logo"');
+    expect(sent.bodyHtml).toMatch(/<strong style="color:#2f3a81;font-weight:700">Ben Agent<\/strong>/);
+    expect(sent.bodyHtml).toMatch(/font-size:8pt[^"]*">xperteer GmbH \| Sitz: Wegberg/);
+    expect(sent.bodyHtml).not.toMatch(/data-type|---/);
+    // Das Logo reist als eingebettetes Bild mit – kein Nachladen beim Empfänger.
+    expect(sent.attachments).toEqual([{ name: "xperteer.png", size: expect.any(Number), contentType: "image/png" }]);
+    expect(sent.inlineContentIds).toEqual(["sd-signature-logo"]);
+
+    // Ohne Signaturangaben in der Verwaltung der Benutzer bleibt alles wie bisher pflegbar.
+    const users = await listUsers(f.adminCtx);
+    expect(users.find((u) => u.id === f.agent.id)).toMatchObject({ jobTitle: "SAP-Berater", phone: "+49 2434 8003718", mobile: null });
+  });
+
   it("sendet die Antwort im Verlauf der eingegangenen E-Mail – mit genau den bestätigten Empfängern, Signatur und Anhängen", async () => {
     const { inbound, ticket } = await ticketFromMail({
       cc: ["chef@alpha.example"],
@@ -114,7 +143,12 @@ describe("E-Mail-Versand öffentlicher Antworten", () => {
     expect(sent.inReplyTo).toBe(inbound.internetMessageId);
     expect(sent.conversationId).toBe(inbound.conversationId);
     // Kein zitierter Verlauf, kein fremder Inhalt – genau der vorgemerkte Stand.
-    expect(sent.bodyHtml).toContain(message.bodyHtml);
+    // Die Antwort unverändert, die Signatur gestaltet (Schrift, Farben) – ohne Markierungen des Systems.
+    expect(sent.bodyHtml).toContain("<p>Bitte spielen Sie den Hotfix ein.</p>");
+    expect(sent.bodyHtml).toContain('Freundliche Grüße<br />Ben &lt;script&gt;alert(1)&lt;/script&gt; "Agent"');
+    expect(sent.bodyHtml).toMatch(/<a href="mailto:agent@test\.local" style="color:#0089d3;text-decoration:none">/);
+    expect(sent.bodyHtml).not.toMatch(/data-type|<script/);
+    expect(message.bodyHtml).not.toContain("style=");
     expect(sent.bodyHtml).not.toContain("Das Layout ist verschoben");
     expect(sent.bodyHtml).not.toContain("Von:");
     // Anhänge der Antwort (klein direkt, groß per Upload-Sitzung); das eingebettete Bild der Vorlage wurde entfernt.

@@ -11,7 +11,7 @@ import { audit } from "@/modules/audit/audit";
 import { assertCan } from "@/modules/auth/permissions";
 import { emit } from "@/modules/events/outbox";
 import { ticketReference } from "@/modules/mail/acknowledgement";
-import { composeMailHtml, insertOutboundMessage, renderSignature, signatureFor } from "@/modules/mail/compose";
+import { composeMailHtml, insertOutboundMessage, renderSignature, signatureAgent, signatureFor } from "@/modules/mail/compose";
 import { ensureMailbox, mailConfig } from "@/modules/mail/mailbox";
 import { ticketToken } from "@/modules/mail/subject";
 import { assigneeOrAdmins, notify } from "@/modules/notifications/service";
@@ -197,7 +197,7 @@ export async function queueSurveyForSolvedTicket(ticketId: string, now = new Dat
         commentId: comment.id,
         recipients: { to: [to], cc: [] },
         subject: surveySubject(ticket, variant.language),
-        bodyHtml: composeMailHtml(comment.bodyHtml, renderSignature(signatureFor(mailbox, variant.language), signer)),
+        bodyHtml: composeMailHtml(comment.bodyHtml, renderSignature(signatureFor(mailbox, variant.language), await signatureAgent(tx, signer))),
         hasAttachments: false,
         now,
         isSurvey: true,

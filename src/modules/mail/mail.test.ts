@@ -326,7 +326,7 @@ describe("HTML aus E-Mails", () => {
     expect(sanitizeRichText(stored)).toBe(stored);
     expect(sanitizeRichText('<img src="/api/v1/attachments/abc?inline=1&x=1"><img src="/api/v1/attachments/../../admin?inline=1"><img src="https://x.example/a.png"><img>')).toBe("");
     expect(replaceInlineImages(stored)).toBe("<p>Siehe <span>[Bild: Screenshot]</span></p>");
-    expect(composeMailHtml(stored, "<p>Gruß</p>")).toBe("<p>Siehe <span>[Bild: Screenshot]</span></p><br /><div><p>Gruß</p></div>");
+    expect(composeMailHtml(stored, "<p>Gruß</p>")).toBe('<p>Siehe <span>[Bild: Screenshot]</span></p><br /><div><span data-type="sd-signature"></span><p>Gruß</p><span data-type="sd-signature-end"></span></div>');
     expect(composeMailHtml("<p>Ohne Signatur</p>", "")).toBe("<p>Ohne Signatur</p>");
     expect(wrapMailDocument("<p>x</p>")).toMatch(/^<!DOCTYPE html><html><head><meta [^>]*charset=utf-8[^>]*><\/head><body[^>]*><p>x<\/p><\/body><\/html>$/);
   });

@@ -18,6 +18,9 @@ export async function listUsers(ctx: Ctx) {
     id: u.id,
     email: u.email,
     name: u.name,
+    jobTitle: u.jobTitle,
+    phone: u.phone,
+    mobile: u.mobile,
     role: u.role,
     isActive: u.isActive,
     restrictedToOrganizations: u.restrictedToOrganizations,
@@ -66,7 +69,7 @@ export async function updateUser(ctx: Ctx, id: string, patch: z.output<typeof up
       action: "user.update",
       entityType: "user",
       entityId: id,
-      changes: diffFields(before, fields, ["name", "role", "isActive", "restrictedToOrganizations"]),
+      changes: diffFields(before, fields, ["name", "jobTitle", "phone", "mobile", "role", "isActive", "restrictedToOrganizations"]),
       metadata: organizationIds !== undefined ? { organizationIds } : null,
     });
     return { id };

@@ -43,6 +43,10 @@ model User {
   id                        String    @id @default(cuid())
   email                     String    @unique
   name                      String
+  /// Angaben für die E-Mail-Signatur (Platzhalter {{agent.title}}, {{agent.phone}}, {{agent.mobile}}).
+  jobTitle                  String?
+  phone                     String?
+  mobile                    String?
   role                      UserRole  @default(AGENT)
   isActive                  Boolean   @default(true)
   /// Objekt-ID (oid) des Benutzers in Microsoft Entra ID.

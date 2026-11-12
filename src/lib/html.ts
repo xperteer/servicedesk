@@ -113,6 +113,8 @@ function cellSpans(tagName: string, attribs: sanitizeHtml.Attributes): sanitizeH
   return { tagName, attribs: clean };
 }
 
+const SYSTEM_SPAN_TYPES = new Set(["sd-signature", "sd-signature-end", "sd-logo"]);
+
 /** Kennung eines Benutzers in einer Erwähnung (cuid). */
 const MENTION_ID = /^[a-z0-9]{8,40}$/;
 
@@ -128,6 +130,9 @@ function mentionSpan(allow: boolean) {
       const label = (attribs["data-label"] ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
       return { tagName, attribs: { "data-type": "mention", "data-id": id, ...(label ? { "data-label": label } : {}) } };
     }
+    // Markierungen des Systems in ausgehenden E-Mails: Anfang/Ende der Signatur und die Stelle des Logos. Sie tragen
+    // keinen Inhalt und keine weiteren Attribute; erst der Versand macht daraus die gestaltete Signatur.
+    if (SYSTEM_SPAN_TYPES.has(attribs["data-type"] ?? "")) return { tagName, attribs: { "data-type": attribs["data-type"]! } };
     return { tagName, attribs: {} };
   };
 }

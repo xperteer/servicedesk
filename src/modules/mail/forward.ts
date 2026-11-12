@@ -7,7 +7,7 @@ import { escapeHtml, replaceInlineImages, sanitizeRichText } from "@/lib/html";
 import type { Lang } from "@/lib/language";
 import { assertCan, orgScopeWhere } from "@/modules/auth/permissions";
 import { domainOf, normalizeAddress, parseStoredRecipients, type MailAddress } from "./addresses";
-import { composeMailHtml, insertOutboundMessage, MAX_CC_RECIPIENTS, MAX_TO_RECIPIENTS, normalizeRecipients, renderSignature, signatureFor, signaturePreview, type MailRecipients } from "./compose";
+import { composeMailHtml, insertOutboundMessage, MAX_CC_RECIPIENTS, MAX_TO_RECIPIENTS, normalizeRecipients, renderSignature, signatureAgent, signatureBlock, signatureFor, signaturePreview, type MailRecipients } from "./compose";
 import { contactLanguage } from "./language";
 import { ensureMailbox, findConfiguredMailbox, MAIL_PAUSED_MESSAGE, mailConfig } from "./mailbox";
 import { buildForwardSubject } from "./subject";
@@ -50,7 +50,7 @@ function quoteSender(from: ForwardQuote["from"], language: Lang): string {
 export function composeForwardHtml(input: { ownHtml: string; signature: string; subject: string; quotes: ForwardQuote[]; language?: Lang }): string {
   const parts: string[] = [];
   const h = QUOTE_HEADER[input.language ?? "DE"];
-  const own = input.ownHtml.trim() ? composeMailHtml(input.ownHtml, input.signature) : input.signature ? sanitizeRichText(`<div>${input.signature}</div>`) : "";
+  const own = input.ownHtml.trim() ? composeMailHtml(input.ownHtml, input.signature) : input.signature ? sanitizeRichText(signatureBlock(input.signature)) : "";
   if (own) parts.push(own);
   for (const quote of input.quotes) {
     parts.push(
@@ -129,7 +129,7 @@ export async function queueForwardMail(
   if (!mailbox.isActive) throw new MailDisabledError(`Das Ticket kann nicht weitergeleitet werden: ${MAIL_PAUSED_MESSAGE}`);
   const language = await forwardLanguage(tx, input.ticket.id, input.ticket.organizationId);
   const subject = buildForwardSubject({ ticketSubject: input.ticket.subject, ticketNumber: input.ticket.number, tag: env().MAIL_TICKET_TAG, language });
-  const bodyHtml = composeForwardHtml({ ownHtml: input.ownHtml, signature: renderSignature(signatureFor(mailbox, language), input.author), subject: input.ticket.subject, quotes: input.quotes, language });
+  const bodyHtml = composeForwardHtml({ ownHtml: input.ownHtml, signature: renderSignature(signatureFor(mailbox, language), await signatureAgent(tx, input.author)), subject: input.ticket.subject, quotes: input.quotes, language });
   // Reihenfolge der Anhänge wie gewählt.
   const attachmentIds = input.attachmentIds.filter((id) => attachments.some((a) => a.id === id));
   const message = await insertOutboundMessage(tx, {

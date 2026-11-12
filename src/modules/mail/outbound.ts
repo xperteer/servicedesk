@@ -12,6 +12,7 @@ import { notify } from "@/modules/notifications/service";
 import { assertNotInTrash } from "@/modules/tickets/trash";
 import { parseStoredRecipients } from "./addresses";
 import { threadMessagesWhere, wrapMailDocument } from "./compose";
+import { SIGNATURE_LOGO_CID, signatureLogo, styleMailSignatures } from "./signature-style";
 import { AUTO_RESPONSE_SUPPRESS_HEADER, describeMailError, GraphError, isGraphNotFound, type GraphDraftContent, type GraphMailClient, type GraphMessageState } from "./graph";
 import { normalizeMessageId } from "./headers";
 import { ensureMailbox, graphClient, MAIL_PAUSED_MESSAGE, mailConfig, requireMailConfig } from "./mailbox";
@@ -205,9 +206,12 @@ async function runDelivery(client: GraphMailClient, message: OutboundMessage, no
 
   // Zufriedenheitsumfrage: Das Token der Bewertungslinks entsteht erst hier – gespeichert ist nur ein Platzhalter.
   const bodyHtml = message.isSurvey ? await surveyMailBodyForSend(message) : message.bodyHtml;
+  // Signatur gestalten (Schrift, Farben, Logo) – gespeichert bleibt der schlichte Text.
+  const logo = await signatureLogo();
+  const styled = styleMailSignatures(bodyHtml, { logoAvailable: logo !== null });
   const content: GraphDraftContent = {
     subject: message.subject,
-    bodyHtml: wrapMailDocument(bodyHtml),
+    bodyHtml: wrapMailDocument(styled.html),
     to: parseStoredRecipients(message.toRecipients),
     cc: parseStoredRecipients(message.ccRecipients),
   };
@@ -247,6 +251,7 @@ async function runDelivery(client: GraphMailClient, message: OutboundMessage, no
   for (const attachment of await attachmentsToSend(message)) {
     await client.addAttachment(graphId, { name: attachment.fileName, contentType: attachment.mimeType, data: await readAttachmentData(attachment.storageKey) });
   }
+  if (styled.usesLogo && logo) await client.addAttachment(graphId, { name: "xperteer.png", contentType: "image/png", data: logo, contentId: SIGNATURE_LOGO_CID });
 
   // Sendeanforderung vor dem Aufruf festhalten – und nur weitermachen, wenn genau dieser Prozess sie gesetzt hat.
   const claimed = await prisma.mailMessage.updateMany({

@@ -27,6 +27,7 @@ import {
 import { showError, useCan, useMeta } from "@/lib/client/queries";
 import { formatDateTime, formatRelative } from "@/lib/format";
 import type { Lang } from "@/lib/language";
+import { fillSignaturePlaceholders, SIGNATURE_PLACEHOLDER_LABEL, type SIGNATURE_PLACEHOLDERS } from "@/lib/signature-placeholders";
 import { cn } from "@/lib/utils";
 import { ForwardTargetsPanel } from "./forward-targets-admin";
 import { EnglishFallbackNote, LanguageTabs } from "./language-tabs";
@@ -228,6 +229,16 @@ function MailboxPanel({ settings, status }: { settings: MailSettingsDto; status:
 
 type ByLang = Record<Lang, string>;
 
+/** Vorlage im Aufbau der xperteer-Signatur: Gruß, Name und Position, Logo, Anschrift und Kontakt, darunter die Pflichtangaben. */
+const COMPANY_LINES =
+  "<p>xperteer GmbH | Sitz: Wegberg | Geschäftsführer: Dipl.-Wirt.-Inf. Sebastian Jackels<br>Handelsregister: Amtsgericht Mönchengladbach, HRB 23231 | USt-IdNr.: DE453297289</p>" +
+  "<p><strong>Rechtlicher Hinweis:</strong> Diese E-Mail und alle Anhänge sind vertraulich und ausschließlich für den vorgesehenen Empfänger bestimmt. Falls Sie diese E-Mail irrtümlich erhalten haben, informieren Sie uns bitte und löschen Sie diese Nachricht umgehend.</p>" +
+  "<p><strong>Legal Notice:</strong> This email and any attachments are confidential and intended solely for the designated recipient. Any unauthorized dissemination, distribution, or copying of this email is strictly prohibited. If you have received this email in error, please notify us immediately and delete this message.</p>";
+const signatureTemplate = (closing: string) =>
+  `<p>${closing}</p><p><strong>{{agent.name}}</strong><br>{{agent.title}} | xperteer GmbH</p><p>{{logo}}</p>` +
+  `<p>Am Sportplatz 24, 41844 Wegberg<br>{{agent.contact}}<br><a href="https://www.xperteer.com">www.xperteer.com</a></p><p>---</p>${COMPANY_LINES}`;
+const SIGNATURE_TEMPLATE: ByLang = { DE: signatureTemplate("Mit freundlichen Grüßen"), EN: signatureTemplate("Kind regards") };
+
 function SignaturePanel({ settings }: { settings: MailSettingsDto }) {
   const me = useMeta().data?.me;
   const update = useUpdateMailSettings();
@@ -239,10 +250,10 @@ function SignaturePanel({ settings }: { settings: MailSettingsDto }) {
   const dirty = html.DE !== saved.DE || html.EN !== saved.EN;
   const current = html[lang];
   // Vorschau mit den Angaben des angemeldeten Benutzers – wie der Server sie beim Senden einsetzt.
-  const preview = React.useMemo(() => {
-    const values: Record<string, string> = { "agent.name": escapeHtml(me?.name ?? ""), "agent.email": escapeHtml(me?.email ?? "") };
-    return current.replace(/\{\{\s*(agent\.name|agent\.email)\s*\}\}/g, (_match, key: string) => values[key] ?? "");
-  }, [current, me?.name, me?.email]);
+  const preview = React.useMemo(
+    () => fillSignaturePlaceholders(current, settings.signatureAgent ?? { name: me?.name ?? "", email: me?.email ?? "" }, "<em>[Logo]</em>"),
+    [current, settings.signatureAgent, me?.name, me?.email],
+  );
 
   const save = () =>
     update.mutate(
@@ -282,7 +293,7 @@ function SignaturePanel({ settings }: { settings: MailSettingsDto }) {
                       title={`Platzhalter ${placeholder} an der Schreibmarke einfügen`}
                       className="flex h-7 items-center rounded px-1.5 text-[12px] text-ink-2 hover:bg-black/5 hover:text-ink dark:hover:bg-white/10"
                     >
-                      {placeholder === "{{agent.name}}" ? "+ Name" : "+ E-Mail-Adresse"}
+                      + {SIGNATURE_PLACEHOLDER_LABEL[placeholder as (typeof SIGNATURE_PLACEHOLDERS)[number]] ?? placeholder}
                     </button>
                   ))}
                 </span>
@@ -290,9 +301,13 @@ function SignaturePanel({ settings }: { settings: MailSettingsDto }) {
             />
           </div>
           <p className="mt-1.5 text-[12px] text-ink-3">
-            Platzhalter: <code className="rounded bg-surface-2 px-1 font-mono">{"{{agent.name}}"}</code> steht für den Namen des Mitarbeiters, der die Antwort schreibt, <code className="rounded bg-surface-2 px-1 font-mono">{"{{agent.email}}"}</code> für seine E-Mail-Adresse.
-            Bilder sind in der Signatur nicht möglich. Eine leere Signatur wird entfernt.
+            Platzhalter stehen für den Mitarbeiter, der die Antwort schreibt: Name, Position, Telefon und Mobil aus seinem Benutzerprofil (Verwaltung → Benutzer); „Kontaktzeile“ fasst Telefon, Mobil und E-Mail-Adresse zusammen.
+            Fehlt einem Mitarbeiter eine Angabe, entfällt die Stelle ohne Lücke. „Logo“ setzt das xperteer-Logo ein. Alles unter einer Zeile nur aus <code className="rounded bg-surface-2 px-1 font-mono">---</code> erscheint
+            klein und grau (Pflichtangaben, rechtlicher Hinweis). Schrift, Farben und Logo erhält die Signatur beim Versand; im Ticket bleibt sie schlichter Text.
           </p>
+          <button type="button" className="mt-1 text-[12px] font-medium text-accent-ink hover:underline" onClick={() => editorRef.current?.setHtml(SIGNATURE_TEMPLATE[lang])} data-testid="signature-template">
+            xperteer-Vorlage einsetzen (ersetzt den Text oben)
+          </button>
           <ErrorNote error={update.error} className="mt-2" />
           <div className="mt-3 flex items-center gap-2">
             <Button variant="primary" disabled={!dirty || update.isPending} onClick={save}>

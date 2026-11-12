@@ -648,7 +648,7 @@ export class GraphMailClient {
    * für eine zu kleine Datei ablehnt. Im schmalen Bereich dazwischen (3.000.000 bis 3.145.727 Bytes) wird deshalb
    * zuerst die Upload-Sitzung versucht und – lehnt Graph sie ab – direkt angehängt.
    */
-  async addAttachment(messageId: string, file: { name: string; contentType: string; data: Buffer }): Promise<void> {
+  async addAttachment(messageId: string, file: { name: string; contentType: string; data: Buffer; contentId?: string }): Promise<void> {
     const size = file.data.length;
     if (size > UPLOAD_SESSION_MAX_BYTES) {
       throw new GraphError("too_large", `Der Anhang „${file.name}“ ist größer als 150 MB und kann nicht per E-Mail gesendet werden.`, { operation: "Anhang hochladen" });
@@ -663,9 +663,16 @@ export class GraphMailClient {
     }
   }
 
-  private async postAttachment(messageId: string, file: { name: string; contentType: string; data: Buffer }): Promise<void> {
+  private async postAttachment(messageId: string, file: { name: string; contentType: string; data: Buffer; contentId?: string }): Promise<void> {
     await this.json("Anhang hinzufügen", "POST", this.messageUrl(messageId, "/attachments"), {
-      json: { "@odata.type": "#microsoft.graph.fileAttachment", name: file.name, contentType: file.contentType, contentBytes: file.data.toString("base64") },
+      // Mit `contentId`: eingebettetes Bild (im Text als `cid:…`), z. B. das Logo der Signatur – kein sichtbarer Anhang.
+      json: {
+        "@odata.type": "#microsoft.graph.fileAttachment",
+        name: file.name,
+        contentType: file.contentType,
+        contentBytes: file.data.toString("base64"),
+        ...(file.contentId ? { isInline: true, contentId: file.contentId } : {}),
+      },
       retry: "throttle-only",
       timeoutMs: TRANSFER_TIMEOUT_MS,
     });
