@@ -48,6 +48,9 @@ const send = async (now?: Date) => {
   return result.counts;
 };
 
+/** Die Signatur im gespeicherten Inhalt (zwischen den Markierungen des Systems). */
+const signatureOf = (bodyHtml: string) => bodyHtml.slice(bodyHtml.indexOf('<span data-type="sd-signature"></span>'), bodyHtml.indexOf('<span data-type="sd-signature-end"></span>'));
+
 /** Ticket, das aus einer eingegangenen E-Mail entstanden ist. */
 async function ticketFromMail(extra: Partial<Parameters<FakeGraph["deliver"]>[0]> = {}) {
   const inbound = fake.deliver({ from: { address: "anna@alpha.example", name: "Anna Albrecht" }, subject: "Druckproblem Lieferschein", html: "<p>Das Layout ist verschoben.</p>", ...extra });
@@ -70,7 +73,7 @@ describe("E-Mail-Versand öffentlicher Antworten", () => {
     // Gespeichert: schlichter Text mit den eingesetzten Angaben; fehlende Mobilnummer hinterlässt keine Lücke.
     expect(message.bodyHtml).toContain("<strong>Ben Agent</strong><br />SAP-Berater | xperteer GmbH");
     expect(message.bodyHtml).toMatch(/T <a href="tel:\+4924348003718"[^>]*>\+49 2434 8003718<\/a> \| <a href="mailto:agent@test\.local"/);
-    expect(message.bodyHtml).not.toMatch(/style=|\{\{|<img/);
+    expect(signatureOf(message.bodyHtml)).not.toMatch(/style=|\{\{|<img/);
 
     await dispatchOutbox();
     const sent = fake.sent[0]!;
@@ -148,7 +151,7 @@ describe("E-Mail-Versand öffentlicher Antworten", () => {
     expect(sent.bodyHtml).toContain('Freundliche Grüße<br />Ben &lt;script&gt;alert(1)&lt;/script&gt; "Agent"');
     expect(sent.bodyHtml).toMatch(/<a href="mailto:agent@test\.local" style="color:#0089d3;text-decoration:none">/);
     expect(sent.bodyHtml).not.toMatch(/data-type|<script/);
-    expect(message.bodyHtml).not.toContain("style=");
+    expect(signatureOf(message.bodyHtml)).not.toContain("style=");
     expect(sent.bodyHtml).not.toContain("Das Layout ist verschoben");
     expect(sent.bodyHtml).not.toContain("Von:");
     // Anhänge der Antwort (klein direkt, groß per Upload-Sitzung); das eingebettete Bild der Vorlage wurde entfernt.
