@@ -6,7 +6,8 @@ import { isEmptyHtml, sanitizeRichText } from "@/lib/html";
 import { audit } from "@/modules/audit/audit";
 import { assertCan, can, canTriageMail, orgScopeWhere, requireUser } from "@/modules/auth/permissions";
 import { ACKNOWLEDGEMENT_INTERVAL_MINUTES, ACKNOWLEDGEMENT_PLACEHOLDERS, acknowledgementExample, cleanAcknowledgementHtml, DEFAULT_ACKNOWLEDGEMENT_HTML, DEFAULT_ACKNOWLEDGEMENT_HTML_EN } from "./acknowledgement";
-import { renderSignature } from "./compose";
+import { SIGNATURE_PLACEHOLDERS } from "@/lib/signature-placeholders";
+import { renderSignature, signatureAgent } from "./compose";
 import { describeMailError, tokenRoles } from "./graph";
 import { ensureMailbox, findConfiguredMailbox, graphClient, mailConfig, requireMailConfig } from "./mailbox";
 import type { mailSettingsSchema } from "./schemas";
@@ -55,7 +56,6 @@ export async function getMailStatus(ctx: Ctx) {
 }
 export type MailStatus = Awaited<ReturnType<typeof getMailStatus>>;
 
-export const SIGNATURE_PLACEHOLDERS = ["{{agent.name}}", "{{agent.email}}"] as const;
 
 export async function getMailSettings(ctx: Ctx) {
   assertCan(ctx, "mail.manage");
@@ -71,7 +71,9 @@ export async function getMailSettings(ctx: Ctx) {
     /** Englische Fassung der Signatur (`null` = keine; englischsprachige Empfänger erhalten dann die deutsche). */
     signatureHtmlEn: mailbox?.signatureHtmlEn ?? null,
     /** Vorschau mit den Angaben des angemeldeten Benutzers. */
-    signaturePreviewHtml: ctx.user ? renderSignature(mailbox?.signatureHtml, ctx.user) : "",
+    signaturePreviewHtml: ctx.user ? renderSignature(mailbox?.signatureHtml, await signatureAgent(prisma, ctx.user)) : "",
+    /** Angaben des angemeldeten Benutzers für die Vorschau der Platzhalter. */
+    signatureAgent: ctx.user ? await signatureAgent(prisma, ctx.user) : null,
     placeholders: SIGNATURE_PLACEHOLDERS,
     /** Bisheriger öffentlicher Verlauf (höchstens 5 Nachrichten) als Zitat unter Antworten. */
     quoteHistory: mailbox?.quoteHistory ?? true,

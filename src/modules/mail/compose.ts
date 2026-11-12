@@ -5,7 +5,8 @@ import type { Ctx, SessionUser } from "@/lib/context";
 import { prisma, type Db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { MailDisabledError, NotFoundError, ValidationError } from "@/lib/errors";
-import { escapeHtml, htmlToText, replaceInlineImages, sanitizeRichText } from "@/lib/html";
+import { htmlToText, replaceInlineImages, sanitizeRichText } from "@/lib/html";
+import { fillSignaturePlaceholders, type SignatureAgent } from "@/lib/signature-placeholders";
 import { detectLanguage, effectiveLanguage, languageSource, pickVariant, type Lang } from "@/lib/language";
 import { assertCan, orgScopeWhere } from "@/modules/auth/permissions";
 import { portalLinkHtml } from "@/modules/portal/mail-link";
@@ -14,6 +15,7 @@ import { parseStoredForwardOrigin } from "./forwarded";
 import { languageForRecipients } from "./language";
 import { ensureMailbox, findConfiguredMailbox, MAIL_PAUSED_MESSAGE, mailConfig } from "./mailbox";
 import { historyQuoteHtml } from "./history";
+import { SIGNATURE_END, SIGNATURE_START } from "./signature-style";
 import { buildOutboundSubject } from "./subject";
 
 /** Signatur des Postfachs in der Sprache der E-Mail (englische Fassung, sonst die deutsche). */
@@ -58,21 +60,33 @@ export function normalizeRecipients(input: { to: readonly string[]; cc: readonly
 }
 
 /**
- * Setzt die Platzhalter `{{agent.name}}` und `{{agent.email}}` in die Signatur ein. Die Werte werden
- * HTML-maskiert, das Ergebnis zusätzlich bereinigt – ein Benutzername kann kein Markup einschleusen.
- * Bilder gibt es in der Signatur nicht: Interne Bildadressen funktionieren beim Empfänger nicht, fremde werden nie geladen.
+ * Setzt die Platzhalter der Signatur ein (Name, Position, Kontakt, Logo – lib/signature-placeholders.ts). Die Werte
+ * werden HTML-maskiert, das Ergebnis zusätzlich bereinigt – ein Benutzername kann kein Markup einschleusen.
+ * Gestaltung und Logo entstehen erst beim Versand (signature-style.ts); gespeichert bleibt der schlichte Text.
  */
-export function renderSignature(signatureHtml: string | null | undefined, agent: { name: string; email: string }): string {
+export function renderSignature(signatureHtml: string | null | undefined, agent: SignatureAgent): string {
   if (!signatureHtml) return "";
-  const values: Record<string, string> = { "agent.name": escapeHtml(agent.name), "agent.email": escapeHtml(agent.email) };
-  const rendered = signatureHtml.replace(/\{\{\s*(agent\.name|agent\.email)\s*\}\}/g, (_match, key: string) => values[key] ?? "");
-  return replaceInlineImages(rendered);
+  return replaceInlineImages(fillSignaturePlaceholders(signatureHtml, agent));
+}
+
+/**
+ * Angaben des Unterzeichners für die Signatur: Position, Telefon und Mobilnummer aus seinem Benutzerprofil. Für
+ * Absender ohne Benutzer (z. B. das Postfach selbst bei Erinnerungen einer Regel) bleiben sie leer.
+ */
+export async function signatureAgent(db: Db, agent: { name: string; email: string }): Promise<SignatureAgent> {
+  const profile = await db.user.findUnique({ where: { email: agent.email.toLowerCase() }, select: { jobTitle: true, phone: true, mobile: true } });
+  return { name: agent.name, email: agent.email, jobTitle: profile?.jobTitle ?? null, phone: profile?.phone ?? null, mobile: profile?.mobile ?? null };
+}
+
+/** Die Signatur als markierter Block – am Anfang und Ende erkennt der Versand, was zu gestalten ist. */
+export function signatureBlock(signature: string): string {
+  return signature ? `<div>${SIGNATURE_START}${signature}${SIGNATURE_END}</div>` : "";
 }
 
 /** Inhalt der E-Mail: die öffentliche Antwort, darunter die Signatur. Eingebettete Bilder des Systems werden durch ihren Alternativtext ersetzt. */
 export function composeMailHtml(commentHtml: string, signature: string, footerHtml = ""): string {
   const body = replaceInlineImages(commentHtml);
-  return sanitizeRichText(`${signature ? `${body}<br><div>${signature}</div>` : body}${footerHtml ? `<br>${footerHtml}` : ""}`);
+  return sanitizeRichText(`${signature ? `${body}<br>${signatureBlock(signature)}` : body}${footerHtml ? `<br>${footerHtml}` : ""}`);
 }
 
 /** Vollständiges HTML-Dokument für den Versand (der gespeicherte Inhalt ist das Fragment im `body`). */
@@ -148,7 +162,7 @@ export async function queueOutboundMail(
   const subject = await outboundSubject(tx, input.ticket, language);
   // Unter der Signatur ggf. der Hinweis auf das Kundenportal (nur mit eigenem Host und für Empfänger mit Portalzugang).
   const portalLink = await portalLinkHtml(tx, { ...input.ticket, contactId: input.ticket.contactId ?? null }, recipients.to, language);
-  const composed = composeMailHtml(input.comment.bodyHtml, renderSignature(signatureFor(mailbox, language), input.author), portalLink);
+  const composed = composeMailHtml(input.comment.bodyHtml, renderSignature(signatureFor(mailbox, language), await signatureAgent(tx, input.author)), portalLink);
   // Darunter der bisherige öffentliche Verlauf als Zitat (abschaltbar unter Verwaltung → E-Mail).
   const history = mailbox.quoteHistory ? await historyQuoteHtml(tx, { ticketId: input.ticket.id, ticketNumber: input.ticket.number, excludeCommentId: input.comment.id, language }) : "";
   const bodyHtml = `${composed}${history}`;
@@ -222,7 +236,7 @@ export async function insertOutboundMessage(
 export async function signaturePreview(ctx: Ctx, language: Lang = "DE"): Promise<string> {
   if (!ctx.user) return "";
   const mailbox = await findConfiguredMailbox();
-  return renderSignature(signatureFor(mailbox, language), ctx.user);
+  return renderSignature(signatureFor(mailbox, language), await signatureAgent(prisma, ctx.user));
 }
 
 /** Angaben für den Antwort-Editor eines Tickets: Empfängervorschläge, CC, Signatur- und Betreffvorschau, Sprache. */
@@ -305,7 +319,8 @@ export async function getTicketMailInfo(ctx: Ctx, ref: string) {
   const ticketContactLanguage = ticket.contact ? effectiveLanguage(ticket.contact.language, orgLanguage) : effectiveLanguage(null, orgLanguage);
   const language = defaultTo.map((t) => contactLanguageOf.get(t.address)).find(Boolean) ?? ticketContactLanguage;
   const subjectOf = (lang: Lang) => buildOutboundSubject({ ticketSubject: ticket.subject, ticketNumber: ticket.number, threadSubject: thread[0]?.subject ?? null, tag: env().MAIL_TICKET_TAG, language: lang });
-  const signatureOf = (lang: Lang) => (ctx.user ? renderSignature(signatureFor(mailbox, lang), ctx.user) : "");
+  const signer = ctx.user ? await signatureAgent(prisma, ctx.user) : null;
+  const signatureOf = (lang: Lang) => (signer ? renderSignature(signatureFor(mailbox, lang), signer) : "");
   const detected = detectLanguage(lastCustomerMessage?.bodyText);
 
   return {

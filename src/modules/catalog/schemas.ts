@@ -58,6 +58,10 @@ export const slaPolicySchema = z
 const userFields = {
   email: z.email().transform((v) => v.toLowerCase()),
   name: z.string().trim().min(2).max(120),
+  // Angaben für die E-Mail-Signatur; leer = keine Angabe.
+  jobTitle: z.string().trim().max(120).transform((v) => v || null).nullable(),
+  phone: z.string().trim().max(40).regex(/^[0-9+()\/\s.-]*$/, "nur Ziffern, Leerzeichen und + ( ) / . -").transform((v) => v || null).nullable(),
+  mobile: z.string().trim().max(40).regex(/^[0-9+()\/\s.-]*$/, "nur Ziffern, Leerzeichen und + ( ) / . -").transform((v) => v || null).nullable(),
   role: z.enum(UserRole),
   isActive: z.boolean(),
   restrictedToOrganizations: z.boolean(),

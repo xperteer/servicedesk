@@ -7,7 +7,7 @@ import { emit } from "@/modules/events/outbox";
 import { portalLinkHtml } from "@/modules/portal/mail-link";
 import { addRuleComment } from "@/modules/tickets/service";
 import { normalizeAddress } from "./addresses";
-import { composeMailHtml, insertOutboundMessage, outboundSubject, renderSignature, signatureFor } from "./compose";
+import { composeMailHtml, insertOutboundMessage, outboundSubject, renderSignature, signatureAgent, signatureFor } from "./compose";
 import { ensureMailbox, mailConfig } from "./mailbox";
 
 /**
@@ -71,7 +71,7 @@ export async function queueRuleMail(
     commentId: comment.id,
     recipients: { to: [to], cc: [] },
     subject: await outboundSubject(tx, input.ticket, language),
-    bodyHtml: composeMailHtml(comment.bodyHtml, renderSignature(signatureFor(mailbox, language), agent), portalLink),
+    bodyHtml: composeMailHtml(comment.bodyHtml, renderSignature(signatureFor(mailbox, language), await signatureAgent(tx, agent)), portalLink),
     hasAttachments: false,
     now: input.now,
   });

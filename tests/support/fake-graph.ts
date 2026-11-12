@@ -92,7 +92,7 @@ export type DeliverInput = {
 /** Über `sendMail` gesendete E-Mail (Benachrichtigungen an Mitarbeiter) – kein Entwurf, keine Kopie im Postfach. */
 export type DirectMail = { to: string[]; subject: string; bodyHtml: string; headers: Header[]; saveToSentItems: boolean };
 
-export type SentMail = { id: string; to: string[]; cc: string[]; bcc: string[]; subject: string; bodyHtml: string; attachments: { name: string; size: number; contentType: string }[]; headers: Header[]; internetMessageId: string; conversationId: string; inReplyTo: string | null; replyToId: string | null };
+export type SentMail = { id: string; to: string[]; cc: string[]; bcc: string[]; subject: string; bodyHtml: string; attachments: { name: string; size: number; contentType: string }[]; inlineContentIds: (string | null)[]; headers: Header[]; internetMessageId: string; conversationId: string; inReplyTo: string | null; replyToId: string | null };
 
 type FailureRule = {
   method?: string;
@@ -462,7 +462,7 @@ export class FakeGraph {
         if (!message.isDraft) return this.error(res, 400, "ErrorInvalidOperation", "Attachments can only be added to drafts.");
         const data = Buffer.from(String(body.contentBytes ?? ""), "base64");
         if (data.length >= DIRECT_LIMIT) return this.error(res, 413, "ErrorMessageSizeExceeded", "The attachment is too large; use an upload session.");
-        const attachment: FakeAttachment = { id: newId("AAMkAtt"), kind: "file", name: String(body.name ?? ""), contentType: String(body.contentType ?? "application/octet-stream"), isInline: false, contentId: null, data };
+        const attachment: FakeAttachment = { id: newId("AAMkAtt"), kind: "file", name: String(body.name ?? ""), contentType: String(body.contentType ?? "application/octet-stream"), isInline: body.isInline === true, contentId: typeof body.contentId === "string" ? body.contentId : null, data };
         message.attachments.push(attachment);
         return respond(201, this.attachmentView(attachment, null, true));
       }
@@ -646,6 +646,7 @@ export class FakeGraph {
       subject: message.subject,
       bodyHtml: message.body.content,
       attachments: message.attachments.map((a) => ({ name: a.name, size: a.data.length, contentType: a.contentType })),
+      inlineContentIds: message.attachments.filter((a) => a.isInline).map((a) => a.contentId),
       headers: [...message.headers, ...message.customHeaders],
       internetMessageId: message.internetMessageId,
       conversationId: message.conversationId,

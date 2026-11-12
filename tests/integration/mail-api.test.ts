@@ -461,7 +461,7 @@ describe("Verwaltung: Postfach, Verbindungstest, Antwortvorlagen", () => {
     expect(updated.signatureHtml).toBe('<p>Mit freundlichen Grüßen<br />{{agent.name}}</p><p><a href="mailto:{{agent.email}}" rel="noopener noreferrer nofollow" target="_blank">{{agent.email}}</a></p>');
     expect(updated.signaturePreviewHtml).toContain("Ada Admin");
     expect(updated.signaturePreviewHtml).toContain("mailto:admin@test.local");
-    expect(updated.placeholders).toEqual(["{{agent.name}}", "{{agent.email}}"]);
+    expect(updated.placeholders).toEqual(["{{agent.name}}", "{{agent.title}}", "{{agent.contact}}", "{{agent.phone}}", "{{agent.mobile}}", "{{agent.email}}", "{{logo}}"]);
     expect((await updateMailSettings(f.adminCtx, { signatureHtml: "<p> </p>" })).signatureHtml).toBeNull();
     expect((await getMailSettings(f.adminCtx)).displayName).toBe("xperteer Support");
     expect(await prisma.auditLog.count({ where: { action: "mail.settings_update", actorUserId: f.admin.id } })).toBe(2);

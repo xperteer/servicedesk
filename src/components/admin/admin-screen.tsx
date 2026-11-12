@@ -48,6 +48,9 @@ function UserForm({ user, onClose }: { user?: UserDto; onClose: () => void }) {
   const [form, setForm] = React.useState({
     email: user?.email ?? "",
     name: user?.name ?? "",
+    jobTitle: user?.jobTitle ?? "",
+    phone: user?.phone ?? "",
+    mobile: user?.mobile ?? "",
     role: (user?.role ?? "AGENT") as UserRole,
     isActive: user?.isActive ?? true,
     restricted: user?.restrictedToOrganizations ?? false,
@@ -58,7 +61,7 @@ function UserForm({ user, onClose }: { user?: UserDto; onClose: () => void }) {
   const saved = useSave("users", onClose, user ? "Benutzer gespeichert" : "Benutzer angelegt");
   const save = useMutation({
     mutationFn: async () => {
-      const body = { name: form.name, role: form.role, isActive: form.isActive, restrictedToOrganizations: form.restricted, organizationIds: form.restricted ? form.organizationIds : [] };
+      const body = { name: form.name, jobTitle: form.jobTitle, phone: form.phone, mobile: form.mobile, role: form.role, isActive: form.isActive, restrictedToOrganizations: form.restricted, organizationIds: form.restricted ? form.organizationIds : [] };
       if (user) return apiFetch(`/api/v1/admin/users/${user.id}`, { method: "PATCH", body });
       const created = await apiFetch<{ id: string }>("/api/v1/admin/users", { method: "POST", body: { ...body, email: form.email } });
       if (invite && canInvite) {
@@ -82,6 +85,17 @@ function UserForm({ user, onClose }: { user?: UserDto; onClose: () => void }) {
       <Field label="Name">
         <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required minLength={2} maxLength={120} />
       </Field>
+      <Field label="Position" hint="Für die E-Mail-Signatur, z. B. „SAP-Berater“.">
+        <Input value={form.jobTitle} onChange={(e) => setForm({ ...form, jobTitle: e.target.value })} maxLength={120} />
+      </Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Telefon">
+          <Input type="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} maxLength={40} placeholder="+49 …" />
+        </Field>
+        <Field label="Mobil">
+          <Input type="tel" value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value })} maxLength={40} placeholder="+49 …" />
+        </Field>
+      </div>
       <Field label="Rolle" hint="Administratoren verwalten Verträge, Stammdaten, Benutzer und Abrechnungsexporte.">
         <NativeSelect value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as UserRole })}>
           {(Object.keys(ROLE_LABEL) as UserRole[]).map((r) => (
