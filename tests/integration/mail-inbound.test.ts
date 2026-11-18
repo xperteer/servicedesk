@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 import { getAttachmentFile } from "@/modules/attachments/service";
 import { syncMailbox } from "@/modules/mail/inbound";
 import { assignMailSchema } from "@/modules/mail/schemas";
-import { assignMailMessage } from "@/modules/mail/triage";
+import { assignMailMessage, refreshMailMessage } from "@/modules/mail/triage";
 import { addComment, createTicket, getTicket, getTimeline, mergeTickets, updateTicket } from "@/modules/tickets/service";
 import { createCommentSchema } from "@/modules/tickets/schemas";
 import type { FakeGraph } from "../support/fake-graph";
@@ -174,6 +174,53 @@ describe("E-Mail-Eingang: Antworten und Thread-Zuordnung", () => {
     // Benachrichtigt wird nur der Bearbeiter.
     expect(await notificationsOf(f.agent.id)).toMatchObject([{ type: "CUSTOMER_REPLY", ticketId }]);
     expect(await notificationsOf(f.admin.id)).toHaveLength(0);
+  });
+
+  it("übernimmt farbigen Text; schreibt der Kunde farbig in das Zitat, erscheint die ganze E-Mail – auch nachträglich per Neuladen", async () => {
+    const { first, ticketId } = await ticketWithMail();
+    const inline =
+      "<p>Antworten unten in Rot.</p><div><p>Von: Support</p><p>Welcher Monat fehlt?</p>" +
+      `<p><span style="color:#FF0000;font-size:11pt">Der Juni fehlt.</span></p><p>Seit wann?</p><p><font color="red">Seit gestern.</font></p></div>`;
+    const reply = fake.deliver({
+      from: "anna@alpha.example",
+      subject: "AW: Druckproblem",
+      inReplyTo: first.internetMessageId!,
+      references: [first.internetMessageId!],
+      html: inline,
+      uniqueHtml: "<p>Antworten unten in Rot.</p>",
+    });
+    expect(await sync()).toMatchObject({ replies: 1 });
+    const comment = (await getTimeline(f.adminCtx, ticketId)).comments[1]!;
+    // Die Antworten stehen im Zitat: Der „neue Teil“ allein enthielte sie nicht – also die ganze E-Mail, mit Farbe.
+    expect(comment.bodyHtml).toContain("<p>Welcher Monat fehlt?</p>");
+    expect(comment.bodyHtml).toContain('<span data-color="red">Der Juni fehlt.</span>');
+    expect(comment.bodyHtml).toContain('<span data-color="red">Seit gestern.</span>');
+    expect(comment.bodyHtml).not.toMatch(/style=|<font/);
+
+    // Eine normale Antwort mit farbigem neuen Text bleibt beim neuen Teil.
+    fake.deliver({
+      from: "anna@alpha.example",
+      subject: "AW: Druckproblem",
+      inReplyTo: first.internetMessageId!,
+      html: '<p style="color:#0070C0">Danke!</p><blockquote><p>Lieferschein verschoben</p></blockquote>',
+      uniqueHtml: '<p style="color:#0070C0">Danke!</p>',
+    });
+    await sync();
+    expect((await getTimeline(f.adminCtx, ticketId)).comments[2]!.bodyHtml).toBe('<p data-color="blue">Danke!</p>');
+
+    // Stand vor dieser Funktion nachstellen: ohne Farbe gespeichert, im Verlauf nur der neue Teil.
+    const stored = await prisma.mailMessage.findFirstOrThrow({ where: { graphId: reply.id } });
+    await prisma.mailMessage.update({ where: { id: stored.id }, data: { bodyHtml: stored.bodyHtml.replaceAll(' data-color="red"', "") } });
+    await prisma.comment.update({ where: { id: comment.id }, data: { bodyHtml: "<p>Antworten unten in Rot.</p><p><em>Hinweis des Systems.</em></p>" } });
+
+    expect(await refreshMailMessage(f.agentCtx, stored.id)).toEqual({ id: stored.id, changed: true, commentChanged: true });
+    const after = (await getTimeline(f.adminCtx, ticketId)).comments[1]!;
+    expect(after.bodyHtml).toContain('<span data-color="red">Der Juni fehlt.</span>');
+    expect(after.bodyHtml.endsWith("<p><em>Hinweis des Systems.</em></p>")).toBe(true);
+    expect((await prisma.mailMessage.findUniqueOrThrow({ where: { id: stored.id } })).bodyHtml).toBe(stored.bodyHtml);
+    expect(await prisma.auditLog.count({ where: { action: "mail.refresh", entityId: stored.id } })).toBe(1);
+    // Ein zweites Mal ändert nichts.
+    expect(await refreshMailMessage(f.agentCtx, stored.id)).toEqual({ id: stored.id, changed: false, commentChanged: false });
   });
 
   it("ordnet über die Ticketkennung im Betreff zu, wenn der Absender zum Kunden des Tickets gehört", async () => {

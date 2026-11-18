@@ -147,6 +147,19 @@ export function useMailOutbox(status: OutboxStatus, enabled = true) {
   });
 }
 
+/** Darstellung einer übernommenen E-Mail neu aus dem Postfach laden (farbiger Text, Antworten im zitierten Text). */
+export function useRefreshMail(ticketRef?: string | number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (messageId: string) => apiFetch<{ id: string; changed: boolean; commentChanged: boolean }>(`/api/v1/mail/messages/${messageId}/refresh`, { method: "POST" }),
+    onSuccess: () => {
+      invalidateMail(qc);
+      invalidateTicket(qc, ticketRef);
+    },
+    onError: showError,
+  });
+}
+
 /** Fehlgeschlagene ausgehende E-Mail erneut senden (unveränderte Empfänger, unveränderter Inhalt). */
 export function useRetryMail(ticketRef?: string | number) {
   const qc = useQueryClient();

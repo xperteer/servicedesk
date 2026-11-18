@@ -8,11 +8,12 @@ import { assertCan, canTriageMail, hasOrgAccess, orgScopeWhere, requireUser } fr
 import { logoFieldsOnDomainChange } from "@/modules/logos/service";
 import { assertNotInTrash } from "@/modules/tickets/trash";
 import { domainOf, isPublicMailDomain, normalizeAddress, parseStoredRecipients } from "./addresses";
-import { parseGraphMessage, type ParsedMail } from "./content";
+import { htmlToText } from "@/lib/html";
+import { limitHtml, MAX_COMMENT_HTML_CHARS, parseGraphMessage, referencedContentIds, renderMailBody, replyCommentHtml, type ParsedMail } from "./content";
 import { parseStoredForwardOrigin } from "./forwarded";
 import { GraphError, isGraphNotFound, type GraphMailClient } from "./graph";
 import { headerMapFromSummary } from "./headers";
-import { acceptMail, processParsedMail, type AcceptTarget, type AuthorSpec, type ExistingRow, type InboundDeps, type StaffForward } from "./inbound";
+import { acceptMail, limitStored, priorMailTexts, processParsedMail, type AcceptTarget, type AuthorSpec, type ExistingRow, type InboundDeps, type StaffForward } from "./inbound";
 import { graphClient, mailConfig } from "./mailbox";
 import type { assignMailSchema, ignoreMailSchema, TriageStatus } from "./schemas";
 
@@ -363,4 +364,52 @@ export async function reprocessMailMessage(ctx: Ctx, id: string, now = new Date(
   await audit(prisma, ctx, { action: "mail.reprocess", entityType: "mail_message", entityId: row.id, ticketId: result.ticketId, metadata: { from: row.fromAddress, subject: row.subject, result: result.outcome } });
   const fresh = await prisma.mailMessage.findUniqueOrThrow({ where: { id: row.id }, select: { status: true, statusReason: true } });
   return { id: row.id, status: fresh.status, statusReason: fresh.statusReason, outcome: result.outcome, ticketId: result.ticketId, ticketNumber: result.ticketNumber };
+}
+
+// ───────────────────────────── Darstellung neu laden ─────────────────────────────
+
+const INLINE_IMAGE = /<img src="(\/api\/v1\/attachments\/[A-Za-z0-9_-]{1,64}\?inline=1)"/g;
+/** Hinweise des Systems am Ende einer Nachricht (z. B. zu nicht übernommenen Anhängen) bleiben beim Neuladen stehen. */
+const TRAILING_NOTES = /(?:<p><em>[^<]*<\/em><\/p>)+$/;
+
+/**
+ * Lädt die Darstellung einer bereits einem Ticket zugeordneten E-Mail neu aus dem Postfach – mit dem heutigen Stand
+ * der Bereinigung (z. B. farbiger Text, Antworten im zitierten Text). Geändert werden nur das gespeicherte Original
+ * und der Text der zugehörigen Nachricht im Verlauf; Zuordnung, Anhänge, Status und Fristen bleiben unberührt.
+ *
+ * Eingebettete Bilder: Ihre Anhänge sind bereits gespeichert. Sie werden in der Reihenfolge ihres Vorkommens wieder
+ * zugeordnet; passt die Anzahl nicht, wird nichts geändert (sonst gingen Bilder verloren).
+ */
+export async function refreshMailMessage(ctx: Ctx, id: string, now = new Date()): Promise<{ id: string; changed: boolean; commentChanged: boolean }> {
+  assertCan(ctx, "ticket.write");
+  const row = await prisma.mailMessage.findFirst({ where: { id, ticket: orgScopeWhere(ctx) }, include: { mailbox: { select: { id: true, address: true } }, comment: { select: { id: true, bodyHtml: true } } } });
+  if (!row || row.direction !== "INBOUND" || !row.ticketId || row.purgedAt) throw new NotFoundError("E-Mail");
+  if (row.forwardOrigin) throw new ConflictError("Weitergeleitete E-Mails lassen sich nicht neu laden: Ihr Inhalt wurde bei der Übernahme aufgeteilt.");
+
+  const { mail, client } = await loadForProcessing(row, now);
+  if (!client) throw new ConflictError("Die E-Mail ist im Postfach nicht mehr vorhanden; die gespeicherte Fassung bleibt.");
+
+  const stored = [...new Set([...row.bodyHtml.matchAll(INLINE_IMAGE)].map((m) => m[1]!))];
+  const cids = [...referencedContentIds(mail.body)];
+  if (stored.length > 0 && stored.length !== cids.length) throw new ConflictError("Die eingebetteten Bilder dieser E-Mail lassen sich nicht sicher wieder zuordnen; die gespeicherte Fassung bleibt.");
+  const resolveCid = (cid: string) => (stored.length > 0 ? (stored[cids.indexOf(cid)] ?? null) : null);
+
+  const fullHtml = renderMailBody(mail.body, resolveCid);
+  const uniqueHtml = mail.uniqueBody ? renderMailBody(mail.uniqueBody, resolveCid) : null;
+  const storedHtml = limitStored(fullHtml);
+  let commentHtml: string | null = null;
+  if (row.comment) {
+    const body = limitHtml(replyCommentHtml(fullHtml, uniqueHtml, await priorMailTexts(row.ticketId, row.id)), MAX_COMMENT_HTML_CHARS, "Die Nachricht wurde gekürzt: Die E-Mail ist sehr lang. Das vollständige Original finden Sie über „Original anzeigen“.");
+    commentHtml = body + (TRAILING_NOTES.exec(row.comment.bodyHtml)?.[0] ?? "");
+  }
+  const changed = storedHtml !== row.bodyHtml;
+  const commentChanged = commentHtml !== null && commentHtml !== row.comment!.bodyHtml;
+  if (!changed && !commentChanged) return { id: row.id, changed: false, commentChanged: false };
+
+  await prisma.$transaction(async (tx) => {
+    if (changed) await tx.mailMessage.update({ where: { id: row.id }, data: { bodyHtml: storedHtml } });
+    if (commentChanged) await tx.comment.update({ where: { id: row.comment!.id }, data: { bodyHtml: commentHtml!, bodyText: htmlToText(commentHtml!) } });
+    await audit(tx, ctx, { action: "mail.refresh", entityType: "mail_message", entityId: row.id, ticketId: row.ticketId, metadata: { from: row.fromAddress, subject: row.subject, commentChanged } });
+  });
+  return { id: row.id, changed, commentChanged };
 }

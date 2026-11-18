@@ -1,12 +1,14 @@
 "use client";
 
-import { ChevronRight, Forward, Paperclip } from "lucide-react";
+import { ChevronRight, Forward, Paperclip, RefreshCw } from "lucide-react";
 import * as React from "react";
 import { RichHtml } from "@/components/common/rich-html";
 import { AttachmentList } from "@/components/tickets/attachments";
+import { Button } from "@/components/ui/button";
 import { ErrorNote, Skeleton } from "@/components/ui/misc";
 import { Dialog, DialogContent } from "@/components/ui/overlays";
-import { useMailMessage, type MailMessageDto } from "@/lib/client/mail";
+import { toast } from "sonner";
+import { useMailMessage, useRefreshMail, type MailMessageDto } from "@/lib/client/mail";
 import { formatDateTime } from "@/lib/format";
 import { MAIL_STATUS_LABEL } from "@/lib/labels";
 import { formatAddress, type MailAddressDto } from "@/lib/mail-ui";
@@ -138,6 +140,29 @@ export function MailMessageView({ message, showSubject = true }: { message: Mail
   );
 }
 
+/** Ältere E-Mails mit dem heutigen Stand der Darstellung neu einlesen – z. B. damit farbiger Text des Kunden erscheint. */
+function RefreshFromMailbox({ messageId, ticketNumber }: { messageId: string; ticketNumber: number }) {
+  const refresh = useRefreshMail(ticketNumber);
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-3 text-[12px] text-ink-3">
+      <Button
+        size="sm"
+        disabled={refresh.isPending}
+        data-testid="mail-refresh"
+        onClick={() =>
+          refresh.mutate(messageId, {
+            onSuccess: (r) =>
+              r.changed || r.commentChanged ? toast.success(r.commentChanged ? "Darstellung aktualisiert – auch im Verlauf des Tickets." : "Darstellung des Originals aktualisiert.") : toast.info("Keine Änderung: Die E-Mail wird bereits so dargestellt."),
+          })
+        }
+      >
+        <RefreshCw className={cn("size-3.5", refresh.isPending && "animate-spin")} aria-hidden /> Darstellung neu aus dem Postfach laden
+      </Button>
+      <span>Fehlt farbiger Text des Absenders? Neu laden übernimmt Farben und Antworten im zitierten Text. Zuordnung und Anhänge bleiben.</span>
+    </div>
+  );
+}
+
 /** „Original anzeigen“ bzw. „E-Mail anzeigen“: die vollständige, bereinigte E-Mail zu einer Nachricht des Verlaufs. */
 export function MailMessageDialog({ messageId, open, onOpenChange }: { messageId: string; open: boolean; onOpenChange: (open: boolean) => void }) {
   const message = useMailMessage(open ? messageId : null);
@@ -162,6 +187,7 @@ export function MailMessageDialog({ messageId, open, onOpenChange }: { messageId
         ) : null}
         <ErrorNote error={message.error} />
         {data ? <MailMessageView message={data} /> : null}
+        {data && data.direction === "INBOUND" && data.ticket && !data.forwardOrigin ? <RefreshFromMailbox messageId={data.id} ticketNumber={data.ticket.number} /> : null}
       </DialogContent>
     </Dialog>
   );

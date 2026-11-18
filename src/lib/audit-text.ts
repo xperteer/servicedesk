@@ -86,6 +86,7 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   "mail.forward_import": "Weiterleitung eines Mitarbeiters übernommen",
   "mail.ignore": "E-Mail aussortiert",
   "mail.reprocess": "E-Mail erneut verarbeitet",
+  "mail.refresh": "E-Mail-Darstellung neu geladen",
   "mail.retry": "E-Mail erneut in den Versand gestellt",
   "mail.acknowledge": "Eingangsbestätigung vorgemerkt",
   "mail.delivery_failed": "E-Mail nicht zugestellt",

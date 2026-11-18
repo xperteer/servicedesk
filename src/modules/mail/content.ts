@@ -137,3 +137,56 @@ export function formatMegabytes(bytes: number): string {
   const mb = bytes / 1024 / 1024;
   return `${mb >= 10 ? Math.round(mb) : mb.toFixed(1).replace(".", ",")} MB`;
 }
+
+// ───────────────────────────── Antworten im zitierten Text ─────────────────────────────
+
+const flat = (text: string) => text.replace(/\s+/g, " ").trim();
+
+const VOID_TAGS = new Set(["br", "hr", "img"]);
+
+/**
+ * Texte der farbig gesetzten Stellen eines bereinigten HTML: der direkte Text der Elemente mit `data-color` (Links
+ * zählen nicht). Die Eingabe stammt aus der eigenen Bereinigung – wohlgeformt, Attribute in fester Schreibweise.
+ */
+export function coloredTexts(sanitizedHtml: string): string[] {
+  const texts: string[] = [];
+  if (!sanitizedHtml.includes("data-color=")) return texts;
+  const open: boolean[] = [];
+  let last = 0;
+  const take = (end: number) => {
+    const text = flat(htmlToText(sanitizedHtml.slice(last, end)));
+    if (open[open.length - 1] && /[\p{L}\p{N}]{2}/u.test(text)) texts.push(text);
+  };
+  for (const tag of sanitizedHtml.matchAll(/<(\/?)([a-z][a-z0-9-]*)((?:\s[^<>]*)?)>/g)) {
+    take(tag.index);
+    last = tag.index + tag[0].length;
+    const name = tag[2]!;
+    if (VOID_TAGS.has(name) || tag[3]!.endsWith("/")) continue;
+    if (tag[1]) open.pop();
+    else open.push(name !== "a" && /\sdata-color="[a-z]+"/.test(tag[3]!));
+  }
+  return texts;
+}
+
+/**
+ * Hat der Absender farbig in den zitierten Text hineingeschrieben? Dann fehlen seine Antworten im „neuen Teil“ der
+ * E-Mail (uniqueBody), und ohne die Fragen daneben wären sie auch nicht zu verstehen. Erkannt wird das an farbigem
+ * Text in der vollständigen E-Mail, der weder im neuen Teil steht noch aus einer früheren Nachricht des Verlaufs
+ * stammt (`priorTexts`, z. B. unsere eigene Signatur im Zitat).
+ */
+export function hasInlineColoredAnswers(fullHtml: string, uniqueHtml: string, priorTexts: string[]): boolean {
+  const colored = coloredTexts(fullHtml);
+  if (colored.length === 0) return false;
+  const unique = flat(htmlToText(uniqueHtml));
+  const prior = priorTexts.map(flat);
+  return colored.some((text) => text.length >= 2 && !unique.includes(text) && !prior.some((p) => p.includes(text)));
+}
+
+/**
+ * Text einer Antwort für den Verlauf: der neue Teil ohne zitierten Verlauf – außer der Absender hat farbig in das
+ * Zitat geschrieben, dann die ganze E-Mail.
+ */
+export function replyCommentHtml(fullHtml: string, uniqueHtml: string | null, priorTexts: string[]): string {
+  if (!uniqueHtml || isBlankHtml(uniqueHtml)) return fullHtml;
+  return hasInlineColoredAnswers(fullHtml, uniqueHtml, priorTexts) ? fullHtml : uniqueHtml;
+}

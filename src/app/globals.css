@@ -30,6 +30,15 @@
   --note-line: #ecd89a;
   --note-ink: #7a5c00;
   --danger: #c2332f;
+  /* Farbiger Text aus E-Mails (data-color / data-highlight) – je Design gut lesbare Töne. */
+  --mail-red: #c2332f;
+  --mail-orange: #b45309;
+  --mail-yellow: #8a6a00;
+  --mail-green: #177245;
+  --mail-teal: #0f766e;
+  --mail-blue: #1d5fb8;
+  --mail-purple: #6d3fc0;
+  --mail-pink: #b0308a;
   --danger-soft: #fdeceb;
   --ok: #176e49;
   --ok-soft: #e4f4ec;
@@ -68,6 +77,14 @@
   --note-line: #5a4b17;
   --note-ink: #e6c766;
   --danger: #f0736e;
+  --mail-red: #f0736e;
+  --mail-orange: #f2a45c;
+  --mail-yellow: #e5c558;
+  --mail-green: #4fc08f;
+  --mail-teal: #4cc4c0;
+  --mail-blue: #6fb1ff;
+  --mail-purple: #b79cf5;
+  --mail-pink: #ee8fd0;
   --danger-soft: #3a1e1d;
   --ok: #4fc08f;
   --ok-soft: #16302598;
@@ -198,6 +215,64 @@
 }
 
 /* ───────── Formatierter Text (Nachrichten und Editor) ───────── */
+/* Farbiger Text und Textmarker aus E-Mails: Die Bereinigung übernimmt nur die Farbgruppe, nie ein style-Attribut. */
+.rich-text [data-color="red"] {
+  color: var(--mail-red);
+}
+.rich-text [data-highlight="red"] {
+  background-color: color-mix(in oklab, var(--mail-red) 24%, transparent);
+  border-radius: 2px;
+}
+.rich-text [data-color="orange"] {
+  color: var(--mail-orange);
+}
+.rich-text [data-highlight="orange"] {
+  background-color: color-mix(in oklab, var(--mail-orange) 24%, transparent);
+  border-radius: 2px;
+}
+.rich-text [data-color="yellow"] {
+  color: var(--mail-yellow);
+}
+.rich-text [data-highlight="yellow"] {
+  background-color: color-mix(in oklab, var(--mail-yellow) 24%, transparent);
+  border-radius: 2px;
+}
+.rich-text [data-color="green"] {
+  color: var(--mail-green);
+}
+.rich-text [data-highlight="green"] {
+  background-color: color-mix(in oklab, var(--mail-green) 24%, transparent);
+  border-radius: 2px;
+}
+.rich-text [data-color="teal"] {
+  color: var(--mail-teal);
+}
+.rich-text [data-highlight="teal"] {
+  background-color: color-mix(in oklab, var(--mail-teal) 24%, transparent);
+  border-radius: 2px;
+}
+.rich-text [data-color="blue"] {
+  color: var(--mail-blue);
+}
+.rich-text [data-highlight="blue"] {
+  background-color: color-mix(in oklab, var(--mail-blue) 24%, transparent);
+  border-radius: 2px;
+}
+.rich-text [data-color="purple"] {
+  color: var(--mail-purple);
+}
+.rich-text [data-highlight="purple"] {
+  background-color: color-mix(in oklab, var(--mail-purple) 24%, transparent);
+  border-radius: 2px;
+}
+.rich-text [data-color="pink"] {
+  color: var(--mail-pink);
+}
+.rich-text [data-highlight="pink"] {
+  background-color: color-mix(in oklab, var(--mail-pink) 24%, transparent);
+  border-radius: 2px;
+}
+
 .rich-text {
   line-height: 1.6;
   overflow-wrap: anywhere;
