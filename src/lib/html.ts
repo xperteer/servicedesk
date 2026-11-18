@@ -113,6 +113,107 @@ function cellSpans(tagName: string, attribs: sanitizeHtml.Attributes): sanitizeH
   return { tagName, attribs: clean };
 }
 
+// ───────────────────────────── Textfarben aus E-Mails ─────────────────────────────
+
+/**
+ * Farbgruppen für farbigen Text und Markierungen aus E-Mails (Kunden antworten gern farbig im zitierten Text). Das
+ * `style`-Attribut selbst wird nie übernommen: Aus der Farbe wird eine dieser Gruppen (`data-color`,
+ * `data-highlight`), die Oberfläche zeichnet sie in Tönen, die im hellen wie im dunklen Design lesbar sind.
+ */
+export const MAIL_COLORS = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"] as const;
+export type MailColor = (typeof MAIL_COLORS)[number];
+
+const NAMED_COLORS: Record<string, string> = {
+  red: "#ff0000", darkred: "#8b0000", crimson: "#dc143c", firebrick: "#b22222", maroon: "#800000", tomato: "#ff6347", orangered: "#ff4500",
+  orange: "#ffa500", darkorange: "#ff8c00", brown: "#a52a2a", chocolate: "#d2691e", gold: "#ffd700", yellow: "#ffff00", olive: "#808000",
+  green: "#008000", darkgreen: "#006400", lime: "#00ff00", limegreen: "#32cd32", forestgreen: "#228b22", seagreen: "#2e8b57",
+  teal: "#008080", darkcyan: "#008b8b", cyan: "#00ffff", aqua: "#00ffff", turquoise: "#40e0d0",
+  blue: "#0000ff", darkblue: "#00008b", navy: "#000080", mediumblue: "#0000cd", royalblue: "#4169e1", dodgerblue: "#1e90ff", steelblue: "#4682b4",
+  purple: "#800080", indigo: "#4b0082", darkviolet: "#9400d3", blueviolet: "#8a2be2", violet: "#ee82ee",
+  magenta: "#ff00ff", fuchsia: "#ff00ff", deeppink: "#ff1493", hotpink: "#ff69b4", pink: "#ffc0cb",
+};
+
+function parseRgb(value: string): [number, number, number] | null {
+  const v = value.trim().toLowerCase().replace(/\s*!important$/, "");
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(NAMED_COLORS[v] ?? v)?.[1];
+  if (hex) {
+    const full = hex.length === 3 ? [...hex].map((c) => c + c).join("") : hex;
+    return [parseInt(full.slice(0, 2), 16), parseInt(full.slice(2, 4), 16), parseInt(full.slice(4, 6), 16)];
+  }
+  const rgb = /^rgba?\(\s*(\d{1,3})\s*[, ]\s*(\d{1,3})\s*[, ]\s*(\d{1,3})\s*(?:[,/]\s*[\d.]+%?\s*)?\)$/.exec(v);
+  if (rgb) {
+    const parts = [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])] as [number, number, number];
+    return parts.every((n) => n <= 255) ? parts : null;
+  }
+  return null;
+}
+
+/**
+ * Farbgruppe einer CSS-Farbe; `null` für Schwarz, Weiß und Grautöne (die übliche Textfarbe eines Mailprogramms ist
+ * keine Hervorhebung) sowie für alles, was keine einfache Farbangabe ist.
+ */
+export function mailColorOf(value: string | undefined, kind: "text" | "highlight" = "text"): MailColor | null {
+  if (!value || value.length > 40) return null;
+  const rgb = parseRgb(value);
+  if (!rgb) return null;
+  const [r, g, b] = rgb.map((n) => n / 255) as [number, number, number];
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const lightness = (max + min) / 2;
+  const delta = max - min;
+  const saturation = delta === 0 ? 0 : delta / (1 - Math.abs(2 * lightness - 1));
+  // Text: fast schwarze und fast weiße Töne sind normale Schrift. Markierung: nur helle, deutlich farbige Flächen.
+  if (saturation < 0.25 || delta < 0.12) return null;
+  if (kind === "text" ? lightness < 0.1 || lightness > 0.9 : lightness < 0.35) return null;
+  let hue = max === r ? ((g - b) / delta) % 6 : max === g ? (b - r) / delta + 2 : (r - g) / delta + 4;
+  hue = (hue * 60 + 360) % 360;
+  if (hue < 15 || hue >= 345) return "red";
+  if (hue < 45) return "orange";
+  if (hue < 70) return "yellow";
+  if (hue < 165) return "green";
+  if (hue < 200) return "teal";
+  if (hue < 255) return "blue";
+  if (hue < 290) return "purple";
+  return "pink";
+}
+
+/** Wert einer CSS-Eigenschaft aus einem `style`-Attribut (die letzte Angabe gilt). */
+function styleValue(style: string | undefined, property: "color" | "background-color" | "background"): string | undefined {
+  if (!style || style.length > 4000) return undefined;
+  let found: string | undefined;
+  for (const declaration of style.split(";")) {
+    const colon = declaration.indexOf(":");
+    if (colon > 0 && declaration.slice(0, colon).trim().toLowerCase() === property) found = declaration.slice(colon + 1).trim();
+  }
+  return found;
+}
+
+/** Elemente, deren Textfarbe übernommen wird (Links behalten immer die Linkfarbe). */
+const COLOR_TAGS = ["span", "font", "p", "div", "li", "td", "th", "b", "strong", "i", "em", "u", "s", "h1", "h2", "h3", "h4"];
+/** Markierungen (Textmarker) nur an Textauszeichnungen – Hintergründe von Absätzen und Zellen sind Layout. */
+const HIGHLIGHT_TAGS = new Set(["span", "font", "b", "strong", "i", "em", "u", "mark"]);
+const COLOR_VALUES = [...MAIL_COLORS];
+
+/** Farbangaben eines Elements aus einer E-Mail als Farbgruppen; die ursprünglichen Attribute bleiben nie erhalten. */
+function colorMarks(tagName: string, attribs: sanitizeHtml.Attributes): sanitizeHtml.Attributes {
+  const marks: sanitizeHtml.Attributes = {};
+  const color = mailColorOf(styleValue(attribs.style, "color") ?? (tagName === "font" ? attribs.color : undefined));
+  if (color) marks["data-color"] = color;
+  if (HIGHLIGHT_TAGS.has(tagName)) {
+    const highlight = mailColorOf(styleValue(attribs.style, "background-color") ?? styleValue(attribs.style, "background"), "highlight");
+    if (highlight) marks["data-highlight"] = highlight;
+  }
+  return marks;
+}
+
+/** Bereits gesetzte, gültige Farbgruppen eines Elements (für die erneute Bereinigung gespeicherter Inhalte). */
+function keptColorMarks(attribs: sanitizeHtml.Attributes): sanitizeHtml.Attributes {
+  const marks: sanitizeHtml.Attributes = {};
+  if ((COLOR_VALUES as string[]).includes(attribs["data-color"] ?? "")) marks["data-color"] = attribs["data-color"]!;
+  if ((COLOR_VALUES as string[]).includes(attribs["data-highlight"] ?? "")) marks["data-highlight"] = attribs["data-highlight"]!;
+  return marks;
+}
+
 const SYSTEM_SPAN_TYPES = new Set(["sd-signature", "sd-signature-end", "sd-logo"]);
 
 /** Kennung eines Benutzers in einer Erwähnung (cuid). */
@@ -133,13 +234,21 @@ function mentionSpan(allow: boolean) {
     // Markierungen des Systems in ausgehenden E-Mails: Anfang/Ende der Signatur und die Stelle des Logos. Sie tragen
     // keinen Inhalt und keine weiteren Attribute; erst der Versand macht daraus die gestaltete Signatur.
     if (SYSTEM_SPAN_TYPES.has(attribs["data-type"] ?? "")) return { tagName, attribs: { "data-type": attribs["data-type"]! } };
-    return { tagName, attribs: {} };
+    return { tagName, attribs: keptColorMarks(attribs) };
   };
 }
 
 const richTextOptions: sanitizeHtml.IOptions = {
   allowedTags: [...RICH_TEXT_TAGS, "img"],
-  allowedAttributes: { a: ["href", "title", "rel", "target"], th: ["colspan", "rowspan"], td: ["colspan", "rowspan"], img: ["src", "alt"], span: ["data-type", "data-id", "data-label"] },
+  allowedAttributes: {
+    // Farbgruppen aus E-Mails (siehe MAIL_COLORS) – nie ein `style`; die Werte prüft die Umwandlung „*“ unten.
+    "*": ["data-color", "data-highlight"],
+    a: ["href", "title", "rel", "target"],
+    th: ["colspan", "rowspan"],
+    td: ["colspan", "rowspan"],
+    img: ["src", "alt"],
+    span: ["data-type", "data-id", "data-label"],
+  },
   allowedSchemes: ["http", "https", "mailto", "tel"],
   allowedSchemesAppliedToAttributes: ["href"],
   allowProtocolRelative: false,
@@ -150,6 +259,12 @@ const richTextOptions: sanitizeHtml.IOptions = {
     td: cellSpans,
     th: cellSpans,
     span: mentionSpan(false),
+    // Läuft nach der Umwandlung des einzelnen Elements: Farbgruppen nur mit einem der festen Werte.
+    "*": (tagName, attribs) => {
+      if (attribs["data-color"] === undefined && attribs["data-highlight"] === undefined) return { tagName, attribs };
+      const { "data-color": _color, "data-highlight": _highlight, ...rest } = attribs;
+      return { tagName, attribs: { ...rest, ...keptColorMarks(attribs) } };
+    },
   },
   // Bilder nur als eingebettete Anhänge des Systems (siehe INLINE_ATTACHMENT_SRC); alles andere entfällt.
   exclusiveFilter: (frame) => frame.tag === "img" && !INLINE_ATTACHMENT_SRC.test(frame.attribs.src ?? ""),
@@ -209,9 +324,27 @@ export function normalizeContentId(value: string): string {
 }
 
 /**
+ * Farbiger Text in E-Mails: Vor der üblichen Behandlung des Elements wird seine Farbe als Farbgruppe gemerkt.
+ * `<font color>` (ältere Mailprogramme) wird zu einem `span`.
+ */
+const emailColorTransforms: Record<string, (tagName: string, attribs: sanitizeHtml.Attributes) => sanitizeHtml.Tag> = Object.fromEntries(
+  [...COLOR_TAGS, "mark"].map((tag) => [
+    tag,
+    (tagName: string, attribs: sanitizeHtml.Attributes): sanitizeHtml.Tag => {
+      const marks = colorMarks(tagName, attribs);
+      const name = tagName === "font" || tagName === "mark" ? "span" : tagName;
+      if (name === "span") return { tagName: name, attribs: { ...mentionSpan(false)(name, { ...attribs, "data-color": "", "data-highlight": "" }).attribs, ...marks } };
+      if (name === "td" || name === "th") return { tagName: name, attribs: { ...cellSpans(name, attribs).attribs, ...marks } };
+      return { tagName: name, attribs: marks };
+    },
+  ]),
+);
+
+/**
  * Bereinigt HTML aus einer eingegangenen E-Mail (nicht vertrauenswürdig):
  *  - nur die Positivliste der Textformatierung bleibt; Skripte, Styles, Formulare, Rahmen, Event-Handler und
- *    sämtliche `style`-Attribute (Verstecken oder Überlagern von Inhalten) entfallen;
+ *    sämtliche `style`-Attribute (Verstecken oder Überlagern von Inhalten) entfallen – von farbigem Text und
+ *    Textmarker-Markierungen bleibt nur die Farbgruppe (`data-color`, `data-highlight`, siehe MAIL_COLORS);
  *  - es werden keine entfernten Ressourcen geladen: Bilder mit fremder Adresse (auch Zählpixel) werden entfernt
  *    und – falls vorhanden – durch ihren Alternativtext ersetzt;
  *  - eingebettete Bilder (`cid:`) werden nur übernommen, wenn `resolveCid` dafür die Adresse eines gespeicherten
@@ -228,6 +361,7 @@ export function sanitizeEmailHtml(html: string, options: { resolveCid?: (content
     exclusiveFilter: (frame) => frame.tag === "img" && frame.attribs.src !== undefined && !INLINE_ATTACHMENT_SRC.test(frame.attribs.src),
     transformTags: {
       ...richTextOptions.transformTags,
+      ...emailColorTransforms,
       a: (tagName, attribs): sanitizeHtml.Tag => {
         const next: sanitizeHtml.Attributes = { ...attribs, rel: "noopener noreferrer nofollow", target: "_blank" };
         const href = (attribs.href ?? "").trim();

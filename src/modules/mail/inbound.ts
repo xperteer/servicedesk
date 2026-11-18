@@ -13,7 +13,7 @@ import { notify, usersWithFullAccess, usersWithOrganizationAccess } from "@/modu
 import { createTicketSchema } from "@/modules/tickets/schemas";
 import { addInboundCustomerMessage, addInboundForwardReply, addInboundStaffNote, addSystemNote, createTicket, MAX_TICKET_CC_EMAILS } from "@/modules/tickets/service";
 import { domainOf, fromGraphRecipient, isPublicMailDomain, normalizeAddress, parseStoredRecipients, splitDisplayName, uniqueAddresses, type MailAddress } from "./addresses";
-import { cleanSubject, formatMegabytes, isBlankHtml, limitHtml, MAX_COMMENT_HTML_CHARS, MAX_STORED_HTML_CHARS, noteHtml, parseGraphMessage, referencedContentIds, renderMailBody, type ParsedMail } from "./content";
+import { cleanSubject, formatMegabytes, isBlankHtml, limitHtml, MAX_COMMENT_HTML_CHARS, MAX_STORED_HTML_CHARS, noteHtml, parseGraphMessage, referencedContentIds, renderMailBody, replyCommentHtml, type ParsedMail } from "./content";
 import { describeMailError, GraphError, isGraphNotFound, SERVICEDESK_HEADER, type GraphDeltaItem, type GraphMailClient } from "./graph";
 import { classifyAutomaticMail, headerValue, normalizeMessageId, summarizeHeaders } from "./headers";
 import { queueAcknowledgement } from "./acknowledgement";
@@ -402,7 +402,13 @@ async function saveInboundRow(db: Db, mailbox: Mailbox, mail: ParsedMail, stored
 }
 
 /** Begrenzt das bereinigte Original („Original anzeigen“) auf die speicherbare Länge. */
-function limitStored(sanitizedHtml: string): string {
+/** Texte der bisherigen E-Mails eines Tickets – um zitierten von neuem Text zu unterscheiden (content.ts, replyCommentHtml). */
+export async function priorMailTexts(ticketId: string, exceptId?: string): Promise<string[]> {
+  const rows = await prisma.mailMessage.findMany({ where: { ticketId, ...(exceptId ? { id: { not: exceptId } } : {}) }, orderBy: { createdAt: "desc" }, take: 50, select: { bodyText: true } });
+  return rows.map((r) => r.bodyText);
+}
+
+export function limitStored(sanitizedHtml: string): string {
   return limitHtml(sanitizedHtml, MAX_STORED_HTML_CHARS, "Das Original wurde gekürzt: Die E-Mail ist zu lang, um vollständig gespeichert zu werden. Die vollständige Nachricht liegt im Postfach.");
 }
 
@@ -598,7 +604,8 @@ export async function acceptMail(
     const split = forward && target.kind !== "forwardNote" ? parseForwardedHtml(fullHtml) : null;
     if (forward && target.kind !== "forwardNote" && !split) logger.warn({ graphId: mail.graphId }, "Weiterleitung ließ sich beim Übernehmen nicht mehr aufteilen; die ganze E-Mail wird Kundennachricht");
     // Antworten: nur der neue Teil (ohne zitierten Verlauf). Neue Tickets: die ganze Nachricht – sie ist der einzige Kontext.
-    let commentHtml = split ? split.originalHtml : forward || target.kind === "newTicket" || !uniqueHtml || isBlankHtml(uniqueHtml) ? fullHtml : uniqueHtml;
+    // Hat der Absender farbig in den zitierten Text hineingeschrieben, bleibt die ganze E-Mail – sonst fehlten seine Antworten.
+    let commentHtml = split ? split.originalHtml : forward || target.kind === "newTicket" ? fullHtml : replyCommentHtml(fullHtml, uniqueHtml, await priorMailTexts(target.ticketId, options.existing?.id));
     commentHtml = limitHtml(commentHtml, MAX_COMMENT_HTML_CHARS, "Die Nachricht wurde gekürzt: Die E-Mail ist sehr lang. Das vollständige Original finden Sie über „Original anzeigen“.");
     if (isBlankHtml(commentHtml)) commentHtml = `${noteHtml("(Die E-Mail enthält keinen Text.)")}${commentHtml}`;
     for (const note of [...prepared.notes, ...(options.extraNotes ?? [])]) commentHtml += noteHtml(note);
