@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { sanitizeRichText, replaceInlineImages } from "@/lib/html";
 import { fillSignaturePlaceholders, SIGNATURE_LOGO_MARKER } from "@/lib/signature-placeholders";
-import { SIGNATURE_END, SIGNATURE_LOGO_CID, SIGNATURE_START, styleMailSignatures } from "./signature-style";
+import { BRAND_HEADER_MARKER, SIGNATURE_END, SIGNATURE_LOGO_CID, SIGNATURE_START, styleMailSignatures, withBrandHeader } from "./signature-style";
 
 const TEMPLATE =
   "<p>Mit freundlichen Grüßen</p><p><strong>{{agent.name}}</strong><br>{{agent.title}} | xperteer GmbH</p><p>{{logo}}</p>" +
@@ -92,5 +92,23 @@ describe("Gestaltung der Signatur beim Versand", () => {
     const hostile = `<p>a</p><div>${SIGNATURE_START}<p style="position:fixed">x<img src="https://boese.example/p.png"><script>alert(1)</script><a href="javascript:alert(1)" onclick="x()">l</a></p>${SIGNATURE_END}</div>`;
     const { html } = styleMailSignatures(hostile, { logoAvailable: true });
     expect(html).not.toMatch(/position:fixed|boese\.example|<script|javascript:|onclick/);
+  });
+
+  it("stellt automatischen E-Mails den Kopf mit Logo und „ServiceDesk“ voran – nur am Anfang, nie in Zitaten", () => {
+    const body = sanitizeRichText(withBrandHeader("<p>Guten Tag,</p><p>wir haben Ihr Anliegen aufgenommen.</p>"));
+    expect(body.startsWith(BRAND_HEADER_MARKER)).toBe(true);
+    expect(withBrandHeader(body)).toBe(body);
+    const { html, usesLogo } = styleMailSignatures(body, { logoAvailable: true });
+    expect(usesLogo).toBe(true);
+    expect(html).toMatch(/^<table role="presentation"[^>]*>.*<img src="cid:sd-signature-logo" alt="xperteer"[^>]*>.*>ServiceDesk<\/span>.*<\/table><p>Guten Tag,<\/p>/);
+    expect(html).not.toContain("data-type");
+
+    const noFile = styleMailSignatures(body, { logoAvailable: false });
+    expect(noFile.usesLogo).toBe(false);
+    expect(noFile.html).toContain(">XPERTEER</span>");
+    expect(noFile.html).not.toContain("<img");
+
+    const quoted = styleMailSignatures(`<p>Antwort</p><blockquote>${body}</blockquote>`, { logoAvailable: true });
+    expect(quoted).toEqual({ html: "<p>Antwort</p><blockquote><p>Guten Tag,</p><p>wir haben Ihr Anliegen aufgenommen.</p></blockquote>", usesLogo: false });
   });
 });

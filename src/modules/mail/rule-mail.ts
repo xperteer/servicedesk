@@ -1,4 +1,5 @@
 import type { Prisma } from "@/generated/prisma/client";
+import { withBrandHeader } from "./signature-style";
 import type { Ctx } from "@/lib/context";
 import { sanitizeRichText } from "@/lib/html";
 import type { Lang } from "@/lib/language";
@@ -71,7 +72,7 @@ export async function queueRuleMail(
     commentId: comment.id,
     recipients: { to: [to], cc: [] },
     subject: await outboundSubject(tx, input.ticket, language),
-    bodyHtml: composeMailHtml(comment.bodyHtml, renderSignature(signatureFor(mailbox, language), await signatureAgent(tx, agent)), portalLink),
+    bodyHtml: withBrandHeader(composeMailHtml(comment.bodyHtml, renderSignature(signatureFor(mailbox, language), await signatureAgent(tx, agent)), portalLink)),
     hasAttachments: false,
     now: input.now,
   });

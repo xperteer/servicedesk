@@ -19,6 +19,17 @@ import { SIGNATURE_LOGO_MARKER } from "@/lib/signature-placeholders";
 export const SIGNATURE_START = '<span data-type="sd-signature"></span>';
 export const SIGNATURE_END = '<span data-type="sd-signature-end"></span>';
 
+/**
+ * Kopf automatischer E-Mails an Kunden (Eingangsbestätigung, Lösungsmeldung, Umfrage, Erinnerung einer Regel): Die
+ * Markierung steht am Anfang des gespeicherten Inhalts; der Versand setzt dort Logo und „ServiceDesk“ ein.
+ */
+export const BRAND_HEADER_MARKER = '<span data-type="sd-brand"></span>';
+
+/** Stellt einer automatischen E-Mail den Kopf mit Logo voran (im Ticket unsichtbar). */
+export function withBrandHeader(fragmentHtml: string): string {
+  return fragmentHtml.includes(BRAND_HEADER_MARKER) ? fragmentHtml : BRAND_HEADER_MARKER + fragmentHtml;
+}
+
 export const SIGNATURE_LOGO_CID = "sd-signature-logo";
 const LOGO_FILE = path.join("public", "brand", "xperteer-logo-mail.png");
 /** Anzeigegröße des Logos (Seitenverhältnis 5 : 1). */
@@ -102,14 +113,30 @@ function styleSignature(inner: string, logoAvailable: boolean): { html: string; 
   return { html, usesLogo };
 }
 
+/** Kopf automatischer E-Mails: Logo (ohne Datei der Schriftzug „xperteer“), daneben „ServiceDesk“, darunter eine feine Linie. */
+function brandHeader(logoAvailable: boolean): string {
+  const mark = logoAvailable
+    ? `<img src="cid:${SIGNATURE_LOGO_CID}" alt="xperteer" width="150" height="30" style="display:block;border:0;outline:none;width:150px;height:30px">`
+    : `<span style="font-family:${FONT};font-size:15pt;font-weight:700;letter-spacing:2px;color:${NAVY}">XPERTEER</span>`;
+  return (
+    `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;margin:0 0 18px 0"><tr><td style="padding:0 0 12px 0;border-bottom:1px solid #e1e5ea">` +
+    `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse"><tr>` +
+    `<td style="padding:0;vertical-align:middle">${mark}</td>` +
+    `<td style="padding:0 0 0 12px;vertical-align:middle"><span style="display:inline-block;border-left:1px solid #c9d0da;padding:2px 0 2px 12px;font-family:${FONT};font-size:13pt;font-weight:600;color:${NAVY}">ServiceDesk</span></td>` +
+    `</tr></table></td></tr></table>`
+  );
+}
+
 /**
  * Gestaltet jede markierte Signatur im Inhalt einer ausgehenden E-Mail (in Weiterleitungen können zitierte eigene
  * Antworten weitere enthalten). Inhalte ohne Markierung bleiben unverändert.
  */
 export function styleMailSignatures(fragmentHtml: string, options: { logoAvailable: boolean }): { html: string; usesLogo: boolean } {
-  let out = "";
+  // Kopf automatischer E-Mails: nur ganz am Anfang des Inhalts (nicht in zitierten Nachrichten).
+  const branded = fragmentHtml.startsWith(BRAND_HEADER_MARKER);
+  let out = branded ? brandHeader(options.logoAvailable) : "";
   let rest = fragmentHtml;
-  let usesLogo = false;
+  let usesLogo = branded && options.logoAvailable;
   for (;;) {
     const start = rest.indexOf(SIGNATURE_START);
     const end = start < 0 ? -1 : rest.indexOf(SIGNATURE_END, start + SIGNATURE_START.length);
@@ -120,7 +147,7 @@ export function styleMailSignatures(fragmentHtml: string, options: { logoAvailab
     rest = rest.slice(end + SIGNATURE_END.length);
   }
   // Übrig gebliebene Markierungen (unvollständiges Paar, Logo außerhalb einer Signatur) haben in der E-Mail nichts verloren.
-  const html = (out + rest).split(SIGNATURE_START).join("").split(SIGNATURE_END).join("").split(SIGNATURE_LOGO_MARKER).join("");
+  const html = (out + rest).split(BRAND_HEADER_MARKER).join("").split(SIGNATURE_START).join("").split(SIGNATURE_END).join("").split(SIGNATURE_LOGO_MARKER).join("");
   return { html, usesLogo };
 }
 

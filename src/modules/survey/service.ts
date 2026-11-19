@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { withBrandHeader } from "@/modules/mail/signature-style";
 import type { Prisma, SatisfactionSurvey } from "@/generated/prisma/client";
 import { systemCtx, type Ctx } from "@/lib/context";
 import { inTransaction, prisma, type Db } from "@/lib/db";
@@ -197,7 +198,7 @@ export async function queueSurveyForSolvedTicket(ticketId: string, now = new Dat
         commentId: comment.id,
         recipients: { to: [to], cc: [] },
         subject: surveySubject(ticket, variant.language),
-        bodyHtml: composeMailHtml(comment.bodyHtml, renderSignature(signatureFor(mailbox, variant.language), await signatureAgent(tx, signer))),
+        bodyHtml: withBrandHeader(composeMailHtml(comment.bodyHtml, renderSignature(signatureFor(mailbox, variant.language), await signatureAgent(tx, signer)))),
         hasAttachments: false,
         now,
         isSurvey: true,
