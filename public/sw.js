@@ -25,8 +25,10 @@ self.addEventListener("push", (event) => {
     body: typeof data.body === "string" ? data.body : "",
     tag: typeof data.tag === "string" ? data.tag : undefined,
     renotify: typeof data.tag === "string",
-    icon: "/icons/icon-192.png",
-    badge: "/icons/icon-192.png",
+    // Symbol der Mitteilung: xperteer-Logo mit „ServiceDesk“. Abzeichen (Android-Statusleiste): einfarbig, sonst
+    // zeigt Android nur ein weißes Quadrat.
+    icon: "/icons/notification.png",
+    badge: "/icons/notification-badge.png",
     lang: "de",
     data: { url: typeof data.url === "string" ? data.url : "/tickets" },
   };
