@@ -214,7 +214,7 @@ function keptColorMarks(attribs: sanitizeHtml.Attributes): sanitizeHtml.Attribut
   return marks;
 }
 
-const SYSTEM_SPAN_TYPES = new Set(["sd-signature", "sd-signature-end", "sd-logo"]);
+const SYSTEM_SPAN_TYPES = new Set(["sd-signature", "sd-signature-end", "sd-logo", "sd-brand"]);
 
 /** Kennung eines Benutzers in einer Erwähnung (cuid). */
 const MENTION_ID = /^[a-z0-9]{8,40}$/;

@@ -91,7 +91,8 @@ describe("Eingangsbestätigung", () => {
     ]);
     const comment = timeline.comments[1]!;
     expect(comment.mail).toMatchObject({ direction: "OUTBOUND", acknowledgement: true, status: "QUEUED", messageId: ack!.id });
-    expect(comment.bodyHtml).toBe(ack!.bodyHtml);
+    // Die E-Mail trägt zusätzlich die Markierung für den Logo-Kopf; im Ticket steht der Text ohne.
+    expect(ack!.bodyHtml).toBe(`<span data-type="sd-brand"></span>${comment.bodyHtml}`);
     // Der Standardtext steht nicht im Suchindex.
     expect(await prisma.searchDocument.count({ where: { sourceId: comment.id } })).toBe(0);
     expect(await prisma.auditLog.count({ where: { action: "mail.acknowledge", entityId: ack!.id, actorType: "WORKER" } })).toBe(1);

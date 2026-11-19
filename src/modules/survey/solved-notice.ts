@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { withBrandHeader } from "@/modules/mail/signature-style";
 import type { Prisma } from "@/generated/prisma/client";
 import { systemCtx, type Ctx } from "@/lib/context";
 import { inTransaction, prisma } from "@/lib/db";
@@ -183,7 +184,7 @@ export async function queueSolvedNotice(ticketId: string, by: string | undefined
       commentId: comment.id,
       recipients: { to: [to], cc: [] },
       subject: solvedNoticeSubject(ticket, variant.language),
-      bodyHtml: composeMailHtml(comment.bodyHtml, renderSignature(signatureFor(mailbox, variant.language), await signatureAgent(tx, signer))),
+      bodyHtml: withBrandHeader(composeMailHtml(comment.bodyHtml, renderSignature(signatureFor(mailbox, variant.language), await signatureAgent(tx, signer)))),
       hasAttachments: false,
       now,
     });

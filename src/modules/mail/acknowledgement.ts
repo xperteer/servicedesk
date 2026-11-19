@@ -1,4 +1,5 @@
 import type { Prisma } from "@/generated/prisma/client";
+import { withBrandHeader } from "./signature-style";
 import type { Ctx } from "@/lib/context";
 import { env } from "@/lib/env";
 import { ValidationError } from "@/lib/errors";
@@ -156,7 +157,8 @@ export async function queueAcknowledgement(
     commentId: comment.id,
     recipients: { to: [to], cc: [] },
     subject: await outboundSubject(tx, input.ticket, variant.language),
-    bodyHtml: comment.bodyHtml,
+    // Mit Logo-Kopf (signature-style.ts); im Ticket steht die Bestätigung ohne.
+    bodyHtml: withBrandHeader(comment.bodyHtml),
     hasAttachments: false,
     now: at,
     isAcknowledgement: true,
