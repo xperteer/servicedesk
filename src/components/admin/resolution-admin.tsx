@@ -326,7 +326,7 @@ function NoticeEditor({ settings }: { settings: SolvedNoticeSettingsView }) {
               }
             />
           </div>
-          <p className="mt-1.5 text-[12px] text-ink-3">Danach folgt die Signatur des Postfachs (im Namen des Bearbeiters). Ist keine Lösung erfasst oder wird sie nicht mitgesendet, entfällt der Absatz mit „Lösung“.</p>
+          <p className="mt-1.5 text-[12px] text-ink-3">Danach folgen automatisch die Grußformel „Mit freundlichen Grüßen – Ihr xperteer Support“ und der Fuß mit den Pflichtangaben; oben steht der Kopf mit Logo. „Ansprechpartner“ ergibt „Frau Schaaf“, wenn die Anrede bekannt ist, sonst Vor- und Nachname. Ist keine Lösung erfasst oder wird sie nicht mitgesendet, entfällt der Absatz mit „Lösung“.</p>
           <div className="mt-3 flex items-center gap-2">
             <Button variant="primary" disabled={!dirty || empty || update.isPending} onClick={save}>
               {update.isPending ? "Wird gespeichert …" : "Text speichern"}

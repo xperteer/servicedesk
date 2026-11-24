@@ -173,7 +173,7 @@ function SurveyEditor({ settings }: { settings: SurveySettingsDto }) {
               }
             />
           </div>
-          <p className="mt-1.5 text-[12px] text-ink-3">Einleitung der E-Mail. Darunter folgen automatisch die drei Bewertungslinks und der Hinweis „automatisch gesendet“, danach die Signatur des Postfachs (im Namen des Bearbeiters).</p>
+          <p className="mt-1.5 text-[12px] text-ink-3">Einleitung der E-Mail. Darunter folgen automatisch die drei Bewertungslinks und der Hinweis „automatisch gesendet“, danach die Grußformel „Ihr xperteer Support“ und der Fuß mit den Pflichtangaben.</p>
           {!settings.bodyHtml ? <p className="mt-1 text-[12px] text-ink-3">Im Editor steht ein Vorschlag. Er wird mit „Text speichern“ oder beim Einschalten übernommen.</p> : null}
           <ErrorNote error={update.error} className="mt-2" />
           <div className="mt-3 flex items-center gap-2">

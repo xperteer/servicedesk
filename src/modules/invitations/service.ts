@@ -1,8 +1,10 @@
 import type { Ctx } from "@/lib/context";
+import { addressName } from "@/lib/greeting";
+import { mailButton, mailParagraph } from "@/lib/mail-brand";
+import { framedSystemMail } from "@/modules/mail/system-mail";
 import { prisma } from "@/lib/db";
 import { env } from "@/lib/env";
 import { ConflictError, NotFoundError } from "@/lib/errors";
-import { escapeHtml } from "@/lib/html";
 import { effectiveLanguage, type Lang } from "@/lib/language";
 import { logger } from "@/lib/logger";
 import { portalHref } from "@/lib/portal-host";
@@ -33,9 +35,9 @@ function assertMail(): void {
   if (!invitationsAvailable()) throw new ConflictError("Einladungen werden über das Support-Postfach gesendet – die E-Mail-Anbindung ist nicht eingerichtet (Verwaltung → E-Mail).");
 }
 
-const p = (text: string, style = "font:15px/1.5 sans-serif;margin:0 0 14px") => `<p style="${style}">${escapeHtml(text)}</p>`;
-const button = (href: string, label: string) =>
-  `<p style="margin:0 0 18px"><a href="${escapeHtml(href)}" style="display:inline-block;background:#0b5cad;color:#fff;font:600 15px sans-serif;padding:12px 22px;border-radius:999px;text-decoration:none">${escapeHtml(label)}</a></p>`;
+// Bausteine des gemeinsamen Erscheinungsbilds (lib/mail-brand.ts); Rahmen, Logo und Fuß setzt der Versand.
+const p = (text: string, kind: "body" | "small" = "body", marginBottom = 14) => mailParagraph(text, kind, marginBottom);
+const button = mailButton;
 
 export function staffInviteContent(input: { name: string; inviter: string; url: string; email: string }): { subject: string; bodyHtml: string } {
   return {
@@ -44,8 +46,8 @@ export function staffInviteContent(input: { name: string; inviter: string; url: 
       p(`Hallo ${input.name},`),
       p(`${input.inviter} hat Sie zum xperteer ServiceDesk eingeladen. Dort bearbeiten Sie Tickets, Zeiten und Kunden.`),
       button(input.url, "ServiceDesk öffnen"),
-      p(`Melden Sie sich mit „Mit Microsoft anmelden“ und Ihrem Microsoft-365-Konto ${input.email} an – ein eigenes Passwort gibt es nicht.`, "font:14px/1.5 sans-serif;margin:0 0 10px;color:#555"),
-      p(`Adresse: ${input.url}`, "font:13px/1.5 sans-serif;margin:0;color:#777"),
+      p(`Melden Sie sich mit „Mit Microsoft anmelden“ und Ihrem Microsoft-365-Konto ${input.email} an – ein eigenes Passwort gibt es nicht.`, "small", 8),
+      p(`Adresse: ${input.url}`, "small", 0),
     ].join(""),
   };
 }
@@ -80,8 +82,8 @@ export function portalInviteContent(input: { name: string; inviter: string; link
       p(t.intro(input.inviter)),
       p(t.features),
       button(input.link, t.button),
-      p(t.validity, "font:13px/1.5 sans-serif;margin:0 0 6px;color:#555"),
-      p(t.later(input.portalUrl), "font:13px/1.5 sans-serif;margin:0;color:#777"),
+      p(t.validity, "small", 6),
+      p(t.later(input.portalUrl), "small", 0),
     ].join(""),
   };
 }
@@ -97,7 +99,7 @@ export async function inviteUser(ctx: Ctx, userId: string) {
   const url = env().APP_URL.replace(/\/+$/, "");
   const content = staffInviteContent({ name: user.name, inviter: actor.name, url, email: user.email });
   try {
-    await graphClient().sendMail({ to: user.email, subject: content.subject, bodyHtml: content.bodyHtml }, `invite:user:${user.id}`, [AUTO_RESPONSE_SUPPRESS_HEADER]);
+    await graphClient().sendMail({ to: user.email, subject: content.subject, ...(await framedSystemMail(content.bodyHtml)) }, `invite:user:${user.id}`, [AUTO_RESPONSE_SUPPRESS_HEADER]);
   } catch (err) {
     logger.error({ err, userId }, "Einladung an Mitarbeiter nicht gesendet");
     throw new ConflictError("Die Einladung konnte nicht gesendet werden. Bitte später erneut versuchen (Verwaltung → E-Mail zeigt den Zustand des Postfachs).");
@@ -127,9 +129,9 @@ export async function invitePortalContact(ctx: Ctx, contactId: string) {
   const home = portalHref("/", portal.pathPrefix);
   const { row, link } = await issueLoginCode(contact.id, PORTAL_INVITE_TTL_MS, home, ctx.ip, { withCode: false });
   const language = effectiveLanguage(contact.language, contact.organization.defaultLanguage);
-  const content = portalInviteContent({ name: contactDisplayName(contact), inviter: actor.name, link, portalUrl: new URL(home, portal.origin).toString().replace(/\/$/, ""), language });
+  const content = portalInviteContent({ name: addressName(contact, language) || contactDisplayName(contact), inviter: actor.name, link, portalUrl: new URL(home, portal.origin).toString().replace(/\/$/, ""), language });
   try {
-    await graphClient().sendMail({ to: contact.email, subject: content.subject, bodyHtml: content.bodyHtml }, `invite:contact:${row.id}`, [AUTO_RESPONSE_SUPPRESS_HEADER]);
+    await graphClient().sendMail({ to: contact.email, subject: content.subject, ...(await framedSystemMail(content.bodyHtml)) }, `invite:contact:${row.id}`, [AUTO_RESPONSE_SUPPRESS_HEADER]);
   } catch (err) {
     logger.error({ err, contactId }, "Einladung zum Kundenportal nicht gesendet");
     await prisma.portalLoginCode.delete({ where: { id: row.id } }).catch(() => undefined);

@@ -1,4 +1,5 @@
 import type { Prisma } from "@/generated/prisma/client";
+import { addressName } from "@/lib/greeting";
 import { withBrandHeader } from "./signature-style";
 import type { Ctx } from "@/lib/context";
 import { env } from "@/lib/env";
@@ -141,13 +142,13 @@ export async function queueAcknowledgement(
     return { queued: false, reason: "recent" };
   }
 
-  const contact = input.contactId ? await tx.contact.findUnique({ where: { id: input.contactId }, select: { firstName: true, lastName: true } }) : null;
-  const contactName = contact ? [contact.firstName, contact.lastName].filter(Boolean).join(" ") : null;
+  const contact = input.contactId ? await tx.contact.findUnique({ where: { id: input.contactId }, select: { salutation: true, firstName: true, lastName: true } }) : null;
   // Antwortzeit-Versprechen aus der SLA-Richtlinie des Tickets (Reaktionsfrist der Priorität, Geschäftszeiten).
   const slaTicket = await tx.ticket.findUnique({ where: { id: input.ticket.id }, select: { priority: true, slaPolicy: { include: { targets: true } } } });
   // Sprache des Absenders (Ansprechpartner, sonst Standard des Kunden). Ohne englische Fassung bleibt die ganze
   // Bestätigung deutsch – auch Betreff-Präfix und Antwortzeit-Versprechen.
   const variant = pickVariant(mailbox.acknowledgementHtml, mailbox.acknowledgementHtmlEn, await contactLanguage(tx, input.contactId, input.ticket.organizationId));
+  const contactName = contact ? addressName(contact, variant.language) : null;
   const sla = slaPromise(slaTicket?.slaPolicy, slaTicket?.priority ?? "NORMAL", variant.language);
   const bodyHtml = renderAcknowledgement(variant.text, { ticketReference: ticketReference(input.ticket.number), ticketSubject: input.ticket.subject, contactName, sla });
   const comment = await addAcknowledgementComment(tx, input.ticket, bodyHtml, at);

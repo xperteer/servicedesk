@@ -1,4 +1,6 @@
 import { randomBytes } from "node:crypto";
+import { addressName } from "@/lib/greeting";
+import { TEAM_CLOSING_HTML } from "@/lib/mail-brand";
 import { withBrandHeader } from "@/modules/mail/signature-style";
 import type { Prisma, SatisfactionSurvey } from "@/generated/prisma/client";
 import { systemCtx, type Ctx } from "@/lib/context";
@@ -12,7 +14,7 @@ import { audit } from "@/modules/audit/audit";
 import { assertCan } from "@/modules/auth/permissions";
 import { emit } from "@/modules/events/outbox";
 import { ticketReference } from "@/modules/mail/acknowledgement";
-import { composeMailHtml, insertOutboundMessage, renderSignature, signatureAgent, signatureFor } from "@/modules/mail/compose";
+import { composeMailHtml, insertOutboundMessage } from "@/modules/mail/compose";
 import { ensureMailbox, mailConfig } from "@/modules/mail/mailbox";
 import { ticketToken } from "@/modules/mail/subject";
 import { assigneeOrAdmins, notify } from "@/modules/notifications/service";
@@ -148,7 +150,7 @@ const ticketFactsSelect = {
   lastCustomerMessageAt: true,
   lastAgentReplyAt: true,
   organization: { select: { isActive: true, surveyOptOut: true, defaultLanguage: true } },
-  contact: { select: { id: true, firstName: true, lastName: true, email: true, isActive: true, language: true } },
+  contact: { select: { id: true, salutation: true, firstName: true, lastName: true, email: true, isActive: true, language: true } },
   assignee: { select: { name: true, email: true } },
   survey: { select: { id: true } },
 } satisfies Prisma.TicketSelect;
@@ -184,21 +186,20 @@ export async function queueSurveyForSolvedTicket(ticketId: string, now = new Dat
       const survey = await tx.satisfactionSurvey.create({
         data: { ticketId: ticket.id, organizationId: ticket.organizationId, contactId: contact.id, channel: "EMAIL", sentAt: now, expiresAt: surveyExpiry(now) },
       });
-      const contactName = [contact.firstName, contact.lastName].filter(Boolean).join(" ");
       // Sprache des Ansprechpartners; ohne englische Fassung bleibt die ganze Umfrage deutsch (Betreff, Links, Hinweis).
       const variant = pickVariant(settings.bodyHtml ?? DEFAULT_SURVEY_HTML, settings.bodyHtmlEn, effectiveLanguage(contact.language, ticket.organization.defaultLanguage));
+      const contactName = addressName(contact, variant.language);
       const bodyHtml = renderSurveyHtml(variant.text, { ticketReference: ticketReference(ticket.number), ticketSubject: ticket.subject, contactName }, surveyPageBase(), variant.language);
       const comment = await addAcknowledgementComment(tx, ticket, bodyHtml, now, "der Zufriedenheitsumfrage");
       await tx.satisfactionSurvey.update({ where: { id: survey.id }, data: { commentId: comment.id } });
-      // Signatur wie bei Antworten – im Namen des Bearbeiters, sonst des Postfachs.
-      const signer = ticket.assignee ?? { name: mailbox.displayName ?? "xperteer Support", email: mailbox.address };
+      // Automatische E-Mail: einheitliche Grußformel des Teams statt der Signatur einer Person.
       const message = await insertOutboundMessage(tx, {
         mailbox,
         ticket,
         commentId: comment.id,
         recipients: { to: [to], cc: [] },
         subject: surveySubject(ticket, variant.language),
-        bodyHtml: withBrandHeader(composeMailHtml(comment.bodyHtml, renderSignature(signatureFor(mailbox, variant.language), await signatureAgent(tx, signer)))),
+        bodyHtml: withBrandHeader(composeMailHtml(comment.bodyHtml + TEAM_CLOSING_HTML[variant.language], "")),
         hasAttachments: false,
         now,
         isSurvey: true,

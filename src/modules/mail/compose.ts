@@ -6,6 +6,7 @@ import { prisma, type Db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { MailDisabledError, NotFoundError, ValidationError } from "@/lib/errors";
 import { htmlToText, replaceInlineImages, sanitizeRichText } from "@/lib/html";
+import { mailDocument } from "@/lib/mail-brand";
 import { fillSignaturePlaceholders, type SignatureAgent } from "@/lib/signature-placeholders";
 import { detectLanguage, effectiveLanguage, languageSource, pickVariant, type Lang } from "@/lib/language";
 import { assertCan, orgScopeWhere } from "@/modules/auth/permissions";
@@ -83,15 +84,18 @@ export function signatureBlock(signature: string): string {
   return signature ? `<div>${SIGNATURE_START}${signature}${SIGNATURE_END}</div>` : "";
 }
 
-/** Inhalt der E-Mail: die öffentliche Antwort, darunter die Signatur. Eingebettete Bilder des Systems werden durch ihren Alternativtext ersetzt. */
-export function composeMailHtml(commentHtml: string, signature: string, footerHtml = ""): string {
+/**
+ * Inhalt der E-Mail: die öffentliche Antwort, ein optionaler Hinweis (z. B. der Link ins Kundenportal) und darunter
+ * die Signatur – sie schließt die E-Mail ab. Eingebettete Bilder des Systems werden durch ihren Alternativtext ersetzt.
+ */
+export function composeMailHtml(commentHtml: string, signature: string, noteHtml = ""): string {
   const body = replaceInlineImages(commentHtml);
-  return sanitizeRichText(`${signature ? `${body}<br>${signatureBlock(signature)}` : body}${footerHtml ? `<br>${footerHtml}` : ""}`);
+  return sanitizeRichText(`${body}${noteHtml}${signature ? `<br>${signatureBlock(signature)}` : ""}`);
 }
 
 /** Vollständiges HTML-Dokument für den Versand (der gespeicherte Inhalt ist das Fragment im `body`). */
 export function wrapMailDocument(fragmentHtml: string): string {
-  return `<!DOCTYPE html><html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"></head><body style="font-family:Segoe UI,Arial,sans-serif;font-size:11pt;color:#1f2933">${fragmentHtml}</body></html>`;
+  return mailDocument(fragmentHtml);
 }
 
 /**

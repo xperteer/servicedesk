@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { addressName } from "@/lib/greeting";
+import { TEAM_CLOSING_HTML } from "@/lib/mail-brand";
 import { withBrandHeader } from "@/modules/mail/signature-style";
 import type { Prisma } from "@/generated/prisma/client";
 import { systemCtx, type Ctx } from "@/lib/context";
@@ -10,7 +12,7 @@ import { audit } from "@/modules/audit/audit";
 import { assertCan } from "@/modules/auth/permissions";
 import { emit } from "@/modules/events/outbox";
 import { ticketReference } from "@/modules/mail/acknowledgement";
-import { composeMailHtml, insertOutboundMessage, renderSignature, signatureAgent, signatureFor } from "@/modules/mail/compose";
+import { composeMailHtml, insertOutboundMessage } from "@/modules/mail/compose";
 import { ensureMailbox, mailConfig } from "@/modules/mail/mailbox";
 import { ticketToken } from "@/modules/mail/subject";
 import { addAcknowledgementComment } from "@/modules/tickets/service";
@@ -155,7 +157,7 @@ export async function queueSolvedNotice(ticketId: string, by: string | undefined
         lastCustomerMessageAt: true,
         lastAgentReplyAt: true,
         organization: { select: { isActive: true, defaultLanguage: true } },
-        contact: { select: { id: true, firstName: true, lastName: true, email: true, isActive: true, language: true } },
+        contact: { select: { id: true, salutation: true, firstName: true, lastName: true, email: true, isActive: true, language: true } },
         assignee: { select: { name: true, email: true } },
       },
     });
@@ -173,18 +175,18 @@ export async function queueSolvedNotice(ticketId: string, by: string | undefined
     const variant = pickVariant(settings.bodyHtml ?? DEFAULT_SOLVED_NOTICE_HTML, settings.bodyHtmlEn, effectiveLanguage(contact.language, ticket.organization.defaultLanguage));
     const bodyHtml = renderSolvedNoticeHtml(
       variant.text,
-      { ticketReference: ticketReference(ticket.number), ticketSubject: ticket.subject, contactName: [contact.firstName, contact.lastName].filter(Boolean).join(" "), resolution: settings.includeResolution ? ticket.resolution : null },
+      { ticketReference: ticketReference(ticket.number), ticketSubject: ticket.subject, contactName: addressName(contact, variant.language), resolution: settings.includeResolution ? ticket.resolution : null },
       variant.language,
     );
     const comment = await addAcknowledgementComment(tx, ticket, bodyHtml, now, "der Lösungsmeldung");
-    const signer = ticket.assignee ?? { name: mailbox.displayName ?? "xperteer Support", email: mailbox.address };
     const message = await insertOutboundMessage(tx, {
       mailbox,
       ticket,
       commentId: comment.id,
       recipients: { to: [to], cc: [] },
       subject: solvedNoticeSubject(ticket, variant.language),
-      bodyHtml: withBrandHeader(composeMailHtml(comment.bodyHtml, renderSignature(signatureFor(mailbox, variant.language), await signatureAgent(tx, signer)))),
+      // Automatische E-Mail: Sie kommt vom Team (einheitliche Grußformel), nicht mit der Signatur einer Person.
+      bodyHtml: withBrandHeader(composeMailHtml(comment.bodyHtml + TEAM_CLOSING_HTML[variant.language], "")),
       hasAttachments: false,
       now,
     });

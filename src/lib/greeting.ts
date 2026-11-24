@@ -26,6 +26,18 @@ export function greetingText(person: GreetingPerson, language: Lang = "DE"): str
   return `${hello},`;
 }
 
+/**
+ * Name für die Anrede in automatischen E-Mails (Platzhalter „Ansprechpartner“): „Frau Schaaf“, wenn die Anrede
+ * bekannt ist, sonst „Katharina Schaaf“. Die Vorlage „Guten Tag {{contact.name}},“ ergibt so überall dieselbe Form
+ * wie die Antworten der Mitarbeiter.
+ */
+export function addressName(person: GreetingPerson, language: Lang = "DE"): string {
+  const first = person?.firstName?.trim();
+  const last = person?.lastName?.trim();
+  if (person?.salutation && last) return `${language === "EN" ? (person.salutation === "MR" ? "Mr" : "Ms") : SALUTATION_LABEL[person.salutation]} ${last}`;
+  return [first, last].filter(Boolean).join(" ");
+}
+
 const escape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 /** Inhalt des Editors: Anrede, darunter eine leere Zeile für den Text. */
