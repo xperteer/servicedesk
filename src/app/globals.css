@@ -541,3 +541,136 @@
     animation: sd-arrive-glow 4s linear both;
   }
 }
+
+/* ───────────────────────────── Anmeldeseite der Mitarbeiter ─────────────────────────────
+   Zwei Flächen im Erscheinungsbild von xperteer: links die Marke auf dem Dunkelblau des Logos – die drei Balken sind
+   dem „E“ des Schriftzugs entlehnt und laufen wie im Logo von Dunkelblau nach Hellblau –, rechts die Anmeldung auf
+   der Fläche des gewählten Designs (hell/dunkel). Auf schmalen Bildschirmen wird die Marke zum Kopfband. */
+.login {
+  display: grid;
+  min-height: 100dvh;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  background: var(--surface);
+}
+.login-brand {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 40px;
+  padding: 44px 52px;
+  color: #ffffff;
+  background: linear-gradient(155deg, #222b68 0%, #2f3a81 52%, #2c4f9d 100%);
+}
+.login-bars {
+  position: absolute;
+  right: -4%;
+  bottom: 21%;
+  width: 58%;
+  display: grid;
+  gap: clamp(20px, 3.4vh, 36px);
+  pointer-events: none;
+}
+.login-bars span {
+  display: block;
+  height: clamp(9px, 1.5vh, 15px);
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(0, 137, 211, 0) 0%, rgba(0, 137, 211, 0.5) 42%, #1ea7ea 100%);
+}
+.login-claim {
+  position: relative;
+  max-width: 30rem;
+}
+.login-claim h1 {
+  font-size: clamp(38px, 4.4vw, 60px);
+  line-height: 1.04;
+  font-weight: 300;
+  letter-spacing: -0.015em;
+}
+.login-claim p {
+  margin-top: 16px;
+  font-size: 16px;
+  line-height: 1.55;
+  color: rgba(255, 255, 255, 0.8);
+}
+.login-foot {
+  position: relative;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.62);
+}
+.login-form {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 24px;
+}
+.login-card {
+  width: 100%;
+  max-width: 360px;
+}
+.login-card h2 {
+  font-size: 24px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.login-ms {
+  display: flex;
+  height: 46px;
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  border-radius: 8px;
+  background: #0089d3;
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 600;
+  transition: background-color 0.15s;
+}
+.login-ms:hover {
+  background: #0078ba;
+}
+.login-ms:focus-visible {
+  outline: 2px solid #0089d3;
+  outline-offset: 3px;
+}
+.login-ms-mark {
+  display: flex;
+  height: 26px;
+  width: 26px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  background: #ffffff;
+}
+@media (max-width: 900px) {
+  .login {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+  .login-brand {
+    gap: 22px;
+    padding: 26px 24px 28px;
+  }
+  .login-bars {
+    bottom: 22px;
+    width: 46%;
+    gap: 12px;
+  }
+  .login-bars span {
+    height: 7px;
+  }
+  .login-claim h1 {
+    font-size: 32px;
+  }
+  .login-claim p,
+  .login-foot {
+    display: none;
+  }
+  .login-form {
+    align-items: flex-start;
+    padding: 36px 24px;
+  }
+}
