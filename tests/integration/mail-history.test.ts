@@ -49,7 +49,7 @@ describe("Bisheriger Verlauf in Antworten per E-Mail", () => {
     const body = await lastOutboundBody();
     const history = body.indexOf("data-servicedesk-history");
     expect(history).toBeGreaterThan(body.indexOf("Zweite Antwort"));
-    expect(body).toContain(`Bisheriger Verlauf zu Ticket #${ticket.number}`);
+    expect(body).toContain(`Bisheriger Verlauf zu Ticket SD-${ticket.number}`);
     expect(body.slice(history)).toContain("Erste Antwort: bitte Druckertreiber prüfen.");
     expect(body.slice(history)).toContain("Das Layout ist verschoben.");
     expect(body.slice(history)).toContain("Anna Albrecht");
@@ -86,6 +86,6 @@ describe("Bisheriger Verlauf in Antworten per E-Mail", () => {
     await prisma.contact.update({ where: { id: f.contactA.id }, data: { language: "EN" } });
     const ticket = await ticketFromMail();
     await addComment(f.agentCtx, ticket.id, publicReply("Reply.", to));
-    expect(await lastOutboundBody()).toContain(`Previous messages in ticket #${ticket.number}`);
+    expect(await lastOutboundBody()).toContain(`Previous messages in ticket SD-${ticket.number}`);
   });
 });

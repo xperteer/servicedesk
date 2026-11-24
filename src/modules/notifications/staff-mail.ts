@@ -1,5 +1,6 @@
 import { env } from "@/lib/env";
-import { escapeHtml } from "@/lib/html";
+import { mailButton, mailHeading, mailParagraph } from "@/lib/mail-brand";
+import { framedSystemMail } from "@/modules/mail/system-mail";
 import { AUTO_RESPONSE_SUPPRESS_HEADER } from "@/modules/mail/graph";
 import { graphClient, mailConfig } from "@/modules/mail/mailbox";
 
@@ -16,22 +17,21 @@ export function staffMailAvailable(): boolean {
 
 export type StaffMail = { to: string; title: string; ticket: { number: number; subject: string } | null; url: string; note?: string | null };
 
+/** Hinweis im Fuß jeder Benachrichtigung an Mitarbeiter. */
+export const STAFF_MAIL_NOTE = "Automatische Benachrichtigung – bitte nicht antworten. Einstellen unter „Mein Profil“ → „Benachrichtigungen“.";
+
 export function staffMailContent(mail: StaffMail, appUrl: string = env().APP_URL): { subject: string; bodyHtml: string } {
   const ref = mail.ticket ? `#${mail.ticket.number} ${mail.ticket.subject}` : null;
   const subject = `ServiceDesk: ${mail.title}${ref ? ` – ${ref}` : ""}`.replace(/[\r\n]+/g, " ").slice(0, 250);
   const link = new URL(mail.url, appUrl).toString();
-  const bodyHtml = [
-    `<p style="font:600 15px/1.4 sans-serif;margin:0 0 6px">${escapeHtml(mail.title)}</p>`,
-    ref ? `<p style="font:14px/1.4 sans-serif;margin:0 0 12px">${escapeHtml(ref)}</p>` : "",
-    mail.note ? `<p style="font:13px/1.4 sans-serif;margin:0 0 12px;color:#555">${escapeHtml(mail.note)}</p>` : "",
-    `<p style="margin:0 0 18px"><a href="${escapeHtml(link)}" style="font:600 14px sans-serif;color:#0b5cad">Im ServiceDesk öffnen</a></p>`,
-    `<p style="font:12px/1.4 sans-serif;color:#777;margin:0">Automatische Benachrichtigung – bitte nicht antworten. Einstellen unter „Mein Profil“ → „Benachrichtigungen“.</p>`,
-  ].join("");
+  // Bausteine des gemeinsamen Erscheinungsbilds (lib/mail-brand.ts); Rahmen, Logo und Fuß setzt der Versand.
+  const bodyHtml = [mailHeading(mail.title), ref ? mailParagraph(ref, "body", 12) : "", mail.note ? mailParagraph(mail.note, "small", 12) : "", mailButton(link, "Im ServiceDesk öffnen")].join("");
   return { subject, bodyHtml };
 }
 
 /** Sendet eine Benachrichtigung; `marker` kennzeichnet die E-Mail als eigene Nachricht des ServiceDesk. */
 export async function sendStaffMail(mail: StaffMail, marker: string): Promise<void> {
   const content = staffMailContent(mail);
-  await graphClient().sendMail({ to: mail.to, subject: content.subject, bodyHtml: content.bodyHtml }, marker, [AUTO_RESPONSE_SUPPRESS_HEADER]);
+  const framed = await framedSystemMail(content.bodyHtml, STAFF_MAIL_NOTE);
+  await graphClient().sendMail({ to: mail.to, subject: content.subject, ...framed }, marker, [AUTO_RESPONSE_SUPPRESS_HEADER]);
 }

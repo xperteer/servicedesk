@@ -27,6 +27,7 @@ import {
 import { showError, useCan, useMeta } from "@/lib/client/queries";
 import { formatDateTime, formatRelative } from "@/lib/format";
 import type { Lang } from "@/lib/language";
+import { COMPANY_LEGAL_LINES } from "@/lib/mail-brand";
 import { fillSignaturePlaceholders, SIGNATURE_PLACEHOLDER_LABEL, type SIGNATURE_PLACEHOLDERS } from "@/lib/signature-placeholders";
 import { cn } from "@/lib/utils";
 import { ForwardTargetsPanel } from "./forward-targets-admin";
@@ -231,12 +232,12 @@ type ByLang = Record<Lang, string>;
 
 /** Vorlage im Aufbau der xperteer-Signatur: Gruß, Name und Position, Logo, Anschrift und Kontakt, darunter die Pflichtangaben. */
 const COMPANY_LINES =
-  "<p>xperteer GmbH | Sitz: Wegberg | Geschäftsführer: Dipl.-Wirt.-Inf. Sebastian Jackels<br>Handelsregister: Amtsgericht Mönchengladbach, HRB 23231 | USt-IdNr.: DE453297289</p>" +
+  `<p>${COMPANY_LEGAL_LINES.join("<br>")}</p>` +
   "<p><strong>Rechtlicher Hinweis:</strong> Diese E-Mail und alle Anhänge sind vertraulich und ausschließlich für den vorgesehenen Empfänger bestimmt. Falls Sie diese E-Mail irrtümlich erhalten haben, informieren Sie uns bitte und löschen Sie diese Nachricht umgehend.</p>" +
   "<p><strong>Legal Notice:</strong> This email and any attachments are confidential and intended solely for the designated recipient. Any unauthorized dissemination, distribution, or copying of this email is strictly prohibited. If you have received this email in error, please notify us immediately and delete this message.</p>";
 const signatureTemplate = (closing: string) =>
   `<p>${closing}</p><p><strong>{{agent.name}}</strong><br>{{agent.title}} | xperteer GmbH</p><p>{{logo}}</p>` +
-  `<p>Am Sportplatz 24, 41844 Wegberg<br>{{agent.contact}}<br><a href="https://www.xperteer.com">www.xperteer.com</a></p><p>---</p>${COMPANY_LINES}`;
+  `<p>{{agent.contact}}<br><a href="https://www.xperteer.com">www.xperteer.com</a></p><p>---</p>${COMPANY_LINES}`;
 const SIGNATURE_TEMPLATE: ByLang = { DE: signatureTemplate("Mit freundlichen Grüßen"), EN: signatureTemplate("Kind regards") };
 
 function SignaturePanel({ settings }: { settings: MailSettingsDto }) {

@@ -1,4 +1,7 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import { addressName } from "@/lib/greeting";
+import { MAIL_NAVY, mailButton, mailParagraph } from "@/lib/mail-brand";
+import { framedSystemMail } from "@/modules/mail/system-mail";
 import { contactCtx } from "@/lib/context";
 import { prisma } from "@/lib/db";
 import { env } from "@/lib/env";
@@ -97,13 +100,13 @@ const TEXT: Record<Lang, { subject: string; hello: (name: string) => string; int
 export function loginMailContent(input: { name: string; link: string; code: string; language: Lang }): { subject: string; bodyHtml: string } {
   const t = TEXT[input.language];
   const bodyHtml = [
-    `<p style="font:15px/1.5 sans-serif;margin:0 0 12px">${escapeHtml(t.hello(input.name))}</p>`,
-    `<p style="font:15px/1.5 sans-serif;margin:0 0 18px">${escapeHtml(t.intro)}</p>`,
-    `<p style="margin:0 0 18px"><a href="${escapeHtml(input.link)}" style="display:inline-block;background:#0b5cad;color:#fff;font:600 15px sans-serif;padding:12px 22px;border-radius:999px;text-decoration:none">${escapeHtml(t.button)}</a></p>`,
-    `<p style="font:14px/1.5 sans-serif;margin:0 0 4px;color:#555">${escapeHtml(t.code)}:</p>`,
-    `<p style="font:600 26px/1.2 monospace;letter-spacing:6px;margin:0 0 18px">${escapeHtml(input.code)}</p>`,
-    `<p style="font:13px/1.5 sans-serif;margin:0 0 6px;color:#555">${escapeHtml(t.validity)}</p>`,
-    `<p style="font:13px/1.5 sans-serif;margin:0;color:#777">${escapeHtml(t.ignore)}</p>`,
+    mailParagraph(t.hello(input.name)),
+    mailParagraph(t.intro, "body", 10),
+    mailButton(input.link, t.button),
+    mailParagraph(`${t.code}:`, "small", 2),
+    `<p style="margin:0 0 18px 0;font-family:Consolas,'Courier New',monospace;font-size:20pt;line-height:1.2;font-weight:700;letter-spacing:6px;color:${MAIL_NAVY}">${escapeHtml(input.code)}</p>`,
+    mailParagraph(t.validity, "small", 6),
+    mailParagraph(t.ignore, "small", 0),
   ].join("");
   return { subject: t.subject, bodyHtml };
 }
@@ -132,9 +135,9 @@ async function deliverEmailLogin(email: string, input: { returnTo: string; langu
   }
   const { row, code, link } = await issueLoginCode(contact.id, CODE_TTL_MS, input.returnTo, meta.ip);
   const language: Lang = contact.language ?? input.language;
-  const content = loginMailContent({ name: contactDisplayName(contact), link, code: code!, language });
+  const content = loginMailContent({ name: addressName(contact, language) || contactDisplayName(contact), link, code: code!, language });
   try {
-    await graphClient().sendMail({ to: contact.email!, subject: content.subject, bodyHtml: content.bodyHtml }, `portal-login:${row.id}`, [AUTO_RESPONSE_SUPPRESS_HEADER]);
+    await graphClient().sendMail({ to: contact.email!, subject: content.subject, ...(await framedSystemMail(content.bodyHtml)) }, `portal-login:${row.id}`, [AUTO_RESPONSE_SUPPRESS_HEADER]);
   } catch (err) {
     logger.error({ err, contactId: contact.id }, "Anmelde-E-Mail für das Kundenportal nicht gesendet");
     await prisma.portalLoginCode.delete({ where: { id: row.id } }).catch(() => undefined);

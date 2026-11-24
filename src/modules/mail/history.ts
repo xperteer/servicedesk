@@ -1,4 +1,5 @@
 import type { Db } from "@/lib/db";
+import { env } from "@/lib/env";
 import { escapeHtml, htmlToText, replaceInlineImages, sanitizeRichText } from "@/lib/html";
 import type { Lang } from "@/lib/language";
 
@@ -16,9 +17,9 @@ import type { Lang } from "@/lib/language";
 export const HISTORY_MAX_MESSAGES = 5;
 const MAX_TEXT_CHARS = 4_000;
 
-const LABEL: Record<Lang, { title: (n: number) => string; attachments: string; shortened: string; locale: string }> = {
-  DE: { title: (n) => `Bisheriger Verlauf zu Ticket #${n}`, attachments: "Anhänge", shortened: "(gekürzt – vollständig im Ticket)", locale: "de-DE" },
-  EN: { title: (n) => `Previous messages in ticket #${n}`, attachments: "Attachments", shortened: "(shortened – see the ticket for the full text)", locale: "en-GB" },
+const LABEL: Record<Lang, { title: (reference: string) => string; attachments: string; shortened: string; locale: string }> = {
+  DE: { title: (n) => `Bisheriger Verlauf zu Ticket ${n}`, attachments: "Anhänge", shortened: "(gekürzt – vollständig im Ticket)", locale: "de-DE" },
+  EN: { title: (n) => `Previous messages in ticket ${n}`, attachments: "Attachments", shortened: "(shortened – see the ticket for the full text)", locale: "en-GB" },
 };
 
 function formatWhen(date: Date, language: Lang): string {
@@ -67,5 +68,5 @@ export async function historyQuoteHtml(db: Db, input: { ticketId: string; ticket
       `<blockquote style="margin:0;padding:0 0 0 10px;border-left:3px solid #d0d7de;color:#57606a">${bodyOf(c.bodyHtml, input.language)}${files}</blockquote>`,
     ].join("");
   });
-  return `<div data-servicedesk-history="" style="margin-top:28px;border-top:1px solid #d0d7de;padding-top:8px"><p style="margin:0;font-size:9pt;color:#6b7280">${escapeHtml(t.title(input.ticketNumber))}</p>${items.join("")}</div>`;
+  return `<div data-servicedesk-history="" style="margin-top:28px;border-top:1px solid #d0d7de;padding-top:8px"><p style="margin:0;font-size:9pt;color:#6b7280">${escapeHtml(t.title(`${env().MAIL_TICKET_TAG}-${input.ticketNumber}`))}</p>${items.join("")}</div>`;
 }

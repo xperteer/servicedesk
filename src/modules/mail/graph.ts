@@ -744,13 +744,30 @@ export class GraphMailClient {
    * Antworten an Kunden: Diese laufen über die wiederaufsetzbare Zustandsmaschine in outbound.ts.
    * Wie `sendDraft` ohne Wiederholung bei unklarem Ausgang; nur eine Drosselung (429) wird abgewartet.
    */
-  async sendMail(content: { to: string; subject: string; bodyHtml: string }, marker: string, extraHeaders: readonly GraphHeader[] = []): Promise<void> {
+  async sendMail(
+    content: { to: string; subject: string; bodyHtml: string; inlineImages?: readonly { name: string; contentType: string; data: Buffer; contentId: string }[] },
+    marker: string,
+    extraHeaders: readonly GraphHeader[] = [],
+  ): Promise<void> {
     await this.call("E-Mail senden", "POST", `${this.userBase}/sendMail`, {
       json: {
         message: {
           subject: content.subject,
           body: { contentType: "HTML", content: content.bodyHtml },
           toRecipients: [recipient({ address: content.to })],
+          // Eingebettete Bilder (im Text als `cid:…`), z. B. das Logo im Kopf – kein sichtbarer Anhang.
+          ...(content.inlineImages?.length
+            ? {
+                attachments: content.inlineImages.map((image) => ({
+                  "@odata.type": "#microsoft.graph.fileAttachment",
+                  name: image.name,
+                  contentType: image.contentType,
+                  contentBytes: image.data.toString("base64"),
+                  isInline: true,
+                  contentId: image.contentId,
+                })),
+              }
+            : {}),
           internetMessageHeaders: [{ name: SERVICEDESK_HEADER, value: marker }, ...extraHeaders],
         },
         saveToSentItems: false,

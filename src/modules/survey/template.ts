@@ -77,11 +77,9 @@ export function renderSurveyHtml(introHtml: string, values: { ticketReference: s
   return sanitizeRichText(replaceInlineImages(`${intro}<p>${links}</p>${footer}`));
 }
 
-const LINK_STYLE: Record<SatisfactionRating, string> = {
-  SATISFIED: "background:#e4f4ec;color:#176e49;border:1px solid #a9d8bf",
-  NEUTRAL: "background:#eef0f4;color:#1a2330;border:1px solid #c9d0da",
-  UNSATISFIED: "background:#fdeceb;color:#c2332f;border:1px solid #f0b7b4",
-};
+/** Eine ruhige Form für alle drei Antworten (lib/mail-brand.ts): weiß, feiner Rand, Schrift im Dunkelblau des Logos. */
+const NEUTRAL_LINK = "background:#ffffff;color:#2f3a81;border:1px solid #c9d0da";
+const LINK_STYLE: Record<SatisfactionRating, string> = { SATISFIED: NEUTRAL_LINK, NEUTRAL: NEUTRAL_LINK, UNSATISFIED: NEUTRAL_LINK };
 
 /**
  * Setzt beim Versand das Token in die gespeicherten Links ein und gestaltet sie als Schaltflächen (Inline-Stile, weil

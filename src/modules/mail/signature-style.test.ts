@@ -102,6 +102,9 @@ describe("Gestaltung der Signatur beim Versand", () => {
     expect(usesLogo).toBe(true);
     expect(html).toMatch(/^<table role="presentation"[^>]*>.*<img src="cid:sd-signature-logo" alt="xperteer"[^>]*>.*>ServiceDesk<\/span>.*<\/table><p>Guten Tag,<\/p>/);
     expect(html).not.toContain("data-type");
+    // Gemeinsamer Rahmen: feste Breite und der Fuß mit den Pflichtangaben.
+    expect(html).toMatch(/^<table role="presentation"[^>]*width="640"/);
+    expect(html).toMatch(/wir haben Ihr Anliegen aufgenommen\.<\/p><table[^>]*>.*xperteer GmbH \| Am Sportplatz 24.*HRB 23231.*<\/table><\/td><\/tr><\/table>$/);
 
     const noFile = styleMailSignatures(body, { logoAvailable: false });
     expect(noFile.usesLogo).toBe(false);

@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import sanitizeHtml from "sanitize-html";
+import { MAIL_BLUE, MAIL_FONT, MAIL_LOGO_CID, MAIL_NAVY, MAIL_SOFT, mailFrame } from "@/lib/mail-brand";
 import { SIGNATURE_LOGO_MARKER } from "@/lib/signature-placeholders";
 
 /**
@@ -21,7 +22,8 @@ export const SIGNATURE_END = '<span data-type="sd-signature-end"></span>';
 
 /**
  * Kopf automatischer E-Mails an Kunden (Eingangsbestätigung, Lösungsmeldung, Umfrage, Erinnerung einer Regel): Die
- * Markierung steht am Anfang des gespeicherten Inhalts; der Versand setzt dort Logo und „ServiceDesk“ ein.
+ * Markierung steht am Anfang des gespeicherten Inhalts; der Versand setzt die E-Mail dann in den gemeinsamen Rahmen
+ * (lib/mail-brand.ts): feste Breite, Kopf mit Logo und „ServiceDesk“, Fuß mit den Pflichtangaben.
  */
 export const BRAND_HEADER_MARKER = '<span data-type="sd-brand"></span>';
 
@@ -30,16 +32,16 @@ export function withBrandHeader(fragmentHtml: string): string {
   return fragmentHtml.includes(BRAND_HEADER_MARKER) ? fragmentHtml : BRAND_HEADER_MARKER + fragmentHtml;
 }
 
-export const SIGNATURE_LOGO_CID = "sd-signature-logo";
+export const SIGNATURE_LOGO_CID = MAIL_LOGO_CID;
 const LOGO_FILE = path.join("public", "brand", "xperteer-logo-mail.png");
 /** Anzeigegröße des Logos (Seitenverhältnis 5 : 1). */
 const LOGO_WIDTH = 170;
 const LOGO_HEIGHT = 34;
 
-const FONT = "'Segoe UI',Arial,Helvetica,sans-serif";
-const NAVY = "#2f3a81";
-const BLUE = "#0089d3";
-const INK = "#3b4252";
+const FONT = MAIL_FONT;
+const NAVY = MAIL_NAVY;
+const BLUE = MAIL_BLUE;
+const INK = MAIL_SOFT;
 const MUTED = "#8a93a3";
 
 type Part = "main" | "legal";
@@ -113,28 +115,14 @@ function styleSignature(inner: string, logoAvailable: boolean): { html: string; 
   return { html, usesLogo };
 }
 
-/** Kopf automatischer E-Mails: Logo (ohne Datei der Schriftzug „xperteer“), daneben „ServiceDesk“, darunter eine feine Linie. */
-function brandHeader(logoAvailable: boolean): string {
-  const mark = logoAvailable
-    ? `<img src="cid:${SIGNATURE_LOGO_CID}" alt="xperteer" width="150" height="30" style="display:block;border:0;outline:none;width:150px;height:30px">`
-    : `<span style="font-family:${FONT};font-size:15pt;font-weight:700;letter-spacing:2px;color:${NAVY}">XPERTEER</span>`;
-  return (
-    `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;margin:0 0 18px 0"><tr><td style="padding:0 0 12px 0;border-bottom:1px solid #e1e5ea">` +
-    `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse"><tr>` +
-    `<td style="padding:0;vertical-align:middle">${mark}</td>` +
-    `<td style="padding:0 0 0 12px;vertical-align:middle"><span style="display:inline-block;border-left:1px solid #c9d0da;padding:2px 0 2px 12px;font-family:${FONT};font-size:13pt;font-weight:600;color:${NAVY}">ServiceDesk</span></td>` +
-    `</tr></table></td></tr></table>`
-  );
-}
-
 /**
  * Gestaltet jede markierte Signatur im Inhalt einer ausgehenden E-Mail (in Weiterleitungen können zitierte eigene
  * Antworten weitere enthalten). Inhalte ohne Markierung bleiben unverändert.
  */
 export function styleMailSignatures(fragmentHtml: string, options: { logoAvailable: boolean }): { html: string; usesLogo: boolean } {
-  // Kopf automatischer E-Mails: nur ganz am Anfang des Inhalts (nicht in zitierten Nachrichten).
+  // Automatische E-Mails (Markierung ganz am Anfang, nie in zitierten Nachrichten): Rahmen mit Logo-Kopf und Fuß.
   const branded = fragmentHtml.startsWith(BRAND_HEADER_MARKER);
-  let out = branded ? brandHeader(options.logoAvailable) : "";
+  let out = "";
   let rest = fragmentHtml;
   let usesLogo = branded && options.logoAvailable;
   for (;;) {
@@ -147,8 +135,8 @@ export function styleMailSignatures(fragmentHtml: string, options: { logoAvailab
     rest = rest.slice(end + SIGNATURE_END.length);
   }
   // Übrig gebliebene Markierungen (unvollständiges Paar, Logo außerhalb einer Signatur) haben in der E-Mail nichts verloren.
-  const html = (out + rest).split(BRAND_HEADER_MARKER).join("").split(SIGNATURE_START).join("").split(SIGNATURE_END).join("").split(SIGNATURE_LOGO_MARKER).join("");
-  return { html, usesLogo };
+  const content = (out + rest).split(BRAND_HEADER_MARKER).join("").split(SIGNATURE_START).join("").split(SIGNATURE_END).join("").split(SIGNATURE_LOGO_MARKER).join("");
+  return { html: branded ? mailFrame(content, { logoAvailable: options.logoAvailable }) : content, usesLogo };
 }
 
 let logoCache: Promise<Buffer | null> | null = null;
